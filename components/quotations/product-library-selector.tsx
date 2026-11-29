@@ -124,6 +124,7 @@ import {
 import { LinkedAccessoryList } from "./linked-accessory-list";
 import { LinkedAccessoryPopup } from "./linked-accessory-popup";
 import { linkedAccessoryPopupBlockReason, linkedAccessoryRow } from "@/lib/products/linked-accessory-rules";
+import { chosenCategoryImage } from "@/lib/products/template-category-images";
 import { CategoryHeroBanner } from "@/components/products/category-hero-banner";
 import { heroLinkMap, pickCategoryHero, type HeroTemplate } from "@/lib/products/category-hero";
 import { templateHasMain, templateHasSub, templateMainIds, templateSubIds } from "@/lib/products/template-sub-categories";
@@ -157,6 +158,8 @@ export type ProductLibraryTemplate = {
   /** Extra subs, for picker filters/counts only. Quotation data uses the primary sub. */
   extra_sub_category_ids?: string[];
   extra_main_category_ids?: string[];
+  /** Image slot chosen per sub category (display only; quotations use the normal image fields). */
+  category_image_slots?: Record<string, string>;
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -1803,7 +1806,9 @@ export function ProductLibrarySelector({
                     const subCategory = template.sub_category_id
                       ? categoryNameById.get(template.sub_category_id)
                       : null;
-                    const thumbnailPath = [
+                    // With a sub category filter, show the image this template chose for that sub; otherwise the default.
+                    const chosenImagePath = chosenCategoryImage(template as unknown as Parameters<typeof chosenCategoryImage>[0], subcategoryId)?.path ?? null;
+                    const thumbnailPath = chosenImagePath ?? [
                       template.proposed_image_url_1 ?? template.default_image_url,
                       template.proposed_image_url_2,
                       template.proposed_image_url_3,

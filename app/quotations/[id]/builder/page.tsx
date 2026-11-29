@@ -1,4 +1,5 @@
 import { attachCategoryHeroes } from "@/lib/products/category-hero";
+import { attachCategoryImageSlots, type CategoryImageRow } from "@/lib/products/template-category-images";
 import { attachExtraSubCategories, type ExtraSubRow } from "@/lib/products/template-sub-categories";
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import Link from "next/link";
@@ -3361,8 +3362,14 @@ export default async function QuotationBuilderPage({
     .not("hero_template_id", "is", null);
   if (categoryHeroError) console.error("QUOTATION BUILDER CATEGORY HERO ERROR", categoryHeroError.message);
   const productCategories = productCategoryRows ? attachCategoryHeroes(productCategoryRows, categoryHeroRows) : productCategoryRows;
+  // Image chosen per sub category (display only); a failure (e.g. before the migration) just means default images.
+  const { data: categoryImageRows, error: categoryImageRowsError } = await supabase
+    .from("product_template_category_images")
+    .select("product_template_id,sub_category_id,image_slot")
+    .returns<CategoryImageRow[]>();
+  if (categoryImageRowsError) console.error("QUOTATION BUILDER CATEGORY IMAGES ERROR", categoryImageRowsError.message);
   const productTemplates = productTemplateRows
-    ? attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? [])
+    ? attachCategoryImageSlots(attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? []), categoryImageRows)
     : productTemplateRows;
 
   const { data: brandPriceListUpdates, error: brandPriceListUpdatesError } = await supabase

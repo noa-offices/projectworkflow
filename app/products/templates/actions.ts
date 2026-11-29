@@ -1,6 +1,7 @@
 "use server";
 
 import { validateSubSelection } from "@/lib/products/template-sub-categories";
+import { categoryImageItemsToSave } from "@/lib/products/template-category-images";
 import { revalidatePath } from "next/cache";
 import { collectTemplatePictures, removeTemplatePictures } from "@/lib/products/template-picture-cleanup.server";
 import { pictureCleanupMessage, type PictureCleanup } from "@/lib/products/template-picture-cleanup";
@@ -847,16 +848,46 @@ async function replaceTemplateExtraSubCategories(
   templateId: string,
 ) {
   const ids = extraSubCategoryIdsFromForm(formData);
-  if (!ids.length && formData.get("had_extra_sub_categories") !== "1") return "";
+  if (ids.length || formData.get("had_extra_sub_categories") === "1") {
+    const { error } = await supabase.rpc("replace_product_template_sub_categories", {
+      p_sub_ids: ids,
+      p_template_id: templateId,
+    });
 
-  const { error } = await supabase.rpc("replace_product_template_sub_categories", {
-    p_sub_ids: ids,
+    if (error) {
+      console.error("PRODUCT TEMPLATE EXTRA SUB CATEGORIES SAVE ERROR", error.message);
+      return " The template was saved, but the extra sub categories could not be saved.";
+    }
+  }
+
+  return replaceTemplateCategoryImages(supabase, formData, templateId, ids);
+}
+
+/**
+ * Replace the "image for this category" choices after the sub categories are saved. Only choices for
+ * subs that are selected now are kept. Skipped when there are none and none existed. Returns a warning ("" when fine).
+ */
+async function replaceTemplateCategoryImages(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  formData: FormData,
+  templateId: string,
+  extraSubIds: readonly string[],
+) {
+  const values = formData
+    .getAll("category_image")
+    .filter((value): value is string => typeof value === "string");
+  if (!values.length && formData.get("had_category_images") !== "1") return "";
+
+  const primary = textValue(formData, "sub_category_id");
+  const items = categoryImageItemsToSave(values, [primary, ...extraSubIds]);
+  const { error } = await supabase.rpc("replace_product_template_category_images", {
+    p_items: items,
     p_template_id: templateId,
   });
 
   if (error) {
-    console.error("PRODUCT TEMPLATE EXTRA SUB CATEGORIES SAVE ERROR", error.message);
-    return " The template was saved, but the extra sub categories could not be saved.";
+    console.error("PRODUCT TEMPLATE CATEGORY IMAGES SAVE ERROR", error.message);
+    return " The template was saved, but the image choices for its categories could not be saved.";
   }
 
   return "";
