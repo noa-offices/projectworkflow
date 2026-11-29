@@ -18,6 +18,7 @@ import {
 import { TemplateFormShell } from "@/components/products/template-form-shell";
 import { CopyAiExtractionPrompt, CopyAiSetupPlanningPrompt } from "@/components/products/copy-ai-extraction-prompt";
 import { SmartProductJsonImport } from "@/components/products/smart-product-json-import";
+import { resolveImportedSubCategories } from "@/lib/products/template-sub-categories";
 import { SMART_SAVE_INVALID_FIELDS_MESSAGE, useSmartSetupSaveFeedback } from "@/components/products/smart-setup-save-feedback";
 import type { ExtractionPromptFocus } from "@/lib/products/product-template-ai-extraction-prompt";
 import { PendingRowReferenceProvider } from "@/components/products/pending-row-reference-context";
@@ -175,6 +176,8 @@ type ProductTemplate = {
   brand_id: string;
   main_category_id: string | null;
   sub_category_id: string | null;
+  /** Extra sub categories (filters/search only); the primary sub is sub_category_id. */
+  extra_sub_category_ids?: string[];
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -473,6 +476,9 @@ export function ProductTemplateForm({
   const templateCurrency = template?.currency ?? (allowImportPrefill ? importDraft?.currency : null) ?? brandDefaultCurrency;
   const selectedMainCategoryId = template?.main_category_id ?? defaultMainCategoryId ?? "";
   const selectedSubCategoryId = template?.sub_category_id ?? defaultSubCategoryId ?? "";
+  const [liveMainCategoryId, setLiveMainCategoryId] = useState(selectedMainCategoryId);
+  const [appendSubRequest, setAppendSubRequest] = useState<{ nonce: number; ids: string[] }>({ nonce: 0, ids: [] });
+  const subCategoryImportContext = { mainId: liveMainCategoryId, brandId: selectedBrandId, categories };
   const showExistingImportBanner = Boolean(template && existingImportDraft);
   const submitMode = mode ?? (template ? "update" : "create");
   const [expandedSections, setExpandedSections] = useState({
@@ -574,7 +580,8 @@ export function ProductTemplateForm({
     const manualSuggestions = `${applyDraft.materialSuggestions.length ? " Manufacturer finish guidance was added. It does not create Material Library records." : ""}${applyDraft.linkedFamilySuggestions.length ? " Linked product family suggestions require manual review/linking." : ""}`;
     const appliedAny = workstation.rows.length || baseModel.rows.length || baseModel.groups.length || category.groups.length || modular.compatible && modular.groups.length || accessories.groups.length;
     setExpandedSections((current) => ({ ...current, pricing: true }));
-    setApprovedSmartDraft(applyDraft); setSmartSetupNotice(`${appliedAny ? "AI draft applied to supported Product Template pricing. Review all values before saving." : "No pricing data was applied."}${modularMessage}${modularWarnings}${accessoryMessage}${mappingWarnings}${manualSuggestions}`); return true;
+    const importedSubs = resolveImportedSubCategories(applyDraft.subCategories, subCategoryImportContext); if (importedSubs.ids.length) setAppendSubRequest((current) => ({ nonce: current.nonce + 1, ids: importedSubs.ids })); const subCategoryNotice = importedSubs.warnings.length ? ` ${importedSubs.warnings.join(" ")}` : importedSubs.ids.length ? " Sub categories from the file were added to the form." : "";
+    setApprovedSmartDraft(applyDraft); setSmartSetupNotice(`${appliedAny ? "AI draft applied to supported Product Template pricing. Review all values before saving." : "No pricing data was applied."}${modularMessage}${modularWarnings}${accessoryMessage}${mappingWarnings}${manualSuggestions}${subCategoryNotice}`); return true;
   }
   function currentFormSnapshot() {
     const form = pricingRef.current?.closest("form");
@@ -843,8 +850,8 @@ export function ProductTemplateForm({
           <section className="rounded-lg border border-emerald-200 bg-white/80 p-3">
             <div><h3 className="text-xs font-bold tracking-wide text-emerald-950">IMPORT &amp; UPDATE</h3><p className="mt-1 text-xs text-emerald-900">Review AI-generated JSON before applying it to this Product Template.</p></div>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <div className="rounded-md border border-emerald-300 bg-emerald-50 p-3"><div className="flex items-center gap-2"><span className="flex size-5 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-bold text-white">3</span><p className="text-sm font-semibold text-emerald-950">Import &amp; Review JSON</p></div><p className="mt-1 text-xs text-emerald-900">Paste new AI extraction.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Import & Review JSON" focus={selectedExtractionFocus} onRequestApply={requestSmartDraftApply} /></div></div>
-              {template || approvedSmartDraft ? <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3"><p className="text-sm font-semibold text-zinc-900">Update Existing Template</p><p className="mt-1 text-xs text-zinc-600">Add data or update saved content.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Update Existing Template" loadInitialWorkspace={currentSmartWorkspace} onApplyManufacturerFields={applyManufacturerFields} onApplyManufacturerPrices={applyManufacturerPrices} onRequestApply={requestIncrementalSmartDraftApply} /></div></div> : null}
+              <div className="rounded-md border border-emerald-300 bg-emerald-50 p-3"><div className="flex items-center gap-2"><span className="flex size-5 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-bold text-white">3</span><p className="text-sm font-semibold text-emerald-950">Import &amp; Review JSON</p></div><p className="mt-1 text-xs text-emerald-900">Paste new AI extraction.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Import & Review JSON" focus={selectedExtractionFocus} subCategoryContext={subCategoryImportContext} onRequestApply={requestSmartDraftApply} /></div></div>
+              {template || approvedSmartDraft ? <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3"><p className="text-sm font-semibold text-zinc-900">Update Existing Template</p><p className="mt-1 text-xs text-zinc-600">Add data or update saved content.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Update Existing Template" loadInitialWorkspace={currentSmartWorkspace} onApplyManufacturerFields={applyManufacturerFields} onApplyManufacturerPrices={applyManufacturerPrices} subCategoryContext={subCategoryImportContext} onRequestApply={requestIncrementalSmartDraftApply} /></div></div> : null}
             </div>
             <p className="mt-3 rounded-md border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950"><span className="font-semibold">Information:</span> Nothing is saved until you apply the reviewed data and save the Product Template.</p>
           </section>
@@ -914,6 +921,9 @@ export function ProductTemplateForm({
           defaultBrandId={selectedBrandId}
           defaultMainCategoryId={selectedMainCategoryId}
           defaultSubCategoryId={selectedSubCategoryId}
+          defaultExtraSubCategoryIds={template?.extra_sub_category_ids}
+          appendSubRequest={appendSubRequest}
+          onMainChange={setLiveMainCategoryId}
           onBrandChange={setSelectedBrandId}
         />
         <Field

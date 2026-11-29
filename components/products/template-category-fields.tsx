@@ -1,6 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  appendSubSelection,
+  makePrimarySub,
+  orderedSubSelection,
+  toggleSubSelection,
+} from "@/lib/products/template-sub-categories";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
 import {
   createMainCategoryFromTemplates,
@@ -183,6 +189,84 @@ export function QuickCategoryForm({
   );
 }
 
+function SubCategoryMultiSelect({
+  categories,
+  hadExtras,
+  onChange,
+  selectedIds,
+}: {
+  categories: CategoryOption[];
+  hadExtras: boolean;
+  onChange: (ids: string[]) => void;
+  selectedIds: string[];
+}) {
+  const nameById = new Map(categories.map((category) => [category.id, category.name]));
+  // Ids that are no longer valid options (for example another main) are never submitted.
+  const selected = selectedIds.filter((id) => nameById.has(id));
+
+  return (
+    <div className="block">
+      <span className="text-xs font-semibold uppercase text-zinc-500">Sub Category</span>
+      <input type="hidden" name="sub_category_id" value={selected[0] ?? ""} />
+      {selected.slice(1).map((id) => (
+        <input key={id} type="hidden" name="extra_sub_category_ids" value={id} />
+      ))}
+      {hadExtras ? <input type="hidden" name="had_extra_sub_categories" value="1" /> : null}
+      {selected.length ? (
+        <div className="mt-1 flex flex-wrap gap-1.5" aria-label="Selected sub categories">
+          {selected.map((id, index) => (
+            <span
+              key={id}
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-950"
+            >
+              {nameById.get(id)}
+              {index === 0 ? (
+                <span className="rounded-full bg-emerald-800 px-1.5 text-[10px] font-semibold text-white">Primary</span>
+              ) : (
+                <button
+                  type="button"
+                  className="text-[10px] font-semibold text-emerald-800 underline"
+                  onClick={() => onChange(makePrimarySub(selected, id))}
+                >
+                  Make primary
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Remove ${nameById.get(id)}`}
+                className="font-semibold text-zinc-500 hover:text-red-700"
+                onClick={() => onChange(toggleSubSelection(selected, id))}
+              >
+                x
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <div className="mt-1 max-h-36 overflow-y-auto rounded-md border border-zinc-200 bg-white p-2">
+        {categories.length ? (
+          categories.map((category) => (
+            <label key={category.id} className="flex items-center gap-2 py-0.5 text-sm text-zinc-800">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-zinc-300 text-emerald-900"
+                checked={selected.includes(category.id)}
+                onChange={() => onChange(toggleSubSelection(selected, category.id))}
+              />
+              {category.name}
+            </label>
+          ))
+        ) : (
+          <span className="text-xs text-zinc-500">Choose a main category to see its sub categories.</span>
+        )}
+      </div>
+      <span className="mt-1 block text-xs text-zinc-500">
+        The first selected sub category is the primary one. It is used for quotations and reports.
+      </span>
+    </div>
+  );
+}
+
 export function TemplateCategoryFields({
   allowQuickCreate,
   brands,
@@ -190,6 +274,9 @@ export function TemplateCategoryFields({
   defaultBrandId,
   defaultMainCategoryId,
   defaultSubCategoryId,
+  defaultExtraSubCategoryIds,
+  appendSubRequest,
+  onMainChange,
   onBrandChange,
 }: {
   allowQuickCreate: boolean;
@@ -198,13 +285,30 @@ export function TemplateCategoryFields({
   defaultBrandId?: string;
   defaultMainCategoryId?: string;
   defaultSubCategoryId?: string;
+  /** Saved extra subs of the template (the primary sub is defaultSubCategoryId). */
+  defaultExtraSubCategoryIds?: string[];
+  /** Subs to add after the current selection, for example from a Smart Setup import. A new nonce applies once. */
+  appendSubRequest?: { nonce: number; ids: string[] };
+  /** Reports the selected main category so the import review can match sub names. */
+  onMainChange?: (mainCategoryId: string) => void;
   onBrandChange?: (brandId: string) => void;
 }) {
   const [selectedBrandId, setSelectedBrandId] = useState(defaultBrandId ?? "");
   const [selectedMainCategoryId, setSelectedMainCategoryId] = useState(defaultMainCategoryId ?? "");
-  const [selectedSubCategoryId, setSelectedSubCategoryId] = useState(defaultSubCategoryId ?? "");
+  const [selectedSubIds, setSelectedSubIds] = useState<string[]>(() =>
+    orderedSubSelection(defaultSubCategoryId, defaultExtraSubCategoryIds ?? []),
+  );
+  const [appliedAppendNonce, setAppliedAppendNonce] = useState(appendSubRequest?.nonce ?? 0);
+  const hadExtras = (defaultExtraSubCategoryIds ?? []).length > 0;
+  if (appendSubRequest && appendSubRequest.nonce !== appliedAppendNonce) {
+    setAppliedAppendNonce(appendSubRequest.nonce);
+    setSelectedSubIds(appendSubSelection(selectedSubIds, appendSubRequest.ids));
+  }
+  useEffect(() => {
+    onMainChange?.(selectedMainCategoryId);
+  }, [onMainChange, selectedMainCategoryId]);
   // The editor owns the brand: when it changes it from outside (Smart Setup Apply), follow it and drop categories of the old brand.
-  if (defaultBrandId !== undefined && defaultBrandId !== selectedBrandId) { setSelectedBrandId(defaultBrandId); setSelectedMainCategoryId(""); setSelectedSubCategoryId(""); }
+  if (defaultBrandId !== undefined && defaultBrandId !== selectedBrandId) { setSelectedBrandId(defaultBrandId); setSelectedMainCategoryId(""); setSelectedSubIds([]); }
 
   const mainCategoryOptions = categories.filter(
     (category) => !category.parent_id && category.brand_id === selectedBrandId,
@@ -232,7 +336,7 @@ export function TemplateCategoryFields({
           onChange={(event) => {
             setSelectedBrandId(event.target.value);
             setSelectedMainCategoryId("");
-            setSelectedSubCategoryId("");
+            setSelectedSubIds([]);
             onBrandChange?.(event.target.value);
           }}
           required
@@ -261,7 +365,7 @@ export function TemplateCategoryFields({
           value={selectedMainCategoryId}
           onChange={(value) => {
             setSelectedMainCategoryId(value);
-            setSelectedSubCategoryId("");
+            setSelectedSubIds([]);
           }}
         />
         {allowQuickCreate && selectedBrandId ? (
@@ -284,12 +388,11 @@ export function TemplateCategoryFields({
       </div>
 
       <div className="space-y-2">
-        <CategorySelect
-          name="sub_category_id"
-          label="Sub Category"
+        <SubCategoryMultiSelect
           categories={subCategoryOptions}
-          value={selectedSubCategoryId}
-          onChange={setSelectedSubCategoryId}
+          hadExtras={hadExtras}
+          onChange={setSelectedSubIds}
+          selectedIds={selectedSubIds}
         />
         {allowQuickCreate && selectedBrandId && selectedMainCategoryId ? (
           <details>

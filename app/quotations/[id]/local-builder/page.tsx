@@ -1,3 +1,4 @@
+import { attachExtraSubCategories, type ExtraSubRow } from "@/lib/products/template-sub-categories";
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import { notFound } from "next/navigation";
 import { LockedQuotationView } from "@/components/quotations/quotation-locked-view";
@@ -156,7 +157,7 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
   // The complete library is also needed for selection and pricing after opening the selector.
   const [
     { data: productCategories },
-    { data: productTemplates },
+    { data: productTemplateRows },
     { data: brandPriceListUpdates },
     { data: productComponents },
     { data: linkedFamilies },
@@ -164,6 +165,7 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
     { data: materials },
     { data: templateMaterialGroups },
     { data: templateMaterialGroupItems },
+    { data: extraSubRows },
   ] = await Promise.all([
     readProductPages((from, to) => supabase
       .from("product_categories")
@@ -233,7 +235,16 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
       .order("product_template_material_group_id", { ascending: true })
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true }).range(from, to).returns<ProductTemplateMaterialGroupItemLink[]>()),
+    // One read-only query for every template's extra sub categories (picker filters only).
+    readProductPages((from, to) => supabase
+      .from("product_template_sub_categories")
+      .select("product_template_id,sub_category_id,sort_order")
+      .order("product_template_id", { ascending: true })
+      .order("sub_category_id", { ascending: true }).range(from, to).returns<ExtraSubRow[]>()),
   ]);
+  const productTemplates = productTemplateRows
+    ? attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? [])
+    : productTemplateRows;
 
   const updatesByBrand = new Map<string, NonNullable<typeof brandPriceListUpdates>>();
   for (const update of brandPriceListUpdates ?? []) {

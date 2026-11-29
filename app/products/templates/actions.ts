@@ -1,5 +1,6 @@
 "use server";
 
+import { validateSubSelection } from "@/lib/products/template-sub-categories";
 import { revalidatePath } from "next/cache";
 import { collectTemplatePictures, removeTemplatePictures } from "@/lib/products/template-picture-cleanup.server";
 import { pictureCleanupMessage, type PictureCleanup } from "@/lib/products/template-picture-cleanup";
@@ -744,11 +745,13 @@ async function validateProductTemplateCategories({
   mainCategoryId,
   redirectPath,
   subCategoryId,
+  extraSubCategoryIds = [],
 }: {
   brandId: string;
   mainCategoryId: string | null;
   redirectPath?: string;
   subCategoryId: string | null;
+  extraSubCategoryIds?: string[];
 }) {
   const supabase = await createClient();
 
@@ -796,6 +799,67 @@ async function validateProductTemplateCategories({
       throw new Error("Selected category does not belong to this brand.");
     }
   }
+
+  if (extraSubCategoryIds.length) {
+    const { data: extraRows, error: extraError } = await supabase
+      .from("product_categories")
+      .select("id,brand_id,parent_id,name")
+      .in("id", extraSubCategoryIds);
+    const extraCheck = extraError
+      ? null
+      : validateSubSelection({
+          brandId,
+          mainId: mainCategoryId,
+          primaryId: subCategoryId,
+          extraIds: extraSubCategoryIds,
+          categories: extraRows ?? [],
+        });
+
+    if (!extraCheck?.ok) {
+      const message = extraCheck ? extraCheck.message : "Sub categories could not be checked.";
+      console.error("PRODUCT TEMPLATE EXTRA SUB CATEGORY VALIDATION ERROR", extraError?.message ?? message);
+      if (redirectPath) redirectWithMessageToPath(redirectPath, message);
+      throw new Error(message);
+    }
+  }
+}
+
+function extraSubCategoryIdsFromForm(formData: FormData) {
+  return [
+    ...new Set(
+      formData
+        .getAll("extra_sub_category_ids")
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+/**
+ * Replace the template's extra sub categories after the template itself is saved (the new primary sub
+ * is already in product_templates). Skipped when there are none and none existed, so saves of
+ * templates without extras never touch the new table. Returns a warning text ("" when fine).
+ */
+async function replaceTemplateExtraSubCategories(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  formData: FormData,
+  templateId: string,
+) {
+  const ids = extraSubCategoryIdsFromForm(formData);
+  if (!ids.length && formData.get("had_extra_sub_categories") !== "1") return "";
+
+  const { error } = await supabase.rpc("replace_product_template_sub_categories", {
+    p_sub_ids: ids,
+    p_template_id: templateId,
+  });
+
+  if (error) {
+    console.error("PRODUCT TEMPLATE EXTRA SUB CATEGORIES SAVE ERROR", error.message);
+    return " The template was saved, but the extra sub categories could not be saved.";
+  }
+
+  return "";
 }
 
 // Non-redirecting on purpose: reused by both the single-row lifecycle actions (which redirect
@@ -1250,6 +1314,7 @@ export async function createProductTemplate(formData: FormData) {
     mainCategoryId: initialPayload.main_category_id,
     redirectPath,
     subCategoryId: initialPayload.sub_category_id,
+    extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
   });
   const payload = await normalizeTemplateImagePayload(initialPayload, templateId);
 
@@ -1274,6 +1339,7 @@ export async function createProductTemplate(formData: FormData) {
 
   const pendingRowReferences = await persistPendingRowReferenceUploads(formData, template.id, payload);
   const pendingSubgroupReferences = await persistPendingSubgroupReferenceUploads(formData, template.id, payload);
+  const subCategoryWarning = await replaceTemplateExtraSubCategories(supabase, formData, template.id);
 
   await createAuditLog(supabase, {
     entityType: "product_template",
@@ -1302,7 +1368,7 @@ export async function createProductTemplate(formData: FormData) {
   })}#template-${template.id}-materials`;
   redirectWithMessageToPath(
     createdTemplatePath,
-    templateSavedMessage("Product template created. Add material groups below.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning,
+    templateSavedMessage("Product template created. Add material groups below.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning + subCategoryWarning,
   );
 }
 
@@ -1330,6 +1396,7 @@ export async function updateProductTemplate(formData: FormData) {
     mainCategoryId: initialPayload.main_category_id,
     redirectPath,
     subCategoryId: initialPayload.sub_category_id,
+    extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
   });
   const payload = await normalizeTemplateImagePayload(initialPayload, id);
 
@@ -1402,6 +1469,7 @@ export async function updateProductTemplate(formData: FormData) {
 
   const pendingRowReferences = await persistPendingRowReferenceUploads(formData, id, payload);
   const pendingSubgroupReferences = await persistPendingSubgroupReferenceUploads(formData, id, payload);
+  const subCategoryWarning = await replaceTemplateExtraSubCategories(supabase, formData, id);
 
   await createAuditLog(supabase, {
     entityType: "product_template",
@@ -1420,7 +1488,7 @@ export async function updateProductTemplate(formData: FormData) {
   const sourceCleanupWarning = await cleanupTemporarySourceAfterSave(supabase, formData);
 
   revalidatePath("/products/templates");
-  redirectWithMessageToPath(redirectPath, templateSavedMessage("Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning);
+  redirectWithMessageToPath(redirectPath, templateSavedMessage("Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning + subCategoryWarning);
 }
 
 export async function updateProductTemplateForQuotationModal(formData: FormData): Promise<ProductTemplateModalActionResult> {
@@ -1441,6 +1509,7 @@ export async function updateProductTemplateForQuotationModal(formData: FormData)
       brandId: initialPayload.brand_id,
       mainCategoryId: initialPayload.main_category_id,
       subCategoryId: initialPayload.sub_category_id,
+      extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
     });
     const payload = await normalizeTemplateImagePayload(initialPayload, id);
 
@@ -1512,6 +1581,7 @@ export async function updateProductTemplateForQuotationModal(formData: FormData)
     });
     const pendingRowReferences = await persistPendingRowReferenceUploads(formData, id, payload);
     const pendingSubgroupReferences = await persistPendingSubgroupReferenceUploads(formData, id, payload);
+    const subCategoryWarning = await replaceTemplateExtraSubCategories(supabase, formData, id);
 
     await createAuditLog(supabase, {
       entityType: "product_template",
@@ -1554,7 +1624,7 @@ export async function updateProductTemplateForQuotationModal(formData: FormData)
       ok: true,
       message: templateSavedMessage(shouldMarkPriceCheckedAfterSave
         ? "Product template updated and price checked."
-        : "Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed),
+        : "Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + subCategoryWarning,
       template: await fetchProductLibraryTemplateForClient(supabase, id),
     };
   } catch (error) {
@@ -1582,6 +1652,7 @@ export async function createProductTemplateForQuotationModal(formData: FormData)
       brandId: initialPayload.brand_id,
       mainCategoryId: initialPayload.main_category_id,
       subCategoryId: initialPayload.sub_category_id,
+      extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
     });
     const payload = await normalizeTemplateImagePayload(initialPayload, templateId);
 
@@ -1606,6 +1677,7 @@ export async function createProductTemplateForQuotationModal(formData: FormData)
 
     const pendingRowReferences = await persistPendingRowReferenceUploads(formData, template.id, payload);
     const pendingSubgroupReferences = await persistPendingSubgroupReferenceUploads(formData, template.id, payload);
+    const subCategoryWarning = await replaceTemplateExtraSubCategories(supabase, formData, template.id);
 
     await createAuditLog(supabase, {
       entityType: "product_template",
@@ -1624,7 +1696,7 @@ export async function createProductTemplateForQuotationModal(formData: FormData)
     revalidatePath("/products/templates");
     return {
       ok: true,
-      message: templateSavedMessage("Product template created.", pendingRowReferences.failed + pendingSubgroupReferences.failed),
+      message: templateSavedMessage("Product template created.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + subCategoryWarning,
       template: await fetchProductLibraryTemplateForClient(supabase, template.id),
     };
   } catch (error) {

@@ -1,3 +1,4 @@
+import { attachExtraSubCategories, type ExtraSubRow } from "@/lib/products/template-sub-categories";
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import Link from "next/link";
 import { SaveAsCustomItemButton } from "@/components/quotations/save-as-custom-item-button";
@@ -3336,7 +3337,7 @@ export default async function QuotationBuilderPage({
     .order("name", { ascending: true })
     .returns<ProductLibraryCategory[]>();
 
-  const { data: productTemplates, error: productTemplatesError } = await supabase
+  const { data: productTemplateRows, error: productTemplatesError } = await supabase
     .from("product_templates")
     .select(
       "pricing_version,id,brand_id,main_category_id,sub_category_id,template_code,template_name,internal_selection_name,item_code,description,default_specification,material_suggestions,origin,supplier_name,default_image_url,reference_image_url,proposed_image_url_1,proposed_image_url_2,proposed_image_url_3,proposed_image_url_4,proposed_image_url_5,proposed_image_url_6,proposed_image_url_7,proposed_image_url_8,proposed_image_url_9,proposed_image_url_10,proposed_image_url_11,proposed_image_url_12,proposed_image_url_13,proposed_image_url_14,proposed_image_url_15,proposed_image_url_16,proposed_image_url_17,proposed_image_url_18,proposed_image_url_19,proposed_image_url_20,image_settings,desking_size_pricing,variant_pricing,category_pricing,accessory_pricing,unit_label,currency,default_unit_price,last_price_checked_at,price_check_interval_days,price_check_note,created_at,price_notes",
@@ -3345,6 +3346,16 @@ export default async function QuotationBuilderPage({
     .eq("lifecycle_status", "active")
     .order("template_name", { ascending: true })
     .returns<ProductLibraryTemplate[]>();
+
+  // One read-only query for every template's extra sub categories (picker filters only).
+  const { data: extraSubRows, error: extraSubRowsError } = await supabase
+    .from("product_template_sub_categories")
+    .select("product_template_id,sub_category_id,sort_order")
+    .returns<ExtraSubRow[]>();
+  if (extraSubRowsError) console.error("QUOTATION BUILDER EXTRA SUB CATEGORIES ERROR", extraSubRowsError.message);
+  const productTemplates = productTemplateRows
+    ? attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? [])
+    : productTemplateRows;
 
   const { data: brandPriceListUpdates, error: brandPriceListUpdatesError } = await supabase
     .from("brand_price_list_updates")
