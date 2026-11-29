@@ -1,0 +1,101 @@
+// Pure helpers for "image per sub category" of a product template.
+// A template can choose which of its own reference images (the 20 slots) is shown when one of ITS
+// sub categories is filtered. No choice = the default image. Display only: quotations, snapshots,
+// totals, reports, Gallery and NOA never read this.
+
+import { PROPOSED_IMAGE_SLOTS, heroSlotValue, type HeroTemplate } from "./category-hero";
+import { templateHasSub, type TemplateSubFields } from "./template-sub-categories";
+
+export type CategoryImageRow = { product_template_id: string; sub_category_id: string; image_slot: string };
+export type CategoryImageSlots = Record<string, string>;
+export type CategoryImageItem = { sub_category_id: string; image_slot: string };
+
+type TemplateWithSubs = { id: string } & TemplateSubFields;
+
+/**
+ * Group rows per template into { subId: slot }. A row is ignored when the sub is not on the
+ * template now (primary or extra) or the slot name is not one of the 20 slots.
+ */
+export function groupCategoryImageSlots(
+  rows: readonly CategoryImageRow[] | null | undefined,
+  templates: readonly TemplateWithSubs[],
+): Map<string, CategoryImageSlots> {
+  const result = new Map<string, CategoryImageSlots>();
+  if (!rows?.length) return result;
+  const templateById = new Map(templates.map((template) => [template.id, template]));
+  for (const row of rows) {
+    const template = templateById.get(row.product_template_id);
+    if (!template || !PROPOSED_IMAGE_SLOTS.includes(row.image_slot)) continue;
+    if (!templateHasSub(template, row.sub_category_id)) continue;
+    const slots = result.get(template.id) ?? {};
+    slots[row.sub_category_id] = row.image_slot;
+    result.set(template.id, slots);
+  }
+  return result;
+}
+
+/** Adds category_image_slots to templates that have choices; others are returned as the same object. A failed read changes nothing. */
+export function attachCategoryImageSlots<T extends TemplateWithSubs>(
+  templates: readonly T[],
+  rows: readonly CategoryImageRow[] | null | undefined,
+): Array<T & { category_image_slots?: CategoryImageSlots }> {
+  if (!rows?.length) return [...templates];
+  const grouped = groupCategoryImageSlots(rows, templates);
+  return templates.map((template) =>
+    grouped.has(template.id) ? { ...template, category_image_slots: grouped.get(template.id) } : template,
+  );
+}
+
+/**
+ * The image chosen for the selected sub category, or null (= use the default image). Only when a sub
+ * filter is selected, the template is in that sub, and the chosen slot still has an image.
+ */
+export function chosenCategoryImage(
+  template: (TemplateSubFields & { category_image_slots?: CategoryImageSlots }) & HeroTemplate,
+  subFilterId: string | null | undefined,
+): { slot: string; path: string } | null {
+  if (!subFilterId || !templateHasSub(template, subFilterId)) return null;
+  const slot = template.category_image_slots?.[subFilterId];
+  if (!slot) return null;
+  const path = heroSlotValue(template, slot);
+  return path ? { slot, path } : null;
+}
+
+/** Image slots of a template that have an image: the options of the "Image for this category" selector. */
+export function templateImageOptions(template: HeroTemplate | null | undefined): Array<{ slot: string; label: string; path: string }> {
+  if (!template) return [];
+  const options: Array<{ slot: string; label: string; path: string }> = [];
+  for (const [index, slot] of PROPOSED_IMAGE_SLOTS.entries()) {
+    const path = heroSlotValue(template, slot);
+    if (path) options.push({ slot, label: `IMAGE ${index + 1}`, path });
+  }
+  return options;
+}
+
+/** Form value "subId|slot" -> item (null when malformed). */
+export function parseCategoryImageValue(value: string): CategoryImageItem | null {
+  const [sub, slot, ...rest] = value.split("|");
+  if (rest.length || !sub || !slot || !PROPOSED_IMAGE_SLOTS.includes(slot)) return null;
+  return { sub_category_id: sub.trim(), image_slot: slot };
+}
+
+/**
+ * Items to save: only choices for subs that are selected on the template now, one per sub, valid
+ * slots only. Removing a sub from the template drops its choice.
+ */
+export function categoryImageItemsToSave(values: readonly string[], selectedSubIds: readonly string[]): CategoryImageItem[] {
+  const selected = new Set(selectedSubIds.filter(Boolean));
+  const bySub = new Map<string, CategoryImageItem>();
+  for (const value of values) {
+    const item = parseCategoryImageValue(value);
+    if (item && selected.has(item.sub_category_id)) bySub.set(item.sub_category_id, item);
+  }
+  return [...bySub.values()];
+}
+
+/** Hidden-input values for the form from saved choices. */
+export function categoryImageFormValues(choices: Record<string, string | null | undefined>): string[] {
+  return Object.entries(choices)
+    .filter(([sub, slot]) => sub && slot && PROPOSED_IMAGE_SLOTS.includes(slot))
+    .map(([sub, slot]) => `${sub}|${slot}`);
+}

@@ -19,6 +19,8 @@ import { TemplateFormShell } from "@/components/products/template-form-shell";
 import { CopyAiExtractionPrompt, CopyAiSetupPlanningPrompt } from "@/components/products/copy-ai-extraction-prompt";
 import { SmartProductJsonImport } from "@/components/products/smart-product-json-import";
 import { resolveImportedSubCategories } from "@/lib/products/template-sub-categories";
+import { templateImageOptions } from "@/lib/products/template-category-images";
+import type { HeroTemplate } from "@/lib/products/category-hero";
 import { SMART_SAVE_INVALID_FIELDS_MESSAGE, useSmartSetupSaveFeedback } from "@/components/products/smart-setup-save-feedback";
 import type { ExtractionPromptFocus } from "@/lib/products/product-template-ai-extraction-prompt";
 import { PendingRowReferenceProvider } from "@/components/products/pending-row-reference-context";
@@ -178,6 +180,8 @@ type ProductTemplate = {
   sub_category_id: string | null;
   /** Extra sub categories (filters/search only); the primary sub is sub_category_id. */
   extra_sub_category_ids?: string[];
+  /** Chosen image slot per sub category (display only). */
+  category_image_slots?: Record<string, string>;
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -922,6 +926,8 @@ export function ProductTemplateForm({
           defaultMainCategoryId={selectedMainCategoryId}
           defaultSubCategoryId={selectedSubCategoryId}
           defaultExtraSubCategoryIds={template?.extra_sub_category_ids}
+          imageOptions={templateImageOptions(template as unknown as HeroTemplate | null)}
+          defaultCategoryImages={template?.category_image_slots}
           appendSubRequest={appendSubRequest}
           onMainChange={setLiveMainCategoryId}
           onBrandChange={setSelectedBrandId}

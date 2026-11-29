@@ -10,6 +10,7 @@ import {
   toggleSubSelection,
 } from "@/lib/products/template-sub-categories";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
+import { ProductLibraryPreviewImage } from "@/components/products/product-library-preview-image";
 import {
   createMainCategoryFromTemplates,
   createSubCategoryFromTemplates,
@@ -198,7 +199,17 @@ function SubCategoryMultiSelect({
   mainCategoryId,
   onChange,
   selectedIds,
+  imageOptions,
+  imageChoices,
+  hadCategoryImages,
+  onImageChoice,
 }: {
+  /** Saved image slots of the template (options of "Image for this category"). */
+  imageOptions: Array<{ slot: string; label: string; path: string }>;
+  /** Chosen slot per sub category id (missing = Default). */
+  imageChoices: Record<string, string>;
+  hadCategoryImages: boolean;
+  onImageChoice: (subId: string, slot: string) => void;
   /** Every sub category of the brand (any main). */
   categories: CategoryOption[];
   hadExtras: boolean;
@@ -231,6 +242,13 @@ function SubCategoryMultiSelect({
         <input key={id} type="hidden" name="extra_sub_category_ids" value={id} />
       ))}
       {hadExtras ? <input type="hidden" name="had_extra_sub_categories" value="1" /> : null}
+      {hadCategoryImages ? <input type="hidden" name="had_category_images" value="1" /> : null}
+      {selected.map((id) => {
+        const slot = imageChoices[id];
+        return slot && imageOptions.some((option) => option.slot === slot) ? (
+          <input key={`image-${id}`} type="hidden" name="category_image" value={`${id}|${slot}`} />
+        ) : null;
+      })}
       {selected.length ? (
         <div className="mt-1 flex flex-wrap gap-1.5" aria-label="Selected sub categories">
           {selected.map((id) => (
@@ -239,6 +257,30 @@ function SubCategoryMultiSelect({
               className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-950"
             >
               {chipLabel(id)}
+              {imageOptions.length ? (
+                <span className="inline-flex items-center gap-1">
+                  {imageChoices[id] && imageOptions.find((option) => option.slot === imageChoices[id]) ? (
+                    <ProductLibraryPreviewImage
+                      alt="Image for this category"
+                      className="flex h-6 w-6 items-center justify-center overflow-hidden rounded border border-emerald-200 bg-white"
+                      path={imageOptions.find((option) => option.slot === imageChoices[id])?.path ?? null}
+                      placeholder=""
+                    />
+                  ) : null}
+                  <select
+                    aria-label={`Image for this category: ${nameById.get(id)}`}
+                    title="Image for this category"
+                    className="h-6 rounded border border-emerald-200 bg-white px-1 text-[10px] text-zinc-800"
+                    value={imageOptions.some((option) => option.slot === imageChoices[id]) ? imageChoices[id] : ""}
+                    onChange={(event) => onImageChoice(id, event.target.value)}
+                  >
+                    <option value="">Default</option>
+                    {imageOptions.map((option) => (
+                      <option key={option.slot} value={option.slot}>{option.label}</option>
+                    ))}
+                  </select>
+                </span>
+              ) : null}
               {id === split.primary ? (
                 <span className="rounded-full bg-emerald-800 px-1.5 text-[10px] font-semibold text-white">Primary</span>
               ) : parentById.get(id) === mainCategoryId ? (
@@ -299,10 +341,16 @@ export function TemplateCategoryFields({
   defaultMainCategoryId,
   defaultSubCategoryId,
   defaultExtraSubCategoryIds,
+  imageOptions = [],
+  defaultCategoryImages,
   appendSubRequest,
   onMainChange,
   onBrandChange,
 }: {
+  /** Saved image slots of the template, for the per-sub image selector. */
+  imageOptions?: Array<{ slot: string; label: string; path: string }>;
+  /** Saved image choice per sub category id. */
+  defaultCategoryImages?: Record<string, string>;
   allowQuickCreate: boolean;
   brands: BrandOption[];
   categories: CategoryOption[];
@@ -324,6 +372,8 @@ export function TemplateCategoryFields({
   );
   const [appliedAppendNonce, setAppliedAppendNonce] = useState(appendSubRequest?.nonce ?? 0);
   const hadExtras = (defaultExtraSubCategoryIds ?? []).length > 0;
+  const hadCategoryImages = Object.keys(defaultCategoryImages ?? {}).length > 0;
+  const [imageChoices, setImageChoices] = useState<Record<string, string>>(() => ({ ...(defaultCategoryImages ?? {}) }));
   if (appendSubRequest && appendSubRequest.nonce !== appliedAppendNonce) {
     setAppliedAppendNonce(appendSubRequest.nonce);
     setSelectedSubIds(appendSubSelection(selectedSubIds, appendSubRequest.ids));
@@ -416,6 +466,10 @@ export function TemplateCategoryFields({
         <SubCategoryMultiSelect
           categories={brandSubCategories}
           hadExtras={hadExtras}
+          imageOptions={imageOptions}
+          imageChoices={imageChoices}
+          hadCategoryImages={hadCategoryImages}
+          onImageChoice={(subId, slot) => setImageChoices((current) => ({ ...current, [subId]: slot }))}
           mainCategories={mainCategoryOptions}
           mainCategoryId={selectedMainCategoryId}
           onChange={setSelectedSubIds}

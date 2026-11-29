@@ -15,6 +15,7 @@ import {
   type VariantPricingRow,
 } from "@/components/products/variant-pricing-tables";
 import { ProductLibraryPreviewImage } from "@/components/products/product-library-preview-image";
+import { attachCategoryImageSlots, chosenCategoryImage, type CategoryImageRow } from "@/lib/products/template-category-images";
 import { CategoryHeroBanner } from "@/components/products/category-hero-banner";
 import { pickCategoryHero, type HeroLink, type HeroTemplate } from "@/lib/products/category-hero";
 import { ProductManagementFilterBar } from "@/components/products/product-management-filter-bar";
@@ -294,6 +295,7 @@ type ProductTemplate = {
   /** Extra subs (filters/search only). Added by the loader; the primary sub is sub_category_id. */
   extra_sub_category_ids?: string[];
   extra_main_category_ids?: string[];
+  category_image_slots?: Record<string, string>;
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -1702,6 +1704,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     { data: auditActivity, error: auditActivityError },
     { data: extraSubRows, error: extraSubRowsError },
     { data: categoryHeroRows, error: categoryHeroError },
+    { data: categoryImageRows, error: categoryImageError },
   ] = await Promise.all([
     readProductPages((from, to) => supabase
       .from("product_categories")
@@ -1813,6 +1816,12 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
       .from("product_categories")
       .select("id,hero_template_id,hero_image_slot")
       .not("hero_template_id", "is", null),
+    // Image chosen per sub category of a template (display only). Failure-tolerant: the page works without the table.
+    readProductPages((from, to) => supabase
+      .from("product_template_category_images")
+      .select("product_template_id,sub_category_id,image_slot")
+      .order("product_template_id", { ascending: true })
+      .order("sub_category_id", { ascending: true }).range(from, to).returns<CategoryImageRow[]>()),
   ]);
 
   if (brandsError) console.error("TEMPLATE BRANDS LIST ERROR", brandsError.message);
@@ -1831,6 +1840,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   if (auditActivityError) console.error("AUDIT ACTIVITY LOG ERROR", auditActivityError.message);
   if (extraSubRowsError) console.error("TEMPLATE EXTRA SUB CATEGORIES LIST ERROR", extraSubRowsError.message);
   if (categoryHeroError) console.error("CATEGORY HERO LINKS ERROR", categoryHeroError.message);
+  if (categoryImageError) console.error("TEMPLATE CATEGORY IMAGES LIST ERROR", categoryImageError.message);
 
   const manageBrandsHref = "/products/brands?addBrand=1";
   const brandList = brands ?? [];
@@ -1838,9 +1848,16 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   // Extras may be under any main of the brand; only missing/inactive categories are ignored.
   const categoryParentById = new Map(categoryList.map((category) => [category.id, category.parent_id]));
   const extraSubIdsByTemplate = groupExtraSubIds(extraSubRows ?? [], templates ?? [], categoryParentById);
-  const templateList = (templates ?? []).map((template) =>
-    withExtraCategories(template, extraSubIdsByTemplate.get(template.id), categoryParentById),
+  const templateList = attachCategoryImageSlots(
+    (templates ?? []).map((template) =>
+      withExtraCategories(template, extraSubIdsByTemplate.get(template.id), categoryParentById),
+    ),
+    categoryImageRows,
   );
+  // With a sub category filter, a template shows the image it chose for that sub; otherwise the default image.
+  const libraryCardImagePath = (template: (typeof templateList)[number]) =>
+    chosenCategoryImage(template as unknown as Parameters<typeof chosenCategoryImage>[0], selectedSubFilter)?.path ??
+    productLibraryPrimaryImage(template);
   // Hero banner for the selected category: sub hero, else main hero. Read from data already loaded.
   const heroLinkByCategoryId = new Map<string, HeroLink>((categoryHeroRows ?? []).map((row) => [row.id as string, row as HeroLink]));
   const heroTemplateById = new Map<string, HeroTemplate>(templateList.map((template) => [template.id, template as unknown as HeroTemplate]));
@@ -2075,6 +2092,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     const firstImageSettings = firstVisibleImageSlot
       ? templateImageDisplaySettings(template, firstVisibleImageSlot.field)
       : template.image_settings?.default_image_url;
+    const chosenImage = chosenCategoryImage(template as unknown as Parameters<typeof chosenCategoryImage>[0], selectedSubFilter);
     const legacyStatus = priceCheckState(
       template,
       latestPriceListUpdateByBrand.get(template.brand_id),
@@ -2103,8 +2121,8 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
         editTemplate: template.id,
         addTemplate: null,
       }),
-      imageSettings: firstImageSettings,
-      imageValue: firstImageValue,
+      imageSettings: chosenImage ? templateImageDisplaySettings(template, chosenImage.slot as ProductTemplateImageField) : firstImageSettings,
+      imageValue: chosenImage ? chosenImage.path : firstImageValue,
       isSelected: template.id === openTemplateId,
       lifecycleStatus: templateLifecycleById.get(template.id) ?? "active",
       openHref: templatesHref(params, {
@@ -2467,7 +2485,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                           <ProductLibraryPreviewImage
                             alt={template.template_name}
                             className="flex h-full w-full items-center justify-center"
-                            path={productLibraryPrimaryImage(template)}
+                            path={libraryCardImagePath(template)}
                           />
                         }
                         metaLine={brandAndCategoryLine(brandMap.get(template.brand_id) ?? "Unknown brand", categoryNames)}

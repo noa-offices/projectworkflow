@@ -1,4 +1,5 @@
 import { attachCategoryHeroes } from "@/lib/products/category-hero";
+import { attachCategoryImageSlots, type CategoryImageRow } from "@/lib/products/template-category-images";
 import { attachExtraSubCategories, type ExtraSubRow } from "@/lib/products/template-sub-categories";
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import { notFound } from "next/navigation";
@@ -168,6 +169,7 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
     { data: templateMaterialGroupItems },
     { data: extraSubRows },
     { data: categoryHeroRows },
+    { data: categoryImageRows },
   ] = await Promise.all([
     readProductPages((from, to) => supabase
       .from("product_categories")
@@ -248,10 +250,15 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
       .from("product_categories")
       .select("id,hero_template_id,hero_image_slot")
       .not("hero_template_id", "is", null),
+    // Image chosen per sub category (display only); an error (e.g. before the migration) just means default images.
+    supabase
+      .from("product_template_category_images")
+      .select("product_template_id,sub_category_id,image_slot")
+      .returns<CategoryImageRow[]>(),
   ]);
   const productCategories = productCategoryRows ? attachCategoryHeroes(productCategoryRows, categoryHeroRows) : productCategoryRows;
   const productTemplates = productTemplateRows
-    ? attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? [])
+    ? attachCategoryImageSlots(attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? []), categoryImageRows)
     : productTemplateRows;
 
   const updatesByBrand = new Map<string, NonNullable<typeof brandPriceListUpdates>>();
