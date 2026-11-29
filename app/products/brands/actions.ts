@@ -357,12 +357,18 @@ export async function permanentlyDeleteCategory(formData: FormData) {
     .select("id", { count: "exact", head: true })
     .or(`main_category_id.eq.${id},sub_category_id.eq.${id}`);
 
-  if (childError || templateError) {
-    console.error("CATEGORY DEPENDENCY CHECK ERROR", childError?.message ?? templateError?.message);
+  // Extra sub categories of templates also count as use. If that table is not available the check fails safe.
+  const { count: extraSubCount, error: extraSubError } = await supabase
+    .from("product_template_sub_categories")
+    .select("id", { count: "exact", head: true })
+    .eq("sub_category_id", id);
+
+  if (childError || templateError || extraSubError) {
+    console.error("CATEGORY DEPENDENCY CHECK ERROR", childError?.message ?? templateError?.message ?? extraSubError?.message);
     redirectToBrands("Category dependencies could not be checked.", { status: "archive" });
   }
 
-  if ((childCount ?? 0) > 0 || (templateCount ?? 0) > 0) {
+  if ((childCount ?? 0) > 0 || (templateCount ?? 0) > 0 || (extraSubCount ?? 0) > 0) {
     redirectToBrands("This category has subcategories or product templates. Keep it archived.", {
       status: "archive",
     });

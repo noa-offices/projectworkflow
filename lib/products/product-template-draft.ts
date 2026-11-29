@@ -284,6 +284,8 @@ export type ProductTemplateDraft = {
   extractionWarnings: string[];
   confidence: number | null;
   sources: ProductTemplateDraftSource[];
+  /** Optional sub category NAMES (under the form's selected main). Matched and applied by the template form. */
+  subCategories?: string[];
 };
 
 export type ProductTemplateDraftIssue = {
@@ -355,6 +357,22 @@ function currency(value: unknown, path: string, issues: IssueCollector): Product
     return null;
   }
   return normalized as ProductTemplateDraftCurrency;
+}
+
+/** Optional list of sub category names. Bad entries only warn; this never blocks an import. */
+function optionalSubCategoryNames(value: unknown, issues: IssueCollector): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    warning(issues, "draft.subCategories", "subCategories should be a list of names. It was ignored.");
+    return [];
+  }
+  const names: string[] = [];
+  value.forEach((entry, index) => {
+    const name = typeof entry === "string" ? entry.trim() : "";
+    if (!name) { warning(issues, `draft.subCategories[${index}]`, "Expected a sub category name. It was skipped."); return; }
+    if (!names.some((existing) => existing.toLowerCase() === name.toLowerCase())) names.push(name);
+  });
+  return names.slice(0, 30);
 }
 
 function array(value: unknown, path: string, issues: IssueCollector) {
@@ -862,6 +880,7 @@ export function normalizeProductTemplateDraft(input: unknown): ProductTemplateDr
   const sources = array(root.sources, "draft.sources", issues).map((value, index) => source(value, `draft.sources[${index}]`, issues));
   uniqueIds(sources.map((item) => item.id), "draft.sources", issues);
 
+  const subCategories = optionalSubCategoryNames(root.subCategories, issues);
   const draft: ProductTemplateDraft = {
     version: PRODUCT_TEMPLATE_DRAFT_VERSION,
     template,
@@ -873,6 +892,7 @@ export function normalizeProductTemplateDraft(input: unknown): ProductTemplateDr
     extractionWarnings,
     confidence,
     sources,
+    ...(subCategories.length ? { subCategories } : {}),
   };
   const valid = issues.errors.length === 0;
   return { valid, errors: issues.errors, warnings: issues.warnings, draft: valid ? draft : null };

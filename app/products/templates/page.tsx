@@ -61,6 +61,12 @@ import { flattenBaseModelPricingRows } from "@/lib/products/base-model-pricing-g
 import { flattenWorkstationPricingRows } from "@/lib/products/workstation-pricing-groups";
 import { loadSupplierFamilyPriceStatusMap } from "@/lib/products/supplier-family-price-status-loader";
 import { readProductPages } from "@/lib/products/supplier-price-repository";
+import {
+  groupExtraSubIds,
+  templateHasSub,
+  templateSubIds,
+  type ExtraSubRow,
+} from "@/lib/products/template-sub-categories";
 import { supplierFamilyStatusPresentation } from "@/lib/products/supplier-family-status";
 import { createClient } from "@/lib/supabase/server";
 import { profileDisplayName } from "@/lib/user-display";
@@ -280,6 +286,8 @@ type ProductTemplate = {
   brand_id: string;
   main_category_id: string | null;
   sub_category_id: string | null;
+  /** Extra subs (filters/search only). Added by the loader; the primary sub is sub_category_id. */
+  extra_sub_category_ids?: string[];
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -632,6 +640,7 @@ function templateSearchText(
     brandMap.get(template.brand_id),
     template.main_category_id ? categoryMap.get(template.main_category_id) : null,
     template.sub_category_id ? categoryMap.get(template.sub_category_id) : null,
+    ...(template.extra_sub_category_ids ?? []).map((id) => categoryMap.get(id)),
   ];
 
   for (const row of flattenWorkstationPricingRows<DeskingSizePricingRow>(template.desking_size_pricing ?? [])) {
@@ -1685,6 +1694,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     { data: templatePriceHistory, error: templatePriceHistoryError },
     { data: templateDetailPriceHistory, error: templateDetailPriceHistoryError },
     { data: auditActivity, error: auditActivityError },
+    { data: extraSubRows, error: extraSubRowsError },
   ] = await Promise.all([
     readProductPages((from, to) => supabase
       .from("product_categories")
@@ -1785,6 +1795,12 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
       .order("created_at", { ascending: false })
       .limit(500)
       .returns<AuditActivityEntry[]>() : Promise.resolve({ data: [], error: null }),
+    // One read for every template's extra sub categories (filters/search only). Read-only, user session.
+    readProductPages((from, to) => supabase
+      .from("product_template_sub_categories")
+      .select("product_template_id,sub_category_id,sort_order")
+      .order("product_template_id", { ascending: true })
+      .order("sub_category_id", { ascending: true }).range(from, to).returns<ExtraSubRow[]>()),
   ]);
 
   if (brandsError) console.error("TEMPLATE BRANDS LIST ERROR", brandsError.message);
@@ -1801,11 +1817,22 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   if (templatePriceHistoryError) console.error("TEMPLATE PRICE HISTORY ERROR", templatePriceHistoryError.message);
   if (templateDetailPriceHistoryError) console.error("TEMPLATE DETAIL PRICE HISTORY ERROR", templateDetailPriceHistoryError.message);
   if (auditActivityError) console.error("AUDIT ACTIVITY LOG ERROR", auditActivityError.message);
+  if (extraSubRowsError) console.error("TEMPLATE EXTRA SUB CATEGORIES LIST ERROR", extraSubRowsError.message);
 
   const manageBrandsHref = "/products/brands?addBrand=1";
   const brandList = brands ?? [];
   const categoryList = categories ?? [];
-  const templateList = templates ?? [];
+  // Extras whose sub is not under the template's current main are ignored (stale rows).
+  const extraSubIdsByTemplate = groupExtraSubIds(
+    extraSubRows ?? [],
+    templates ?? [],
+    new Map(categoryList.map((category) => [category.id, category.parent_id])),
+  );
+  const templateList = (templates ?? []).map((template) =>
+    extraSubIdsByTemplate.has(template.id)
+      ? { ...template, extra_sub_category_ids: extraSubIdsByTemplate.get(template.id) }
+      : template,
+  );
   const archiveEndpointById = new Map(templateList.map((template) => [template.id, template]));
   const templateLifecycleById = new Map<string, "active" | "archived" | "discontinued">(
     templateList.map((template) => [template.id, normalizeTemplateLifecycleStatus(template)]),
@@ -2056,6 +2083,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
       mainCategoryId: template.main_category_id ?? "",
       priceKey: legacyStatus.key,
       subCategoryId: template.sub_category_id ?? "",
+      subCategoryIds: templateSubIds(template),
       editHref: templatesHref(params, {
         template: template.id,
         editTemplate: template.id,
@@ -2148,7 +2176,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     const matchesMain =
       !selectedMainFilter || template.main_category_id === selectedMainFilter;
     const matchesSub =
-      !selectedSubFilter || template.sub_category_id === selectedSubFilter;
+      !selectedSubFilter || templateHasSub(template, selectedSubFilter);
 
     return matchesSearch && matchesBrand && matchesMain && matchesSub;
   });
@@ -2217,7 +2245,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   const selectedCategoryTemplates = selectedCategory
     ? selectedBrandTemplates.filter((template) =>
         selectedSubCategory
-          ? template.sub_category_id === selectedSubCategory.id
+          ? templateHasSub(template, selectedSubCategory.id)
           : template.main_category_id === selectedCategory.id
       )
     : [];
@@ -2248,7 +2276,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
         if (selectedMainFilter && template.main_category_id !== selectedMainFilter) {
           return false;
         }
-        return template.sub_category_id === category.id;
+        return templateHasSub(template, category.id);
       }).length,
     }))
     .filter((category) => category.count > 0);

@@ -124,6 +124,7 @@ import {
 import { LinkedAccessoryList } from "./linked-accessory-list";
 import { LinkedAccessoryPopup } from "./linked-accessory-popup";
 import { linkedAccessoryPopupBlockReason, linkedAccessoryRow } from "@/lib/products/linked-accessory-rules";
+import { templateHasSub, templateSubIds } from "@/lib/products/template-sub-categories";
 import { linkedAccessorySummary as linkedAccessorySummaryText, linkedAccessoryName } from "./linked-accessory-view";
 import { AccessoryBlockedList, accessoryBlockedEntries, AccessoryGroupCounts, AccessoryGroupsToolbar, revealAccessoryGroup } from "./accessory-group-status";
 
@@ -148,6 +149,8 @@ export type ProductLibraryTemplate = {
   brand_id: string;
   main_category_id: string | null;
   sub_category_id: string | null;
+  /** Extra subs, for picker filters/counts only. Quotation data uses the primary sub. */
+  extra_sub_category_ids?: string[];
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -768,6 +771,7 @@ function matchesTemplateSearch({
     brandNameById.get(template.brand_id),
     template.main_category_id ? categoryNameById.get(template.main_category_id) : null,
     template.sub_category_id ? categoryNameById.get(template.sub_category_id) : null,
+    ...(template.extra_sub_category_ids ?? []).map((id) => categoryNameById.get(id)),
     ...flattenWorkstationPricingRows<DeskingSizePricingRow>(template.desking_size_pricing ?? []).flatMap((row) => [
       row.label,
       row.supplier_price_list_code,
@@ -1268,7 +1272,7 @@ export function ProductLibrarySelector({
 
     if (brandId && template.brand_id !== brandId) return false;
     if (categoryId && template.main_category_id !== categoryId) return false;
-    if (subcategoryId && template.sub_category_id !== subcategoryId) return false;
+    if (subcategoryId && !templateHasSub(template, subcategoryId)) return false;
 
     return true;
   });
@@ -1350,8 +1354,9 @@ export function ProductLibrarySelector({
       if (template.main_category_id) {
         map.set(template.main_category_id, (map.get(template.main_category_id) ?? 0) + 1);
       }
-      if (template.sub_category_id) {
-        map.set(template.sub_category_id, (map.get(template.sub_category_id) ?? 0) + 1);
+      // Primary sub plus extra subs: one count per sub category per template, never twice.
+      for (const subId of templateSubIds(template)) {
+        map.set(subId, (map.get(subId) ?? 0) + 1);
       }
     }
 
