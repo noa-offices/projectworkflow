@@ -63,8 +63,11 @@ import { loadSupplierFamilyPriceStatusMap } from "@/lib/products/supplier-family
 import { readProductPages } from "@/lib/products/supplier-price-repository";
 import {
   groupExtraSubIds,
+  templateHasMain,
   templateHasSub,
+  templateMainIds,
   templateSubIds,
+  withExtraCategories,
   type ExtraSubRow,
 } from "@/lib/products/template-sub-categories";
 import { supplierFamilyStatusPresentation } from "@/lib/products/supplier-family-status";
@@ -288,6 +291,7 @@ type ProductTemplate = {
   sub_category_id: string | null;
   /** Extra subs (filters/search only). Added by the loader; the primary sub is sub_category_id. */
   extra_sub_category_ids?: string[];
+  extra_main_category_ids?: string[];
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -1822,16 +1826,11 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   const manageBrandsHref = "/products/brands?addBrand=1";
   const brandList = brands ?? [];
   const categoryList = categories ?? [];
-  // Extras whose sub is not under the template's current main are ignored (stale rows).
-  const extraSubIdsByTemplate = groupExtraSubIds(
-    extraSubRows ?? [],
-    templates ?? [],
-    new Map(categoryList.map((category) => [category.id, category.parent_id])),
-  );
+  // Extras may be under any main of the brand; only missing/inactive categories are ignored.
+  const categoryParentById = new Map(categoryList.map((category) => [category.id, category.parent_id]));
+  const extraSubIdsByTemplate = groupExtraSubIds(extraSubRows ?? [], templates ?? [], categoryParentById);
   const templateList = (templates ?? []).map((template) =>
-    extraSubIdsByTemplate.has(template.id)
-      ? { ...template, extra_sub_category_ids: extraSubIdsByTemplate.get(template.id) }
-      : template,
+    withExtraCategories(template, extraSubIdsByTemplate.get(template.id), categoryParentById),
   );
   const archiveEndpointById = new Map(templateList.map((template) => [template.id, template]));
   const templateLifecycleById = new Map<string, "active" | "archived" | "discontinued">(
@@ -2084,6 +2083,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
       priceKey: legacyStatus.key,
       subCategoryId: template.sub_category_id ?? "",
       subCategoryIds: templateSubIds(template),
+      mainCategoryIds: templateMainIds(template),
       editHref: templatesHref(params, {
         template: template.id,
         editTemplate: template.id,
@@ -2174,7 +2174,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     const matchesBrand =
       !selectedBrandFilter || template.brand_id === selectedBrandFilter;
     const matchesMain =
-      !selectedMainFilter || template.main_category_id === selectedMainFilter;
+      !selectedMainFilter || templateHasMain(template, selectedMainFilter);
     const matchesSub =
       !selectedSubFilter || templateHasSub(template, selectedSubFilter);
 
@@ -2246,7 +2246,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     ? selectedBrandTemplates.filter((template) =>
         selectedSubCategory
           ? templateHasSub(template, selectedSubCategory.id)
-          : template.main_category_id === selectedCategory.id
+          : templateHasMain(template, selectedCategory.id)
       )
     : [];
   const selectedCategorySubcategories = selectedMainCategory
@@ -2265,7 +2265,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     .map((category) => ({
       id: category.id,
       label: category.name,
-      count: brandScopedLibraryTemplates.filter((template) => template.main_category_id === category.id).length,
+      count: brandScopedLibraryTemplates.filter((template) => templateHasMain(template, category.id)).length,
     }))
     .filter((category) => category.count > 0);
   const librarySubCategoryOptions = visibleSubCategories
@@ -2273,7 +2273,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
       id: category.id,
       label: category.name,
       count: brandScopedLibraryTemplates.filter((template) => {
-        if (selectedMainFilter && template.main_category_id !== selectedMainFilter) {
+        if (selectedMainFilter && !templateHasMain(template, selectedMainFilter)) {
           return false;
         }
         return templateHasSub(template, category.id);

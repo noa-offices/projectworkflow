@@ -51,6 +51,7 @@ export type ProductManagementTemplateRow = ProductManagementTemplateResult & {
   subCategoryId: string;
   /** Primary sub first, then extra subs, once each. Filters match any of them. */
   subCategoryIds?: string[];
+  mainCategoryIds?: string[];
 };
 
 type FilterValues = { brand: string; main: string; priceStatus: string; q: string; sub: string };
@@ -132,7 +133,7 @@ export function ProductManagementFilterProvider({
     const words = deferredQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const structureRows = rows.filter((row) =>
       (!filters.brand || row.brandId === filters.brand) &&
-      (!filters.main || row.mainCategoryId === filters.main) &&
+      (!filters.main || row.mainCategoryId === filters.main || (row.mainCategoryIds ?? []).includes(filters.main)) &&
       (!filters.sub || row.subCategoryId === filters.sub || (row.subCategoryIds ?? []).includes(filters.sub)) &&
       words.every((word) => row.searchText.includes(word)));
     const summary: PriceSummary = { current: 0, due: 0, needs_check: 0, no_price_list_date: 0, scheduled: 0, total: structureRows.length };
