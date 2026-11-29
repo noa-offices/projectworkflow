@@ -8,6 +8,15 @@ import { PendingSubmitButton } from "@/components/pending-submit-button";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { defaultCurrency, normalizeCurrency, supportedCurrencies } from "@/lib/currencies";
 import { ensureDefaultProductCategoryTree } from "@/lib/product-default-category-tree";
+import { CategoryHeroPicker } from "@/components/products/category-hero-picker";
+import {
+  HERO_UNAVAILABLE_NOTE,
+  PROPOSED_IMAGE_SLOTS,
+  canSetCategoryHero,
+  resolveCategoryHeroPath,
+  type HeroLink,
+  type HeroTemplate,
+} from "@/lib/products/category-hero";
 import { createClient } from "@/lib/supabase/server";
 import { BrandPriceCheckMethodField } from "@/components/products/brand-price-check-method";
 import { BrandsBrowser, type BrandCardRow } from "@/components/products/brands-browser";
@@ -420,6 +429,36 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
 
   const brandList = brands ?? [];
   const categoryList = categories ?? [];
+
+  // Hero image links (separate, failure-tolerant read: the page works before the migration is applied).
+  const canChooseHero = canSetCategoryHero(auth.profile?.role);
+  const heroLinks = new Map<string, HeroLink>();
+  const heroTemplateById = new Map<string, HeroTemplate>();
+  if (canChooseHero) {
+    const { data: heroRows, error: heroRowsError } = await supabase
+      .from("product_categories")
+      .select("id,hero_template_id,hero_image_slot")
+      .not("hero_template_id", "is", null);
+    if (heroRowsError) console.error("CATEGORY HERO LINKS ERROR", heroRowsError.message);
+    for (const row of heroRows ?? []) heroLinks.set(row.id as string, row as HeroLink);
+    const heroTemplateIds = [...new Set([...heroLinks.values()].map((link) => link.hero_template_id as string))];
+    if (heroTemplateIds.length) {
+      const { data: heroTemplates } = await supabase
+        .from("product_templates")
+        .select(`id,is_active,lifecycle_status,default_image_url,reference_image_url,image_settings,${PROPOSED_IMAGE_SLOTS.join(",")}`)
+        .in("id", heroTemplateIds);
+      for (const template of (heroTemplates ?? []) as unknown as HeroTemplate[]) heroTemplateById.set(template.id, template);
+    }
+  }
+  const HeroPickerFor = ({ categoryId, categoryName }: { categoryId: string; categoryName: string }) => (
+    <CategoryHeroPicker
+      categoryId={categoryId}
+      categoryName={categoryName}
+      currentPath={resolveCategoryHeroPath(heroLinks.get(categoryId), heroTemplateById)}
+      hasLink={heroLinks.has(categoryId)}
+      unavailableNote={HERO_UNAVAILABLE_NOTE}
+    />
+  );
   const archivedBrandList = brandList.filter((brand) => !brand.is_active);
   const activeCategoryList = categoryList.filter((category) => category.is_active);
   const archivedMainCategories = categoryList.filter(
@@ -689,6 +728,7 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
                                       })}
                                       label="+ Subcategory"
                                     />
+                                    {canChooseHero ? <HeroPickerFor categoryId={category.id} categoryName={category.name} /> : null}
                                     <details>
                                       <summary className="inline-flex h-8 cursor-pointer list-none items-center justify-center rounded-md border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50">
                                         Edit
@@ -773,6 +813,7 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
                             </p>
                             <StatusBadge active={subCategory.is_active} />
                             <div className="flex gap-2 justify-self-start md:justify-self-end">
+                              {canChooseHero ? <HeroPickerFor categoryId={subCategory.id} categoryName={subCategory.name} /> : null}
                               <details>
                                 <summary className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50">
                                   Edit

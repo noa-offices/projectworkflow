@@ -124,6 +124,8 @@ import {
 import { LinkedAccessoryList } from "./linked-accessory-list";
 import { LinkedAccessoryPopup } from "./linked-accessory-popup";
 import { linkedAccessoryPopupBlockReason, linkedAccessoryRow } from "@/lib/products/linked-accessory-rules";
+import { CategoryHeroBanner } from "@/components/products/category-hero-banner";
+import { heroLinkMap, pickCategoryHero, type HeroTemplate } from "@/lib/products/category-hero";
 import { templateHasMain, templateHasSub, templateMainIds, templateSubIds } from "@/lib/products/template-sub-categories";
 import { linkedAccessorySummary as linkedAccessorySummaryText, linkedAccessoryName } from "./linked-accessory-view";
 import { AccessoryBlockedList, accessoryBlockedEntries, AccessoryGroupCounts, AccessoryGroupsToolbar, revealAccessoryGroup } from "./accessory-group-status";
@@ -141,6 +143,9 @@ export type ProductLibraryCategory = {
   brand_id: string;
   parent_id: string | null;
   name: string;
+  /** Hero image link (template id + image slot). Display only. */
+  hero_template_id?: string | null;
+  hero_image_slot?: string | null;
 };
 
 export type ProductLibraryTemplate = {
@@ -1245,6 +1250,13 @@ export function ProductLibrarySelector({
     [categories],
   );
   const mainCategories = categories.filter((category) => !category.parent_id);
+  // Hero banner: sub hero, else main hero, from data already loaded (only active templates can be a source).
+  const pickerCategoryHero = pickCategoryHero({
+    subId: subcategoryId,
+    mainId: categoryId,
+    heroByCategoryId: heroLinkMap(categories),
+    templateById: templateById as unknown as ReadonlyMap<string, HeroTemplate>,
+  });
   const subcategories = categories.filter((category) => category.parent_id);
   const componentsByTemplate = useMemo(() => {
     const map = new Map<string, ProductLibraryComponent[]>();
@@ -1667,6 +1679,11 @@ export function ProductLibrarySelector({
                     Reset
                   </button>
                 </div>
+                {!hasSearch && pickerCategoryHero ? (
+                  <div className="shrink-0 px-3 pt-3">
+                    <CategoryHeroBanner alt="Category hero" path={pickerCategoryHero.path} />
+                  </div>
+                ) : null}
                 {hasSearch ? (
                   <div className="shrink-0 border-b border-zinc-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
                     Searching across all products
