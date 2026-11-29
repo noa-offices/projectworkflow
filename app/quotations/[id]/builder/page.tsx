@@ -1,3 +1,4 @@
+import { attachCategoryHeroes } from "@/lib/products/category-hero";
 import { attachExtraSubCategories, type ExtraSubRow } from "@/lib/products/template-sub-categories";
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import Link from "next/link";
@@ -3328,7 +3329,7 @@ export default async function QuotationBuilderPage({
     }
   }
 
-  const { data: productCategories, error: productCategoriesError } = await supabase
+  const { data: productCategoryRows, error: productCategoriesError } = await supabase
     .from("product_categories")
     .select("id,brand_id,parent_id,name")
     .eq("is_active", true)
@@ -3353,6 +3354,13 @@ export default async function QuotationBuilderPage({
     .select("product_template_id,sub_category_id,sort_order")
     .returns<ExtraSubRow[]>();
   if (extraSubRowsError) console.error("QUOTATION BUILDER EXTRA SUB CATEGORIES ERROR", extraSubRowsError.message);
+  // Category hero links: one small read-only query; a failure (e.g. before the migration) just means no hero.
+  const { data: categoryHeroRows, error: categoryHeroError } = await supabase
+    .from("product_categories")
+    .select("id,hero_template_id,hero_image_slot")
+    .not("hero_template_id", "is", null);
+  if (categoryHeroError) console.error("QUOTATION BUILDER CATEGORY HERO ERROR", categoryHeroError.message);
+  const productCategories = productCategoryRows ? attachCategoryHeroes(productCategoryRows, categoryHeroRows) : productCategoryRows;
   const productTemplates = productTemplateRows
     ? attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? [])
     : productTemplateRows;

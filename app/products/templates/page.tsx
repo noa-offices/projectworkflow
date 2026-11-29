@@ -15,6 +15,8 @@ import {
   type VariantPricingRow,
 } from "@/components/products/variant-pricing-tables";
 import { ProductLibraryPreviewImage } from "@/components/products/product-library-preview-image";
+import { CategoryHeroBanner } from "@/components/products/category-hero-banner";
+import { pickCategoryHero, type HeroLink, type HeroTemplate } from "@/lib/products/category-hero";
 import { ProductManagementFilterBar } from "@/components/products/product-management-filter-bar";
 import {
   ProductManagementFilterProvider,
@@ -1699,6 +1701,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
     { data: templateDetailPriceHistory, error: templateDetailPriceHistoryError },
     { data: auditActivity, error: auditActivityError },
     { data: extraSubRows, error: extraSubRowsError },
+    { data: categoryHeroRows, error: categoryHeroError },
   ] = await Promise.all([
     readProductPages((from, to) => supabase
       .from("product_categories")
@@ -1805,6 +1808,11 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
       .select("product_template_id,sub_category_id,sort_order")
       .order("product_template_id", { ascending: true })
       .order("sub_category_id", { ascending: true }).range(from, to).returns<ExtraSubRow[]>()),
+    // Category hero links: a separate small read so the page still works before the migration is applied.
+    supabase
+      .from("product_categories")
+      .select("id,hero_template_id,hero_image_slot")
+      .not("hero_template_id", "is", null),
   ]);
 
   if (brandsError) console.error("TEMPLATE BRANDS LIST ERROR", brandsError.message);
@@ -1822,6 +1830,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   if (templateDetailPriceHistoryError) console.error("TEMPLATE DETAIL PRICE HISTORY ERROR", templateDetailPriceHistoryError.message);
   if (auditActivityError) console.error("AUDIT ACTIVITY LOG ERROR", auditActivityError.message);
   if (extraSubRowsError) console.error("TEMPLATE EXTRA SUB CATEGORIES LIST ERROR", extraSubRowsError.message);
+  if (categoryHeroError) console.error("CATEGORY HERO LINKS ERROR", categoryHeroError.message);
 
   const manageBrandsHref = "/products/brands?addBrand=1";
   const brandList = brands ?? [];
@@ -1832,6 +1841,11 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   const templateList = (templates ?? []).map((template) =>
     withExtraCategories(template, extraSubIdsByTemplate.get(template.id), categoryParentById),
   );
+  // Hero banner for the selected category: sub hero, else main hero. Read from data already loaded.
+  const heroLinkByCategoryId = new Map<string, HeroLink>((categoryHeroRows ?? []).map((row) => [row.id as string, row as HeroLink]));
+  const heroTemplateById = new Map<string, HeroTemplate>(templateList.map((template) => [template.id, template as unknown as HeroTemplate]));
+  const categoryHero = pickCategoryHero({ subId: selectedSubFilter, mainId: selectedMainFilter, heroByCategoryId: heroLinkByCategoryId, templateById: heroTemplateById });
+  const categoryHeroName = categoryHero ? categoryList.find((category) => category.id === categoryHero.categoryId)?.name ?? "Category" : "Category";
   const archiveEndpointById = new Map(templateList.map((template) => [template.id, template]));
   const templateLifecycleById = new Map<string, "active" | "archived" | "discontinued">(
     templateList.map((template) => [template.id, normalizeTemplateLifecycleStatus(template)]),
@@ -2313,6 +2327,11 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                 </p>
               ) : null}
             </div>
+
+            <CategoryHeroBanner
+              alt={categoryHeroName}
+              path={categoryHero?.path ?? null}
+            />
 
             <ProductLibraryBrowseControls
               key={`${selectedBrandFilter}:${selectedMainFilter}:${selectedSubFilter}:${searchQuery}`}

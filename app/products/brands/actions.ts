@@ -5,6 +5,13 @@ import { redirect } from "next/navigation";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { defaultCurrency, normalizeCurrency } from "@/lib/currencies";
 import { ensureDefaultProductCategoryTree } from "@/lib/product-default-category-tree";
+import {
+  PROPOSED_IMAGE_SLOTS,
+  canSetCategoryHero,
+  heroCandidates,
+  validateHeroSelection,
+  type HeroTemplate,
+} from "@/lib/products/category-hero";
 import { createClient } from "@/lib/supabase/server";
 import { setPriceCheckModeAction } from "@/components/products/manual-price-check-actions";
 
@@ -230,6 +237,123 @@ export async function createCategory(formData: FormData) {
 
   revalidatePath("/products/brands");
   redirectWithMessage("Category created.");
+}
+
+const HERO_TEMPLATE_COLUMNS = `id,brand_id,template_name,main_category_id,sub_category_id,is_active,lifecycle_status,default_image_url,reference_image_url,image_settings,${PROPOSED_IMAGE_SLOTS.join(",")}`;
+
+type HeroExtraSub = { id: string; parent_id: string | null };
+
+/** Extra subs of one template (id + parent main). Failure-tolerant: returns [] if the table is not there yet. */
+async function readTemplateExtraSubs(supabase: Awaited<ReturnType<typeof createClient>>, templateId: string): Promise<HeroExtraSub[]> {
+  const { data: rows, error } = await supabase
+    .from("product_template_sub_categories")
+    .select("sub_category_id")
+    .eq("product_template_id", templateId);
+  if (error || !rows?.length) return [];
+  const { data: subs } = await supabase
+    .from("product_categories")
+    .select("id,parent_id")
+    .in("id", rows.map((row) => row.sub_category_id as string));
+  return (subs ?? []) as HeroExtraSub[];
+}
+
+/** Set or remove the hero image link of a category. User-session client; RLS still applies. */
+export async function setCategoryHeroImage(formData: FormData) {
+  const auth = await requireProductLibraryManager();
+  const role = auth.profile?.role;
+  const categoryId = textValue(formData, "category_id");
+  const remove = textValue(formData, "remove") === "1";
+
+  if (!canSetCategoryHero(role)) redirectWithMessage("You do not have permission to set a category hero image.");
+  if (!categoryId) redirectWithMessage("Category id is required.");
+
+  const supabase = await createClient();
+  let link: { hero_template_id: string | null; hero_image_slot: string | null } = { hero_template_id: null, hero_image_slot: null };
+
+  if (!remove) {
+    const templateId = textValue(formData, "template_id");
+    const slot = textValue(formData, "slot");
+    const { data: category } = await supabase
+      .from("product_categories")
+      .select("id,brand_id,parent_id")
+      .eq("id", categoryId)
+      .maybeSingle();
+    const { data: template } = templateId
+      ? await supabase.from("product_templates").select(HERO_TEMPLATE_COLUMNS).eq("id", templateId).maybeSingle()
+      : { data: null };
+    const extraSubs = template ? await readTemplateExtraSubs(supabase, templateId) : [];
+    const check = validateHeroSelection({
+      role,
+      category: category as { id: string; brand_id: string; parent_id: string | null } | null,
+      template: template as unknown as HeroTemplate | null,
+      slot,
+      extraSubs,
+    });
+    if (!check.ok) redirectWithMessage(check.message);
+    link = { hero_template_id: templateId, hero_image_slot: slot };
+  }
+
+  const { error } = await supabase.from("product_categories").update(link).eq("id", categoryId);
+  if (error) {
+    console.error("CATEGORY HERO SAVE ERROR", error.message);
+    redirectWithMessage("Hero image could not be saved.");
+  }
+
+  revalidatePath("/products/brands");
+  revalidatePath("/products/templates");
+  redirectWithMessage(remove ? "Hero image removed." : "Hero image saved.");
+}
+
+export type CategoryHeroCandidate = { templateId: string; templateName: string; slot: string; label: string; path: string };
+
+/** Reference images of the active templates in a category. Called only when the panel is opened. */
+export async function loadCategoryHeroCandidates(categoryId: string): Promise<{ items: CategoryHeroCandidate[]; error?: string }> {
+  const auth = await requireProductLibraryManager();
+  if (!canSetCategoryHero(auth.profile?.role)) return { items: [], error: "You do not have permission." };
+  if (!/^[0-9a-f-]{36}$/i.test(categoryId)) return { items: [], error: "Category was not found." };
+
+  const supabase = await createClient();
+  const { data: category } = await supabase
+    .from("product_categories")
+    .select("id,brand_id,parent_id")
+    .eq("id", categoryId)
+    .maybeSingle();
+  if (!category) return { items: [], error: "Category was not found." };
+
+  // Subs whose extras count for this category: itself (sub) or all its subs (main).
+  let subIds = [category.id as string];
+  if (!category.parent_id) {
+    const { data: subs } = await supabase.from("product_categories").select("id").eq("parent_id", category.id);
+    subIds = (subs ?? []).map((sub) => sub.id as string);
+  }
+  const { data: extraRows } = subIds.length
+    ? await supabase.from("product_template_sub_categories").select("product_template_id").in("sub_category_id", subIds)
+    : { data: [] as Array<{ product_template_id: string }> };
+  const extraTemplateIds = [...new Set((extraRows ?? []).map((row) => row.product_template_id as string))];
+
+  const primaryColumn = category.parent_id ? "sub_category_id" : "main_category_id";
+  const filter = [`${primaryColumn}.eq.${category.id}`, ...(extraTemplateIds.length ? [`id.in.(${extraTemplateIds.join(",")})`] : [])].join(",");
+  const { data: templates, error } = await supabase
+    .from("product_templates")
+    .select(HERO_TEMPLATE_COLUMNS)
+    .eq("brand_id", category.brand_id)
+    .eq("is_active", true)
+    .eq("lifecycle_status", "active")
+    .or(filter)
+    .order("template_name", { ascending: true })
+    .limit(60);
+  if (error) {
+    console.error("CATEGORY HERO CANDIDATES ERROR", error.message);
+    return { items: [], error: "Images could not be loaded." };
+  }
+
+  const items: CategoryHeroCandidate[] = [];
+  for (const template of (templates ?? []) as unknown as Array<HeroTemplate & { template_name: string }>) {
+    for (const candidate of heroCandidates(template)) {
+      items.push({ templateId: template.id, templateName: template.template_name, ...candidate });
+    }
+  }
+  return { items };
 }
 
 export async function updateCategory(formData: FormData) {

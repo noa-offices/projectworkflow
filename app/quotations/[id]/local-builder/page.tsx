@@ -1,3 +1,4 @@
+import { attachCategoryHeroes } from "@/lib/products/category-hero";
 import { attachExtraSubCategories, type ExtraSubRow } from "@/lib/products/template-sub-categories";
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import { notFound } from "next/navigation";
@@ -156,7 +157,7 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
 
   // The complete library is also needed for selection and pricing after opening the selector.
   const [
-    { data: productCategories },
+    { data: productCategoryRows },
     { data: productTemplateRows },
     { data: brandPriceListUpdates },
     { data: productComponents },
@@ -166,6 +167,7 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
     { data: templateMaterialGroups },
     { data: templateMaterialGroupItems },
     { data: extraSubRows },
+    { data: categoryHeroRows },
   ] = await Promise.all([
     readProductPages((from, to) => supabase
       .from("product_categories")
@@ -241,7 +243,13 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
       .select("product_template_id,sub_category_id,sort_order")
       .order("product_template_id", { ascending: true })
       .order("sub_category_id", { ascending: true }).range(from, to).returns<ExtraSubRow[]>()),
+    // Category hero links; an error (e.g. before the migration) just means no hero.
+    supabase
+      .from("product_categories")
+      .select("id,hero_template_id,hero_image_slot")
+      .not("hero_template_id", "is", null),
   ]);
+  const productCategories = productCategoryRows ? attachCategoryHeroes(productCategoryRows, categoryHeroRows) : productCategoryRows;
   const productTemplates = productTemplateRows
     ? attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? [])
     : productTemplateRows;
