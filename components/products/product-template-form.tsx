@@ -19,7 +19,7 @@ import { TemplateFormShell } from "@/components/products/template-form-shell";
 import { CopyAiExtractionPrompt, CopyAiSetupPlanningPrompt } from "@/components/products/copy-ai-extraction-prompt";
 import { SmartProductJsonImport } from "@/components/products/smart-product-json-import";
 import { resolveImportedSubCategories } from "@/lib/products/template-sub-categories";
-import { templateImageOptions } from "@/lib/products/template-category-images";
+import { liveImageOptions, savedLiveSlots, type LiveImageSlot } from "@/lib/products/template-category-images";
 import type { HeroTemplate } from "@/lib/products/category-hero";
 import { SMART_SAVE_INVALID_FIELDS_MESSAGE, useSmartSetupSaveFeedback } from "@/components/products/smart-setup-save-feedback";
 import type { ExtractionPromptFocus } from "@/lib/products/product-template-ai-extraction-prompt";
@@ -481,6 +481,8 @@ export function ProductTemplateForm({
   const selectedMainCategoryId = template?.main_category_id ?? defaultMainCategoryId ?? "";
   const selectedSubCategoryId = template?.sub_category_id ?? defaultSubCategoryId ?? "";
   const [liveMainCategoryId, setLiveMainCategoryId] = useState(selectedMainCategoryId);
+  // Live reference image slots (including pending, unsaved ones) for the per-sub image selector.
+  const [liveImageSlots, setLiveImageSlots] = useState<LiveImageSlot[]>(() => savedLiveSlots(template as unknown as HeroTemplate | null));
   const [appendSubRequest, setAppendSubRequest] = useState<{ nonce: number; ids: string[] }>({ nonce: 0, ids: [] });
   const subCategoryImportContext = { mainId: liveMainCategoryId, brandId: selectedBrandId, categories };
   const showExistingImportBanner = Boolean(template && existingImportDraft);
@@ -926,7 +928,7 @@ export function ProductTemplateForm({
           defaultMainCategoryId={selectedMainCategoryId}
           defaultSubCategoryId={selectedSubCategoryId}
           defaultExtraSubCategoryIds={template?.extra_sub_category_ids}
-          imageOptions={templateImageOptions(template as unknown as HeroTemplate | null)}
+          imageOptions={liveImageOptions(liveImageSlots, template as unknown as HeroTemplate | null)}
           defaultCategoryImages={template?.category_image_slots}
           appendSubRequest={appendSubRequest}
           onMainChange={setLiveMainCategoryId}
@@ -1080,6 +1082,7 @@ export function ProductTemplateForm({
           <div className="md:col-span-2 xl:col-span-3">
             <TemplateReferenceImageFieldManager
               importDraft={existingImportDraft}
+              onSlotsChange={setLiveImageSlots}
               initialSlots={proposedImageSlots.map((slot) => ({
                 ...slot,
                 sessionUploadInfo: null,

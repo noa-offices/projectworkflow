@@ -99,3 +99,54 @@ export function categoryImageFormValues(choices: Record<string, string | null | 
     .filter(([sub, slot]) => sub && slot && PROPOSED_IMAGE_SLOTS.includes(slot))
     .map(([sub, slot]) => `${sub}|${slot}`);
 }
+
+export type LiveImageSlot = { field: string; value: string | null };
+export type ImageChoiceOption = { slot: string; label: string; path: string; isNew: boolean };
+
+/**
+ * Options of the "Image for this category" selector from the form's LIVE image slots, so slots added
+ * in the current editing session (not saved yet) are offered too and marked "(new)". The label uses
+ * the same number the Reference Images section shows (position among the filled slots); the stored
+ * slot name never changes on save.
+ */
+export function liveImageOptions(
+  liveSlots: readonly LiveImageSlot[],
+  savedTemplate: HeroTemplate | null | undefined,
+): ImageChoiceOption[] {
+  const options: ImageChoiceOption[] = [];
+  const byField = new Map(liveSlots.map((slot) => [slot.field, slot.value]));
+  for (const slot of PROPOSED_IMAGE_SLOTS) {
+    const value = byField.get(slot);
+    if (!value) continue;
+    const isNew = heroSlotValue(savedTemplate, slot) !== value;
+    const number = options.length + 1;
+    options.push({ slot, label: isNew ? `IMAGE ${number} (new)` : `IMAGE ${number}`, path: value, isNew });
+  }
+  return options;
+}
+
+/** Live slots of a saved template (the starting point before the form reports its own state). */
+export function savedLiveSlots(template: HeroTemplate | null | undefined): LiveImageSlot[] {
+  return PROPOSED_IMAGE_SLOTS.map((field) => ({ field, value: heroSlotValue(template, field) }));
+}
+
+/** Drop choices that point to a slot with no image (for example a pending image that was removed). */
+export function pruneImageChoices(
+  choices: Record<string, string>,
+  options: ReadonlyArray<{ slot: string }>,
+): Record<string, string> {
+  const available = new Set(options.map((option) => option.slot));
+  const pruned = Object.fromEntries(Object.entries(choices).filter(([, slot]) => available.has(slot)));
+  return Object.keys(pruned).length === Object.keys(choices).length ? choices : pruned;
+}
+
+/** Server side, after the template is saved: keep only choices whose slot really holds an image. */
+export function splitItemsByImage(
+  items: readonly CategoryImageItem[],
+  savedTemplate: HeroTemplate | null | undefined,
+): { valid: CategoryImageItem[]; skipped: CategoryImageItem[] } {
+  const valid: CategoryImageItem[] = [];
+  const skipped: CategoryImageItem[] = [];
+  for (const item of items) (heroSlotValue(savedTemplate, item.image_slot) ? valid : skipped).push(item);
+  return { valid, skipped };
+}

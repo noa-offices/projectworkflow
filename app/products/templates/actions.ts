@@ -1,7 +1,8 @@
 "use server";
 
 import { validateSubSelection } from "@/lib/products/template-sub-categories";
-import { categoryImageItemsToSave } from "@/lib/products/template-category-images";
+import { categoryImageItemsToSave, splitItemsByImage } from "@/lib/products/template-category-images";
+import { PROPOSED_IMAGE_SLOTS, type HeroTemplate } from "@/lib/products/category-hero";
 import { revalidatePath } from "next/cache";
 import { collectTemplatePictures, removeTemplatePictures } from "@/lib/products/template-picture-cleanup.server";
 import { pictureCleanupMessage, type PictureCleanup } from "@/lib/products/template-picture-cleanup";
@@ -879,7 +880,24 @@ async function replaceTemplateCategoryImages(
   if (!values.length && formData.get("had_category_images") !== "1") return "";
 
   const primary = textValue(formData, "sub_category_id");
-  const items = categoryImageItemsToSave(values, [primary, ...extraSubIds]);
+  const wanted = categoryImageItemsToSave(values, [primary, ...extraSubIds]);
+  // The template is saved already: keep only choices whose slot really holds an image now.
+  let items = wanted;
+  let skipped = 0;
+  if (wanted.length) {
+    const { data: saved, error: readError } = await supabase
+      .from("product_templates")
+      .select(`default_image_url,image_settings,${PROPOSED_IMAGE_SLOTS.join(",")}`)
+      .eq("id", templateId)
+      .maybeSingle();
+    if (readError || !saved) {
+      console.error("PRODUCT TEMPLATE CATEGORY IMAGES READ ERROR", readError?.message);
+      return " The template was saved, but the image choices for its categories could not be saved.";
+    }
+    const split = splitItemsByImage(wanted, saved as unknown as HeroTemplate);
+    items = split.valid;
+    skipped = split.skipped.length;
+  }
   const { error } = await supabase.rpc("replace_product_template_category_images", {
     p_items: items,
     p_template_id: templateId,
@@ -890,7 +908,7 @@ async function replaceTemplateCategoryImages(
     return " The template was saved, but the image choices for its categories could not be saved.";
   }
 
-  return "";
+  return skipped ? " The template was saved, but some image choices for its categories could not be saved (that image slot is empty)." : "";
 }
 
 // Non-redirecting on purpose: reused by both the single-row lifecycle actions (which redirect

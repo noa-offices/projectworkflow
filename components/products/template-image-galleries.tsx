@@ -125,7 +125,10 @@ export function TemplateReferenceImageFieldManager({
   importDraft,
   templateExists,
   templateId,
+  onSlotsChange,
 }: {
+  /** Reports the live slot values (including pending, unsaved images) to the form. */
+  onSlotsChange?: (slots: Array<{ field: string; value: string | null }>) => void;
   initialSlots: ImageSlotState[];
   importDraft?: QuotationRowImportDraft | null;
   templateExists: boolean;
@@ -137,6 +140,9 @@ export function TemplateReferenceImageFieldManager({
   const importedFieldsRef = useRef<Set<ProductTemplateImageField>>(new Set());
   const [slots, setSlots] = useState(() => normalizedInitialSlots);
   const renderedSlots = useMemo(() => visibleFormSlots(slots), [slots]);
+  useEffect(() => {
+    onSlotsChange?.(slots.map((slot) => ({ field: slot.field, value: slot.value })));
+  }, [onSlotsChange, slots]);
   const filledImageCount = slots.filter((slot) => slot.value).length;
   const hasReachedImageLimit = filledImageCount >= maxTemplateImages;
 
