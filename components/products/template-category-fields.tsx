@@ -11,6 +11,7 @@ import {
 } from "@/lib/products/template-sub-categories";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
 import { ProductLibraryPreviewImage } from "@/components/products/product-library-preview-image";
+import { pruneImageChoices } from "@/lib/products/template-category-images";
 import {
   createMainCategoryFromTemplates,
   createSubCategoryFromTemplates,
@@ -374,6 +375,10 @@ export function TemplateCategoryFields({
   const hadExtras = (defaultExtraSubCategoryIds ?? []).length > 0;
   const hadCategoryImages = Object.keys(defaultCategoryImages ?? {}).length > 0;
   const [imageChoices, setImageChoices] = useState<Record<string, string>>(() => ({ ...(defaultCategoryImages ?? {}) }));
+  // A choice that points to a slot without an image (for example a pending image that was removed) is cleared.
+  if (pruneImageChoices(imageChoices, imageOptions) !== imageChoices) {
+    setImageChoices(pruneImageChoices(imageChoices, imageOptions));
+  }
   if (appendSubRequest && appendSubRequest.nonce !== appliedAppendNonce) {
     setAppliedAppendNonce(appendSubRequest.nonce);
     setSelectedSubIds(appendSubSelection(selectedSubIds, appendSubRequest.ids));
