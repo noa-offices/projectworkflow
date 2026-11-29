@@ -5,6 +5,8 @@ import {
   appendSubSelection,
   makePrimarySub,
   orderedSubSelection,
+  selectionAfterMainChange,
+  splitSubSelectionForMain,
   toggleSubSelection,
 } from "@/lib/products/template-sub-categories";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
@@ -192,37 +194,54 @@ export function QuickCategoryForm({
 function SubCategoryMultiSelect({
   categories,
   hadExtras,
+  mainCategories,
+  mainCategoryId,
   onChange,
   selectedIds,
 }: {
+  /** Every sub category of the brand (any main). */
   categories: CategoryOption[];
   hadExtras: boolean;
+  mainCategories: CategoryOption[];
+  /** The template's main category ("" when none). Its subs can be primary; other mains' subs are always extras. */
+  mainCategoryId: string;
   onChange: (ids: string[]) => void;
   selectedIds: string[];
 }) {
   const nameById = new Map(categories.map((category) => [category.id, category.name]));
-  // Ids that are no longer valid options (for example another main) are never submitted.
-  const selected = selectedIds.filter((id) => nameById.has(id));
+  const parentById = new Map<string, string | null>(categories.map((category) => [category.id, category.parent_id]));
+  const mainNameById = new Map(mainCategories.map((category) => [category.id, category.name]));
+  // Ids that are no longer valid options (for example another brand) are never submitted.
+  const valid = selectedIds.filter((id) => nameById.has(id));
+  const split = splitSubSelectionForMain(valid, mainCategoryId, parentById);
+  // Primary first, then extras in the order they were picked.
+  const selected = orderedSubSelection(split.primary, split.extras);
+  const chipLabel = (id: string) => `${mainNameById.get(parentById.get(id) ?? "") ?? "Main"} > ${nameById.get(id)}`;
+  // Tick list grouped by main: the template's main first.
+  const groups = [...mainCategories]
+    .sort((a, b) => Number(b.id === mainCategoryId) - Number(a.id === mainCategoryId))
+    .map((main) => ({ main, subs: categories.filter((category) => category.parent_id === main.id) }))
+    .filter((group) => group.subs.length);
 
   return (
     <div className="block">
       <span className="text-xs font-semibold uppercase text-zinc-500">Sub Category</span>
-      <input type="hidden" name="sub_category_id" value={selected[0] ?? ""} />
-      {selected.slice(1).map((id) => (
+      <input type="hidden" name="sub_category_id" value={split.primary ?? ""} />
+      {split.extras.map((id) => (
         <input key={id} type="hidden" name="extra_sub_category_ids" value={id} />
       ))}
       {hadExtras ? <input type="hidden" name="had_extra_sub_categories" value="1" /> : null}
       {selected.length ? (
         <div className="mt-1 flex flex-wrap gap-1.5" aria-label="Selected sub categories">
-          {selected.map((id, index) => (
+          {selected.map((id) => (
             <span
               key={id}
               className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-950"
             >
-              {nameById.get(id)}
-              {index === 0 ? (
+              {chipLabel(id)}
+              {id === split.primary ? (
                 <span className="rounded-full bg-emerald-800 px-1.5 text-[10px] font-semibold text-white">Primary</span>
-              ) : (
+              ) : parentById.get(id) === mainCategoryId ? (
                 <button
                   type="button"
                   className="text-[10px] font-semibold text-emerald-800 underline"
@@ -230,7 +249,7 @@ function SubCategoryMultiSelect({
                 >
                   Make primary
                 </button>
-              )}
+              ) : null}
               <button
                 type="button"
                 aria-label={`Remove ${nameById.get(id)}`}
@@ -244,24 +263,29 @@ function SubCategoryMultiSelect({
         </div>
       ) : null}
       <div className="mt-1 max-h-36 overflow-y-auto rounded-md border border-zinc-200 bg-white p-2">
-        {categories.length ? (
-          categories.map((category) => (
-            <label key={category.id} className="flex items-center gap-2 py-0.5 text-sm text-zinc-800">
-              <input
-                type="checkbox"
-                className="h-4 w-4 rounded border-zinc-300 text-emerald-900"
-                checked={selected.includes(category.id)}
-                onChange={() => onChange(toggleSubSelection(selected, category.id))}
-              />
-              {category.name}
-            </label>
+        {groups.length ? (
+          groups.map((group) => (
+            <div key={group.main.id} className="mb-1.5 last:mb-0">
+              <p className="text-[11px] font-semibold uppercase text-zinc-500">{group.main.name}</p>
+              {group.subs.map((category) => (
+                <label key={category.id} className="flex items-center gap-2 py-0.5 pl-2 text-sm text-zinc-800">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-zinc-300 text-emerald-900"
+                    checked={selected.includes(category.id)}
+                    onChange={() => onChange(toggleSubSelection(selected, category.id))}
+                  />
+                  {category.name}
+                </label>
+              ))}
+            </div>
           ))
         ) : (
-          <span className="text-xs text-zinc-500">Choose a main category to see its sub categories.</span>
+          <span className="text-xs text-zinc-500">Choose a brand to see its sub categories.</span>
         )}
       </div>
       <span className="mt-1 block text-xs text-zinc-500">
-        The first selected sub category is the primary one. It is used for quotations and reports.
+        The primary sub category must be under the Main Category. It is used for quotations and reports. Subs of other main categories are extras for filters only.
       </span>
     </div>
   );
@@ -313,12 +337,10 @@ export function TemplateCategoryFields({
   const mainCategoryOptions = categories.filter(
     (category) => !category.parent_id && category.brand_id === selectedBrandId,
   );
-  const subCategoryOptions = categories.filter(
-    (category) =>
-      category.parent_id &&
-      category.brand_id === selectedBrandId &&
-      category.parent_id === selectedMainCategoryId,
+  const brandSubCategories = categories.filter(
+    (category) => category.parent_id && category.brand_id === selectedBrandId,
   );
+  const categoryParentById = new Map<string, string | null>(categories.map((category) => [category.id, category.parent_id]));
 
   const noCategoriesHelper = selectedBrandId && !mainCategoryOptions.length
     ? "No categories yet for this brand. Add categories from Brands or Product Library."
@@ -364,8 +386,11 @@ export function TemplateCategoryFields({
           helper={noCategoriesHelper}
           value={selectedMainCategoryId}
           onChange={(value) => {
+            // Only the old primary sub is cleared; extra subs are kept.
+            setSelectedSubIds((current) =>
+              selectionAfterMainChange(current, selectedMainCategoryId, value, categoryParentById),
+            );
             setSelectedMainCategoryId(value);
-            setSelectedSubIds([]);
           }}
         />
         {allowQuickCreate && selectedBrandId ? (
@@ -389,8 +414,10 @@ export function TemplateCategoryFields({
 
       <div className="space-y-2">
         <SubCategoryMultiSelect
-          categories={subCategoryOptions}
+          categories={brandSubCategories}
           hadExtras={hadExtras}
+          mainCategories={mainCategoryOptions}
+          mainCategoryId={selectedMainCategoryId}
           onChange={setSelectedSubIds}
           selectedIds={selectedSubIds}
         />

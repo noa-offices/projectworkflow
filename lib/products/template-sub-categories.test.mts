@@ -5,13 +5,18 @@ import { normalizeProductTemplateDraft, PRODUCT_TEMPLATE_DRAFT_VERSION } from ".
 import {
   appendSubSelection,
   attachExtraSubCategories,
+  countTemplatesByMain,
   countTemplatesBySub,
   groupExtraSubIds,
   makePrimarySub,
   orderedSubSelection,
   resolveImportedSubCategories,
+  selectionAfterMainChange,
   splitSubSelection,
+  splitSubSelectionForMain,
+  templateHasMain,
   templateHasSub,
+  templateMainIds,
   templateSubIds,
   toggleSubSelection,
   validateSubSelection,
@@ -26,6 +31,10 @@ const categories = [
   cat("table", null, "Table"),
   cat("coffee", "table", "Coffee Table"),
   cat("otherBrandSub", "chair", "Other", "b2"),
+  cat("otherChairs", null, "Other Chairs"),
+  cat("pantry", "otherChairs", "Pantry Chair"),
+  cat("dup1", "chair", "Stool"),
+  cat("dup2", "otherChairs", "Stool"),
 ];
 
 test("add and remove subs: the first selected is the primary, newly ticked go last", () => {
@@ -59,18 +68,18 @@ test("extras are accepted under the chosen main and brand", () => {
   assert.deepEqual(validateSubSelection({ brandId: "b1", mainId: "chair", primaryId: "meeting", extraIds: ["visitor"], categories }), { ok: true, primary: "meeting", extras: ["visitor"] });
 });
 
-test("duplicates, the primary sub, wrong main, wrong brand and a main category are blocked with a message", () => {
+test("duplicates, the primary sub, a different brand, a main category and unknown ids are blocked with a message", () => {
   const base = { brandId: "b1", mainId: "chair", primaryId: "meeting", categories };
-  for (const extraIds of [["visitor", "visitor"], ["meeting"], ["coffee"], ["otherBrandSub"], ["chair"], ["missing"]]) {
+  for (const extraIds of [["visitor", "visitor"], ["meeting"], ["otherBrandSub"], ["chair"], ["otherChairs"], ["missing"]]) {
     const result = validateSubSelection({ ...base, extraIds });
     assert.equal(result.ok, false, extraIds.join());
     if (!result.ok) assert.ok(result.message.length > 10);
   }
-  assert.equal(validateSubSelection({ ...base, mainId: null, extraIds: ["visitor"] }).ok, false);
-  assert.equal(validateSubSelection({ ...base, primaryId: null, extraIds: ["visitor"] }).ok, false);
+  // Another main of the same brand is now allowed.
+  assert.equal(validateSubSelection({ ...base, extraIds: ["coffee", "pantry"] }).ok, true);
 });
 
-test("loader ignores stale extras (not under the current main) and repeats of the primary", () => {
+test("loader keeps cross-main extras and ignores only missing/inactive categories and repeats of the primary", () => {
   const templates = [
     { id: "t1", main_category_id: "chair", sub_category_id: "meeting" },
     { id: "t2", main_category_id: "table", sub_category_id: "coffee" },
@@ -81,14 +90,14 @@ test("loader ignores stale extras (not under the current main) and repeats of th
     [
       { product_template_id: "t1", sub_category_id: "visitor", sort_order: 1 },
       { product_template_id: "t1", sub_category_id: "meeting", sort_order: 0 },
+      { product_template_id: "t1", sub_category_id: "inactiveSub", sort_order: 2 },
       { product_template_id: "t2", sub_category_id: "visitor", sort_order: 0 },
-      { product_template_id: "t3", sub_category_id: "visitor", sort_order: 0 },
       { product_template_id: "missing", sub_category_id: "visitor", sort_order: 0 },
     ],
     templates,
     parents,
   );
-  assert.deepEqual([...grouped.entries()], [["t1", ["visitor"]]]);
+  assert.deepEqual(Object.fromEntries(grouped), { t1: ["visitor"], t2: ["visitor"] });
 });
 
 test("a template without extras is returned as the same object (existing templates unchanged)", () => {
@@ -131,19 +140,23 @@ test("import: names are matched under the selected main and brand", () => {
   assert.deepEqual(resolveImportedSubCategories(["meeting chair", "Visitor Chair"], context), { ids: ["meeting", "visitor"], warnings: [] });
 });
 
-test("import: unknown name warns and is skipped; no main warns and skips all; no field changes nothing", () => {
+test("import: other main matches, ambiguous and unknown names warn and are skipped; no field changes nothing", () => {
   const context = { mainId: "chair", brandId: "b1", categories };
   const unknown = resolveImportedSubCategories(["Visitor Chair", "Sofa"], context);
   assert.deepEqual(unknown.ids, ["visitor"]);
   assert.equal(unknown.warnings.length, 1);
   assert.match(unknown.warnings[0], /Sofa/);
-  const noMain = resolveImportedSubCategories(["Visitor Chair"], { ...context, mainId: "" });
-  assert.deepEqual(noMain.ids, []);
-  assert.equal(noMain.warnings.length, 1);
+  // No main selected: matched across the brand. A sub of another main of the brand matches.
+  assert.deepEqual(resolveImportedSubCategories(["Visitor Chair"], { ...context, mainId: "" }), { ids: ["visitor"], warnings: [] });
+  assert.deepEqual(resolveImportedSubCategories(["Coffee Table"], context).ids, ["coffee"]);
+  // Same name under two mains, none selected: ambiguous.
+  const ambiguous = resolveImportedSubCategories(["Stool"], { ...context, mainId: "" });
+  assert.deepEqual(ambiguous.ids, []);
+  assert.equal(ambiguous.warnings.length, 1);
   assert.deepEqual(resolveImportedSubCategories(undefined, context), { ids: [], warnings: [] });
   assert.deepEqual(resolveImportedSubCategories([], { ...context, mainId: "" }), { ids: [], warnings: [] });
-  // Sub of another main or brand is not matched.
-  assert.equal(resolveImportedSubCategories(["Coffee Table", "Other"], context).ids.length, 0);
+  // A sub of another brand is not matched.
+  assert.equal(resolveImportedSubCategories(["Other"], context).ids.length, 0);
 });
 
 const minimalDraft = (extra: Record<string, unknown> = {}) => ({

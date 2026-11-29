@@ -124,7 +124,7 @@ import {
 import { LinkedAccessoryList } from "./linked-accessory-list";
 import { LinkedAccessoryPopup } from "./linked-accessory-popup";
 import { linkedAccessoryPopupBlockReason, linkedAccessoryRow } from "@/lib/products/linked-accessory-rules";
-import { templateHasSub, templateSubIds } from "@/lib/products/template-sub-categories";
+import { templateHasMain, templateHasSub, templateMainIds, templateSubIds } from "@/lib/products/template-sub-categories";
 import { linkedAccessorySummary as linkedAccessorySummaryText, linkedAccessoryName } from "./linked-accessory-view";
 import { AccessoryBlockedList, accessoryBlockedEntries, AccessoryGroupCounts, AccessoryGroupsToolbar, revealAccessoryGroup } from "./accessory-group-status";
 
@@ -151,6 +151,7 @@ export type ProductLibraryTemplate = {
   sub_category_id: string | null;
   /** Extra subs, for picker filters/counts only. Quotation data uses the primary sub. */
   extra_sub_category_ids?: string[];
+  extra_main_category_ids?: string[];
   template_code: string | null;
   template_name: string;
   internal_selection_name: string | null;
@@ -1271,7 +1272,7 @@ export function ProductLibrarySelector({
     }
 
     if (brandId && template.brand_id !== brandId) return false;
-    if (categoryId && template.main_category_id !== categoryId) return false;
+    if (categoryId && !templateHasMain(template, categoryId)) return false;
     if (subcategoryId && !templateHasSub(template, subcategoryId)) return false;
 
     return true;
@@ -1351,8 +1352,9 @@ export function ProductLibrarySelector({
     const map = new Map<string, number>();
 
     for (const template of templateRecords) {
-      if (template.main_category_id) {
-        map.set(template.main_category_id, (map.get(template.main_category_id) ?? 0) + 1);
+      // Primary main plus the mains of extra subs: one count per main per template.
+      for (const mainId of templateMainIds(template)) {
+        map.set(mainId, (map.get(mainId) ?? 0) + 1);
       }
       // Primary sub plus extra subs: one count per sub category per template, never twice.
       for (const subId of templateSubIds(template)) {
