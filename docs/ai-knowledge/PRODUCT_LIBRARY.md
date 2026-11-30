@@ -37,7 +37,7 @@ A category (main or sub) can LINK to one reference image of a product template: 
 
 - Rules and helpers: [category-hero.ts](../../lib/products/category-hero.ts), tests in [category-hero.test.mts](../../lib/products/category-hero.test.mts). Sub hero beats main hero (a dead sub hero falls back to the main hero).
 - Set/remove: `setCategoryHeroImage` in [brands/actions.ts](../../app/products/brands/actions.ts). Server-side role check: system_owner, admin_manager, procurement_manager only (RLS on `product_categories` is wider: `current_user_can_manage_records()` also allows sales_designer and designer). It also checks the template is active, in the category (primary or extra sub / main) and the slot has an image.
-- Brands page: "Choose hero image" ([category-hero-picker.tsx](../../components/products/category-hero-picker.tsx)); images are loaded only when the panel opens (`loadCategoryHeroCandidates`). A dead link shows "Hero source is not available".
+- The Brands category tree no longer offers hero image editing. [CategoryHeroPicker](../../components/products/category-hero-picker.tsx) and its candidate loader remain in the codebase without a mounted picker on Brands.
 - Display (no extra role needed): banner in the Product Library category view ([templates/page.tsx](../../app/products/templates/page.tsx)) and in the quotation picker when a category filter is selected, from data already loaded. Hero links are read with a separate small query (also in both builder pages) so pages still work before the migration. Gallery is not touched.
 
 ## Image per sub category - added

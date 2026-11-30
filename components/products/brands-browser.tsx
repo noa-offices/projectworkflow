@@ -16,8 +16,9 @@ const actionLink = `inline-flex h-8 items-center justify-center rounded-md borde
 const focusable = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
 /** Right side drawer: traps focus, closes with Esc, the Close button or a click outside, and gives focus back to the button that opened it. */
-function BrandDrawer({ title, onClose, returnFocusTo, children }: { title: string; onClose: () => void; returnFocusTo: () => HTMLElement | null; children: ReactNode }) {
+function BrandDrawer({ brand, onClose, returnFocusTo, children }: { brand?: BrandCardRow; onClose: () => void; returnFocusTo: () => HTMLElement | null; children: ReactNode }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const title = brand?.name ?? "Brand details";
   const [shown, setShown] = useState(false);
   const closeRef = useRef(onClose);
   const returnRef = useRef(returnFocusTo);
@@ -46,10 +47,17 @@ function BrandDrawer({ title, onClose, returnFocusTo, children }: { title: strin
     <div className={`absolute inset-0 bg-zinc-950/40 transition-opacity duration-200 motion-reduce:transition-none ${shown ? "opacity-100" : "opacity-0"}`} onMouseDown={() => closeRef.current()} aria-hidden="true" />
     <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} className={`absolute inset-y-0 right-0 flex w-full flex-col bg-zinc-50 shadow-xl transition-transform duration-200 motion-reduce:transition-none sm:max-w-3xl ${shown ? "translate-x-0" : "translate-x-full"}`}>
       <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4 py-3 sm:px-6">
-        <h2 className="min-w-0 truncate text-base font-semibold text-zinc-950">{title}</h2>
+        <div className="min-w-0">
+          <h2 className="truncate text-xl font-bold text-zinc-950">{title}</h2>
+          {brand ? (
+            <p className="mt-0.5 text-sm text-zinc-600">
+              {brand.mainCount} {brand.mainCount === 1 ? "main category" : "main categories"} · {brand.subCount} {brand.subCount === 1 ? "subcategory" : "subcategories"} · Origin: {brand.origin ?? "—"}
+            </p>
+          ) : null}
+        </div>
         <button type="button" data-drawer-close onClick={() => closeRef.current()} className={`h-9 shrink-0 rounded-md border border-zinc-200 bg-white px-4 text-sm font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50 ${focusRing}`}>Close</button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
     </div>
   </div>;
 }
@@ -145,8 +153,8 @@ export function BrandsBrowser({ rows, initialFilters, selectedBrandId, drawer, c
       </>}
     </div>}
 
-    {activeId ? <BrandDrawer title={activeRow?.name ?? "Brand details"} onClose={closeDrawer} returnFocusTo={() => triggerRef.current}>
-      {selectedBrandId === activeId ? drawer : <p className="text-sm text-zinc-500" role="status">Loading brand…</p>}
+    {activeId ? <BrandDrawer brand={activeRow} onClose={closeDrawer} returnFocusTo={() => triggerRef.current}>
+      {selectedBrandId === activeId ? drawer : <p className="p-4 text-sm text-zinc-500" role="status">Loading brand…</p>}
     </BrandDrawer> : null}
   </div>;
 }
