@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { defaultCurrency, normalizeCurrency } from "@/lib/currencies";
+import { brandCategoryRedirect } from "@/lib/products/brand-category-redirect";
 import { ensureDefaultProductCategoryTree } from "@/lib/product-default-category-tree";
 import {
   PROPOSED_IMAGE_SLOTS,
@@ -215,7 +216,7 @@ export async function createCategory(formData: FormData) {
   const name = textValue(formData, "name");
 
   if (!brandId || !name) {
-    redirectWithMessage("Category brand and name are required.");
+    redirect(brandCategoryRedirect(formData, "Category brand and name are required."));
   }
 
   const supabase = await createClient();
@@ -232,11 +233,11 @@ export async function createCategory(formData: FormData) {
 
   if (error) {
     console.error("CATEGORY CREATE ERROR", error.message);
-    redirectWithMessage("Category could not be created.");
+    redirect(brandCategoryRedirect(formData, "Category could not be created."));
   }
 
   revalidatePath("/products/brands");
-  redirectWithMessage("Category created.");
+  redirect(brandCategoryRedirect(formData, "Category created."));
 }
 
 const HERO_TEMPLATE_COLUMNS = `id,brand_id,template_name,main_category_id,sub_category_id,is_active,lifecycle_status,default_image_url,reference_image_url,image_settings,${PROPOSED_IMAGE_SLOTS.join(",")}`;
@@ -364,7 +365,7 @@ export async function updateCategory(formData: FormData) {
   const name = textValue(formData, "name");
 
   if (!id || !brandId || !name) {
-    redirectWithMessage("Category id, brand, and name are required.");
+    redirect(brandCategoryRedirect(formData, "Category id, brand, and name are required."));
   }
 
   const supabase = await createClient();
@@ -383,18 +384,18 @@ export async function updateCategory(formData: FormData) {
 
   if (error) {
     console.error("CATEGORY UPDATE ERROR", error.message);
-    redirectWithMessage("Category could not be updated.");
+    redirect(brandCategoryRedirect(formData, "Category could not be updated."));
   }
 
   revalidatePath("/products/brands");
-  redirectWithMessage("Category updated.");
+  redirect(brandCategoryRedirect(formData, "Category updated."));
 }
 
 export async function archiveCategory(formData: FormData) {
   await requireProductLibraryManager();
   const id = textValue(formData, "id");
 
-  if (!id) redirectWithMessage("Category id is required.");
+  if (!id) redirect(brandCategoryRedirect(formData, "Category id is required."));
 
   const supabase = await createClient();
   const { error } = await supabase
@@ -404,18 +405,18 @@ export async function archiveCategory(formData: FormData) {
 
   if (error) {
     console.error("CATEGORY ARCHIVE ERROR", error.message);
-    redirectWithMessage("Category could not be moved to Archive.");
+    redirect(brandCategoryRedirect(formData, "Category could not be moved to Archive."));
   }
 
   revalidatePath("/products/brands");
-  redirectWithMessage("Category moved to Archive.");
+  redirect(brandCategoryRedirect(formData, "Category moved to Archive."));
 }
 
 export async function restoreCategory(formData: FormData) {
   await requireProductLibraryManager();
   const id = textValue(formData, "id");
 
-  if (!id) redirectToBrands("Category id is required.", { status: "archive" });
+  if (!id) redirect(brandCategoryRedirect(formData, "Category id is required.", true));
 
   const supabase = await createClient();
   const { data: category, error: readError } = await supabase
@@ -426,7 +427,7 @@ export async function restoreCategory(formData: FormData) {
 
   if (readError || !category) {
     console.error("CATEGORY RESTORE READ ERROR", readError?.message);
-    redirectToBrands("Category could not be loaded.", { status: "archive" });
+    redirect(brandCategoryRedirect(formData, "Category could not be loaded.", true));
   }
 
   const { data: brand } = await supabase
@@ -436,7 +437,7 @@ export async function restoreCategory(formData: FormData) {
     .single<{ is_active: boolean }>();
 
   if (!brand?.is_active) {
-    redirectToBrands("Restore the parent brand/category first.", { status: "archive" });
+    redirect(brandCategoryRedirect(formData, "Restore the parent brand/category first.", true));
   }
 
   if (category.parent_id) {
@@ -447,7 +448,7 @@ export async function restoreCategory(formData: FormData) {
       .single<{ is_active: boolean }>();
 
     if (!parent?.is_active) {
-      redirectToBrands("Restore the parent brand/category first.", { status: "archive" });
+      redirect(brandCategoryRedirect(formData, "Restore the parent brand/category first.", true));
     }
   }
 
@@ -458,18 +459,18 @@ export async function restoreCategory(formData: FormData) {
 
   if (error) {
     console.error("CATEGORY RESTORE ERROR", error.message);
-    redirectToBrands("Category could not be restored.", { status: "archive" });
+    redirect(brandCategoryRedirect(formData, "Category could not be restored.", true));
   }
 
   revalidatePath("/products/brands");
-  redirectToBrands("Category restored.", { status: "archive" });
+  redirect(brandCategoryRedirect(formData, "Category restored.", true));
 }
 
 export async function permanentlyDeleteCategory(formData: FormData) {
   await requireProductLibraryManager();
   const id = textValue(formData, "id");
 
-  if (!id) redirectToBrands("Category id is required.", { status: "archive" });
+  if (!id) redirect(brandCategoryRedirect(formData, "Category id is required.", true));
 
   const supabase = await createClient();
   const { count: childCount, error: childError } = await supabase
@@ -489,22 +490,20 @@ export async function permanentlyDeleteCategory(formData: FormData) {
 
   if (childError || templateError || extraSubError) {
     console.error("CATEGORY DEPENDENCY CHECK ERROR", childError?.message ?? templateError?.message ?? extraSubError?.message);
-    redirectToBrands("Category dependencies could not be checked.", { status: "archive" });
+    redirect(brandCategoryRedirect(formData, "Category dependencies could not be checked.", true));
   }
 
   if ((childCount ?? 0) > 0 || (templateCount ?? 0) > 0 || (extraSubCount ?? 0) > 0) {
-    redirectToBrands("This category has subcategories or product templates. Keep it archived.", {
-      status: "archive",
-    });
+    redirect(brandCategoryRedirect(formData, "This category has subcategories or product templates. Keep it archived.", true));
   }
 
   const { error } = await supabase.from("product_categories").delete().eq("id", id);
 
   if (error) {
     console.error("CATEGORY PERMANENT DELETE ERROR", error.message);
-    redirectToBrands("Category could not be permanently deleted.", { status: "archive" });
+    redirect(brandCategoryRedirect(formData, "Category could not be permanently deleted.", true));
   }
 
   revalidatePath("/products/brands");
-  redirectToBrands("Category permanently deleted.", { status: "archive" });
+  redirect(brandCategoryRedirect(formData, "Category permanently deleted.", true));
 }

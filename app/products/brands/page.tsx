@@ -8,15 +8,8 @@ import { PendingSubmitButton } from "@/components/pending-submit-button";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { defaultCurrency, normalizeCurrency, supportedCurrencies } from "@/lib/currencies";
 import { ensureDefaultProductCategoryTree } from "@/lib/product-default-category-tree";
-import { CategoryHeroPicker } from "@/components/products/category-hero-picker";
-import {
-  HERO_UNAVAILABLE_NOTE,
-  PROPOSED_IMAGE_SLOTS,
-  canSetCategoryHero,
-  resolveCategoryHeroPath,
-  type HeroLink,
-  type HeroTemplate,
-} from "@/lib/products/category-hero";
+import { BrandCategoryTree } from "@/components/products/brand-category-tree";
+import { buildBrandCategoryTrees, type BrandCategory } from "@/lib/products/brand-category-tree";
 import { createClient } from "@/lib/supabase/server";
 import { BrandPriceCheckMethodField } from "@/components/products/brand-price-check-method";
 import { BrandsBrowser, type BrandCardRow } from "@/components/products/brands-browser";
@@ -63,17 +56,6 @@ type Brand = {
   website: string | null;
   logo_url: string | null;
   is_active: boolean;
-};
-
-type ProductCategory = {
-  id: string;
-  brand_id: string;
-  parent_id: string | null;
-  name: string;
-  code: string | null;
-  description: string | null;
-  is_active: boolean;
-  sort_order: number;
 };
 
 function stringParam(value: string | string[] | undefined) {
@@ -242,29 +224,6 @@ function SecondaryLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function ActionLink({
-  href,
-  label,
-  tone = "default",
-}: {
-  href: string;
-  label: string;
-  tone?: "default" | "primary";
-}) {
-  return (
-    <Link
-      href={href}
-      className={`inline-flex h-8 items-center justify-center rounded-md border px-3 text-xs font-semibold transition ${
-        tone === "primary"
-          ? "border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-300 hover:bg-emerald-100"
-          : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
-      }`}
-    >
-      {label}
-    </Link>
-  );
-}
-
 type PriceCheckInfo = { mode: PriceCheckMode; canChange: boolean; hasSupplierLists: boolean };
 
 function BrandForm({ brand, cancelHref, priceCheck }: { brand?: Brand; cancelHref?: string; priceCheck?: PriceCheckInfo }) {
@@ -298,51 +257,6 @@ function BrandForm({ brand, cancelHref, priceCheck }: { brand?: Brand; cancelHre
   );
 }
 
-function CategoryForm({
-  brandId,
-  parentId,
-  category,
-  submitLabel,
-}: {
-  brandId: string;
-  parentId?: string | null;
-  category?: ProductCategory;
-  submitLabel: string;
-}) {
-  return (
-    <form action={category ? updateCategory : createCategory} className="grid gap-3 md:grid-cols-2">
-      {category ? <input type="hidden" name="id" value={category.id} /> : null}
-      <input type="hidden" name="brand_id" value={brandId} />
-      <input type="hidden" name="parent_id" value={parentId ?? ""} />
-      <TextInput name="name" label="Category name" defaultValue={category?.name} required />
-      <TextInput name="code" label="Code" defaultValue={category?.code} />
-      <TextInput
-        name="sort_order"
-        label="Sort order"
-        defaultValue={String(category?.sort_order ?? 0)}
-      />
-      <div className="flex items-end">
-        <ActiveToggle defaultChecked={category?.is_active ?? true} />
-      </div>
-      <TextArea
-        name="description"
-        label="Description"
-        defaultValue={category?.description}
-      />
-      <div className="flex justify-end md:col-span-2">
-        <SubmitButton
-          label={submitLabel}
-          pendingLabel={category ? "Saving category..." : parentId ? "Creating subcategory..." : "Creating category..."}
-        />
-      </div>
-    </form>
-  );
-}
-
-function subcategoryCountLabel(count: number) {
-  return `${count} ${count === 1 ? "subcategory" : "subcategories"}`;
-}
-
 /** True when the Brand has an active supplier definition or an imported supplier price list. Only used for the warning. */
 async function brandHasSupplierPriceLists(supabase: Awaited<ReturnType<typeof createClient>>, brandId: string) {
   const [definitions, versions] = await Promise.all([
@@ -356,6 +270,7 @@ type ArchiveItem = {
   id: string;
   label: string;
   meta: string;
+  categoryContext?: { brandId: string; mainId: string };
   restoreAction: (formData: FormData) => Promise<void>;
   deleteAction: (formData: FormData) => Promise<void>;
 };
@@ -417,7 +332,7 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
     .order("parent_id", { ascending: true, nullsFirst: true })
     .order("sort_order", { ascending: true })
     .order("name", { ascending: true })
-    .returns<ProductCategory[]>();
+    .returns<BrandCategory[]>();
 
   if (brandsError) {
     console.error("BRANDS LIST ERROR", brandsError.message);
@@ -430,81 +345,25 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
   const brandList = brands ?? [];
   const categoryList = categories ?? [];
 
-  // Hero image links (separate, failure-tolerant read: the page works before the migration is applied).
-  const canChooseHero = canSetCategoryHero(auth.profile?.role);
-  const heroLinks = new Map<string, HeroLink>();
-  const heroTemplateById = new Map<string, HeroTemplate>();
-  if (canChooseHero) {
-    const { data: heroRows, error: heroRowsError } = await supabase
-      .from("product_categories")
-      .select("id,hero_template_id,hero_image_slot")
-      .not("hero_template_id", "is", null);
-    if (heroRowsError) console.error("CATEGORY HERO LINKS ERROR", heroRowsError.message);
-    for (const row of heroRows ?? []) heroLinks.set(row.id as string, row as HeroLink);
-    const heroTemplateIds = [...new Set([...heroLinks.values()].map((link) => link.hero_template_id as string))];
-    if (heroTemplateIds.length) {
-      const { data: heroTemplates } = await supabase
-        .from("product_templates")
-        .select(`id,is_active,lifecycle_status,default_image_url,reference_image_url,image_settings,${PROPOSED_IMAGE_SLOTS.join(",")}`)
-        .in("id", heroTemplateIds);
-      for (const template of (heroTemplates ?? []) as unknown as HeroTemplate[]) heroTemplateById.set(template.id, template);
-    }
-  }
-  const HeroPickerFor = ({ categoryId, categoryName }: { categoryId: string; categoryName: string }) => (
-    <CategoryHeroPicker
-      categoryId={categoryId}
-      categoryName={categoryName}
-      currentPath={resolveCategoryHeroPath(heroLinks.get(categoryId), heroTemplateById)}
-      hasLink={heroLinks.has(categoryId)}
-      unavailableNote={HERO_UNAVAILABLE_NOTE}
-    />
-  );
   const archivedBrandList = brandList.filter((brand) => !brand.is_active);
-  const activeCategoryList = categoryList.filter((category) => category.is_active);
   const archivedMainCategories = categoryList.filter(
     (category) => !category.is_active && !category.parent_id,
   );
   const archivedSubCategories = categoryList.filter(
     (category) => !category.is_active && category.parent_id,
   );
-  const mainCategoriesByBrand = new Map<string, ProductCategory[]>();
-  const subCategoriesByParent = new Map<string, ProductCategory[]>();
-
-  for (const category of activeCategoryList) {
-    if (category.parent_id) {
-      const siblings = subCategoriesByParent.get(category.parent_id) ?? [];
-      siblings.push(category);
-      subCategoriesByParent.set(category.parent_id, siblings);
-    } else {
-      const siblings = mainCategoriesByBrand.get(category.brand_id) ?? [];
-      siblings.push(category);
-      mainCategoriesByBrand.set(category.brand_id, siblings);
-    }
-  }
-
-  const subcategoryCountByBrand = new Map<string, number>();
-  for (const [brandId, mainCategories] of mainCategoriesByBrand.entries()) {
-    const count = mainCategories.reduce(
-      (total, category) =>
-        total + (subCategoriesByParent.get(category.id)?.length ?? 0),
-      0,
-    );
-    subcategoryCountByBrand.set(brandId, count);
-  }
+  const categoryTrees = buildBrandCategoryTrees(categoryList);
+  const subcategoryCountByBrand = new Map([...categoryTrees].map(([brandId, tree]) => [
+    brandId,
+    tree.reduce((count, branch) => count + branch.subs.length, 0),
+  ]));
 
   const selectedBrand = brandList.find((brand) => brand.id === selectedBrandId) ?? null;
   // Price check method: manual Brands come from the existing read function (before the migration it reads as "none").
   const canChangePriceCheck = canApproveBrandPrices(auth.profile?.role, auth.profile?.account_status);
   const manualBrands = brandList.length ? await loadManualPriceState(supabase, brandList.map((brand) => brand.id)) : new Map();
   const selectedBrandHasSupplierLists = selectedBrand ? await brandHasSupplierPriceLists(supabase, selectedBrand.id) : false;
-  const selectedMainCategories = selectedBrand
-    ? mainCategoriesByBrand.get(selectedBrand.id) ?? []
-    : [];
-  const selectedCategory =
-    selectedMainCategories.find((category) => category.id === selectedCategoryId) ?? null;
-  const selectedSubCategories = selectedCategory
-    ? subCategoriesByParent.get(selectedCategory.id) ?? []
-    : [];
+  const selectedTree = selectedBrand ? categoryTrees.get(selectedBrand.id) ?? [] : [];
 
   const archiveItems: ArchiveItem[] = [
     ...archivedBrandList.map((item) => ({
@@ -518,6 +377,7 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
       id: item.id,
       label: item.name,
       meta: `Main Category / ${brandList.find((brand) => brand.id === item.brand_id)?.name ?? "Unknown brand"}`,
+      categoryContext: { brandId: item.brand_id, mainId: item.id },
       restoreAction: restoreCategory,
       deleteAction: permanentlyDeleteCategory,
     })),
@@ -525,6 +385,7 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
       id: item.id,
       label: item.name,
       meta: `Sub Category / ${brandList.find((brand) => brand.id === item.brand_id)?.name ?? "Unknown brand"}`,
+      categoryContext: { brandId: item.brand_id, mainId: item.parent_id ?? "" },
       restoreAction: restoreCategory,
       deleteAction: permanentlyDeleteCategory,
     })),
@@ -538,7 +399,7 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
     origin: brand.origin,
     isActive: brand.is_active,
     method: manualBrands.has(brand.id) ? "manual" : "codes",
-    mainCount: mainCategoriesByBrand.get(brand.id)?.length ?? 0,
+    mainCount: categoryTrees.get(brand.id)?.length ?? 0,
     subCount: subcategoryCountByBrand.get(brand.id) ?? 0,
     openHref: brandsHref(params, { brand: brand.id, category: null, addBrand: null, editBrand: null }),
     editHref: brandsHref(params, { brand: brand.id, category: null, addBrand: null, editBrand: brand.id }),
@@ -588,267 +449,62 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
                 />
               </div>
             ) : null;
-  // Everything the right panel showed for an opened brand now lives in the drawer, unchanged.
+
+  const brandDetails = selectedBrand ? (
+    <section aria-label="Brand details" className="border-t border-zinc-200 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold text-zinc-950">Brand details</h3>
+        <StatusBadge active={selectedBrand.is_active} />
+      </div>
+      <dl className="mt-3 grid gap-3 text-sm text-zinc-600 sm:grid-cols-3">
+        <div>
+          <dt className="text-xs font-semibold uppercase text-zinc-500">Code</dt>
+          <dd>{selectedBrand.code ?? "-"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs font-semibold uppercase text-zinc-500">Default currency</dt>
+          <dd>{selectedBrand.default_currency}</dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-xs font-semibold uppercase text-zinc-500">Website</dt>
+          <dd className="truncate">
+            {selectedBrand.website ? (
+              <a href={selectedBrand.website} className="font-medium text-emerald-900 hover:text-emerald-800" target="_blank" rel="noreferrer">
+                {selectedBrand.website}
+              </a>
+            ) : "-"}
+          </dd>
+        </div>
+      </dl>
+      {selectedBrand.description ? <p className="mt-3 text-sm text-zinc-500">{selectedBrand.description}</p> : null}
+
+      <details className="mt-5" open={editBrandId === selectedBrand.id}>
+        <summary className="inline-flex cursor-pointer rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50">
+          Edit Brand
+        </summary>
+        <div className="mt-4 rounded-md border border-zinc-200 bg-zinc-50 p-4">
+          <BrandForm brand={selectedBrand} priceCheck={{ mode: manualBrands.has(selectedBrand.id) ? "manual" : "supplier_codes", canChange: canChangePriceCheck, hasSupplierLists: selectedBrandHasSupplierLists }} />
+        </div>
+      </details>
+    </section>
+  ) : null;
+
+  const editingBrand = selectedBrand?.id === editBrandId;
   const drawer = selectedBrand ? (
-    <div className="space-y-5">
-                  <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-xl font-semibold text-zinc-950">
-                            {selectedBrand.name}
-                          </h2>
-                          <StatusBadge active={selectedBrand.is_active} />
-                        </div>
-                        <dl className="mt-3 grid gap-3 text-sm text-zinc-600 sm:grid-cols-3">
-                          <div>
-                            <dt className="text-xs font-semibold uppercase text-zinc-400">
-                              Code
-                            </dt>
-                            <dd>{selectedBrand.code ?? "-"}</dd>
-                          </div>
-                          <div>
-                            <dt className="text-xs font-semibold uppercase text-zinc-400">
-                              Origin
-                            </dt>
-                            <dd>{selectedBrand.origin ?? "-"}</dd>
-                          </div>
-                          <div>
-                            <dt className="text-xs font-semibold uppercase text-zinc-400">
-                              Default currency
-                            </dt>
-                            <dd>{selectedBrand.default_currency}</dd>
-                          </div>
-                          <div>
-                            <dt className="text-xs font-semibold uppercase text-zinc-400">
-                              Website
-                            </dt>
-                            <dd className="truncate">
-                              {selectedBrand.website ? (
-                                <a
-                                  href={selectedBrand.website}
-                                  className="font-medium text-emerald-900 hover:text-emerald-800"
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {selectedBrand.website}
-                                </a>
-                              ) : (
-                                "-"
-                              )}
-                            </dd>
-                          </div>
-                        </dl>
-                        {selectedBrand.description ? (
-                          <p className="mt-3 text-sm text-zinc-500">
-                            {selectedBrand.description}
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <details className="mt-5" open={editBrandId === selectedBrand.id}>
-                      <summary className="inline-flex cursor-pointer rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50">
-                        Edit Brand
-                      </summary>
-                      <div className="mt-4 rounded-md border border-zinc-200 bg-zinc-50 p-4">
-                        <BrandForm brand={selectedBrand} priceCheck={{ mode: manualBrands.has(selectedBrand.id) ? "manual" : "supplier_codes", canChange: canChangePriceCheck, hasSupplierLists: selectedBrandHasSupplierLists }} />
-                      </div>
-                    </details>
-                  </section>
-
-                  <section className="rounded-lg border border-zinc-200 bg-white shadow-sm">
-                    <div className="flex flex-col gap-3 border-b border-zinc-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-                      <div>
-                        <h2 className="font-semibold text-zinc-950">Main Categories</h2>
-                        <p className="mt-1 text-sm text-zinc-500">
-                          Open a category to manage its subcategories.
-                        </p>
-                      </div>
-                      <details className="sm:min-w-[320px]">
-                        <summary className="cursor-pointer rounded-md bg-emerald-900 px-4 py-2 text-center text-sm font-semibold text-white transition hover:bg-emerald-800">
-                          + Add Main Category
-                        </summary>
-                        <div className="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-4">
-                          <CategoryForm brandId={selectedBrand.id} submitLabel="Save" />
-                        </div>
-                      </details>
-                    </div>
-
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[680px] text-left text-sm">
-                        <thead className="border-b border-zinc-200 bg-zinc-50 text-xs uppercase text-zinc-500">
-                          <tr>
-                            <th className="px-4 py-3 font-semibold">Category</th>
-                            <th className="px-4 py-3 font-semibold">Code</th>
-                            <th className="px-4 py-3 font-semibold">Subcategories</th>
-                            <th className="px-4 py-3 font-semibold">Status</th>
-                            <th className="px-4 py-3 text-right font-semibold">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-100">
-                          {selectedMainCategories.map((category) => {
-                            const subCount =
-                              subCategoriesByParent.get(category.id)?.length ?? 0;
-                            const isOpen = category.id === selectedCategory?.id;
-
-                            return (
-                              <tr
-                                key={category.id}
-                                className={isOpen ? "bg-emerald-50/60" : ""}
-                              >
-                                <td className="px-4 py-3 font-semibold text-zinc-950">
-                                  {category.name}
-                                </td>
-                                <td className="px-4 py-3 text-zinc-600">
-                                  {category.code ?? "-"}
-                                </td>
-                                <td className="px-4 py-3 text-zinc-600">
-                                  {subcategoryCountLabel(subCount)}
-                                </td>
-                                <td className="px-4 py-3">
-                                  <StatusBadge active={category.is_active} />
-                                </td>
-                                <td className="px-4 py-3">
-                                  <div className="flex justify-end gap-2">
-                                    <ActionLink
-                                      href={brandsHref(params, {
-                                        brand: selectedBrand.id,
-                                        category: category.id,
-                                        editBrand: null,
-                                      })}
-                                      label="Open"
-                                      tone="primary"
-                                    />
-                                    <ActionLink
-                                      href={brandsHref(params, {
-                                        brand: selectedBrand.id,
-                                        category: category.id,
-                                        editBrand: null,
-                                      })}
-                                      label="+ Subcategory"
-                                    />
-                                    {canChooseHero ? <HeroPickerFor categoryId={category.id} categoryName={category.name} /> : null}
-                                    <details>
-                                      <summary className="inline-flex h-8 cursor-pointer list-none items-center justify-center rounded-md border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50">
-                                        Edit
-                                      </summary>
-                                      <div className="absolute right-8 z-10 mt-2 w-[min(560px,calc(100vw-3rem))] rounded-md border border-zinc-200 bg-white p-4 text-left shadow-lg">
-                                        <CategoryForm
-                                          brandId={selectedBrand.id}
-                                          category={category}
-                                          submitLabel="Save"
-                                        />
-                                      </div>
-                                    </details>
-                                    <form action={archiveCategory}>
-                                      <input type="hidden" name="id" value={category.id} />
-                                      <ConfirmSubmitButton
-                                        message="This will move the category to Archive. You can restore it later."
-                                        className="inline-flex h-8 items-center justify-center rounded-md border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-50"
-                                      >
-                                        Archive
-                                      </ConfirmSubmitButton>
-                                    </form>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {!selectedMainCategories.length ? (
-                      <div className="p-8 text-center text-sm text-zinc-500">
-                        No main categories yet.
-                      </div>
-                    ) : null}
-                  </section>
-
-                  {selectedCategory ? (
-                    <section className="rounded-lg border border-zinc-200 bg-white shadow-sm">
-                      <div className="flex flex-col gap-3 border-b border-zinc-200 p-4 lg:flex-row lg:items-center lg:justify-between">
-                        <div>
-                          <h2 className="font-semibold text-zinc-950">
-                            {selectedCategory.name} Subcategories
-                          </h2>
-                          <p className="mt-1 text-sm text-zinc-500">
-                            {selectedCategory.code ?? "No code"} /{" "}
-                            {subcategoryCountLabel(selectedSubCategories.length)}
-                          </p>
-                        </div>
-                        <details className="lg:min-w-[320px]">
-                          <summary className="cursor-pointer rounded-md bg-emerald-900 px-4 py-2 text-center text-sm font-semibold text-white transition hover:bg-emerald-800">
-                            + Add Subcategory
-                          </summary>
-                          <div className="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-4">
-                            <CategoryForm
-                              brandId={selectedBrand.id}
-                              parentId={selectedCategory.id}
-                              submitLabel="Save"
-                            />
-                          </div>
-                        </details>
-                      </div>
-
-                      <div className="divide-y divide-zinc-100">
-                        {selectedSubCategories.map((subCategory) => (
-                          <div
-                            key={subCategory.id}
-                            className="grid gap-3 p-4 text-sm md:grid-cols-[1fr_120px_120px_auto]"
-                          >
-                            <div>
-                              <p className="font-semibold text-zinc-950">
-                                {subCategory.name}
-                              </p>
-                              {subCategory.description ? (
-                                <p className="mt-1 text-zinc-500">
-                                  {subCategory.description}
-                                </p>
-                              ) : null}
-                            </div>
-                            <p className="text-zinc-600">
-                              {subCategory.code ?? "-"}
-                            </p>
-                            <StatusBadge active={subCategory.is_active} />
-                            <div className="flex gap-2 justify-self-start md:justify-self-end">
-                              {canChooseHero ? <HeroPickerFor categoryId={subCategory.id} categoryName={subCategory.name} /> : null}
-                              <details>
-                                <summary className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50">
-                                  Edit
-                                </summary>
-                                <div className="mt-3 rounded-md border border-zinc-200 bg-zinc-50 p-4 md:w-[560px]">
-                                  <CategoryForm
-                                    brandId={selectedBrand.id}
-                                    parentId={selectedCategory.id}
-                                    category={subCategory}
-                                    submitLabel="Save"
-                                  />
-                                </div>
-                              </details>
-                              <form action={archiveCategory}>
-                                <input type="hidden" name="id" value={subCategory.id} />
-                                <ConfirmSubmitButton
-                                  message="This will move the subcategory to Archive. You can restore it later."
-                                  className="inline-flex h-8 items-center justify-center rounded-md border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-50"
-                                >
-                                  Archive
-                                </ConfirmSubmitButton>
-                              </form>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {!selectedSubCategories.length ? (
-                        <div className="p-8 text-center text-sm text-zinc-500">
-                          No subcategories yet.
-                        </div>
-                      ) : null}
-                    </section>
-                  ) : null}
-    </div>
+    <>
+      {message ? <p role="status" className="border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-950">{message}</p> : null}
+      {editingBrand ? brandDetails : null}
+      <BrandCategoryTree
+        key={JSON.stringify([selectedBrand.id, selectedCategoryId, message])}
+        brandId={selectedBrand.id}
+        tree={selectedTree}
+        selectedMainId={selectedCategoryId}
+        createAction={createCategory}
+        updateAction={updateCategory}
+        archiveAction={archiveCategory}
+      />
+      {editingBrand ? null : brandDetails}
+    </>
   ) : null;
 
   return (
@@ -886,6 +542,10 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
                   <div className="flex flex-wrap gap-2 md:justify-end">
                     <form action={item.restoreAction}>
                       <input type="hidden" name="id" value={item.id} />
+                      {item.categoryContext ? <>
+                        <input type="hidden" name="brand_id" value={item.categoryContext.brandId} />
+                        <input type="hidden" name="redirect_category_id" value={item.categoryContext.mainId} />
+                      </> : null}
                       <button
                         type="submit"
                         className="inline-flex h-8 items-center rounded-md border border-zinc-200 px-3 text-xs font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50"
@@ -895,6 +555,10 @@ async function BrandsContent({ searchParams, auth }: BrandsPageProps & { auth: A
                     </form>
                     <form action={item.deleteAction}>
                       <input type="hidden" name="id" value={item.id} />
+                      {item.categoryContext ? <>
+                        <input type="hidden" name="brand_id" value={item.categoryContext.brandId} />
+                        <input type="hidden" name="redirect_category_id" value={item.categoryContext.mainId} />
+                      </> : null}
                       <ConfirmSubmitButton
                         message="Permanently delete this item? This cannot be undone."
                         className="inline-flex h-8 items-center rounded-md border border-red-200 px-3 text-xs font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-50"
