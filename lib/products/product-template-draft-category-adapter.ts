@@ -22,6 +22,7 @@ export function mapDraftPriceMatricesToCategoryGroups(draft: ProductTemplateDraf
       const matrix = draft.pricing.priceMatrices.find((item) => item.id === group.id);
       return !matrix ? { ...group, items: group.items.map((item) => ({ ...item, unavailable_categories: [] as string[] })) } : {
         ...group,
+        ...(matrix.categoryLabel ? { category_label: matrix.categoryLabel } : {}),
         items: group.items.map((item, index) => ({
           ...item,
           unavailable_categories: (matrix.rows[index]?.unavailableCategoryIds ?? []).flatMap((id) => {

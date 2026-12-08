@@ -15,7 +15,7 @@ const hash = (start: string, end: string) => {
 
 test("review gallery-price.ts and app/quotations/actions.ts when the shared accessory rules or prices change", () => {
   assert.equal(hash("export function evaluateAccessoryRules", "/** Target quantities"), "9377281eb0ea6af999c953d2d271ea24ce747a564962123215bebd2785b636ab", "accessory rules changed: update the gallery and server mirrors too");
-  assert.equal(hash("export function accessoryPriceLines", "\n}\n"), "7d25d8772518f6757a90471ed933e240fb654bfe6c412bc167a4101b38b7fcc3", "accessory prices changed: update the gallery and server mirrors too");
+  assert.equal(hash("export function accessoryPriceLines", "\n}\n"), "1332b49ad6ef8f4eda33018077519363333cc54b358ee0e516dc7ae06367dd55", "accessory prices changed: update the gallery and server mirrors too");
 });
 
 test("the selector uses the shared rules and prices, including the option-item second pass", () => {

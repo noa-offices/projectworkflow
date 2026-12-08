@@ -81,7 +81,18 @@ export function productTemplateFormSmartWorkspace(snapshot: FormSnapshot): { dra
     ...(group.isSyntheticLegacyGroup ? {} : { groupId: group.id, ...(text(group.group_name) ? { groupLabel: text(group.group_name)! } : {}), ...(group.is_active === false ? { groupIsActive: false } : {}) }),
     ...(item.role === "system_base" ? { role: "system_base" as const } : {}),
   })));
-  const standardCategories = categoryGroups.filter((group) => group.pricing_type !== "modular_group").map((group, index) => { const columns = pricingColumns(group); return { id: text(group.id) ?? `category-${index}`, ...(group.is_active === false ? { isActive: false } : {}), label: text(group.group_name), columns: columns.map((column) => ({ id: column.id, label: column.label, dimensionCode: column.dimension_code })), rows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item) => matrixRow(item, columns.map((column) => column.id))) }; });
+  const standardCategories = categoryGroups.filter((group) => group.pricing_type !== "modular_group").map((group, index) => {
+    const columns = pricingColumns(group);
+    const categoryLabel = text(group.category_label);
+    return {
+      id: text(group.id) ?? `category-${index}`,
+      ...(group.is_active === false ? { isActive: false } : {}),
+      label: text(group.group_name),
+      ...(categoryLabel ? { categoryLabel } : {}),
+      columns: columns.map((column) => ({ id: column.id, label: column.label, dimensionCode: column.dimension_code })),
+      rows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item) => matrixRow(item, columns.map((column) => column.id))),
+    };
+  });
   const modularGroups = categoryGroups.filter((group) => group.pricing_type === "modular_group").map((group, index) => {
     const columns = pricingColumns(group);
     const id = text(group.id) ?? `modular-${index}`;

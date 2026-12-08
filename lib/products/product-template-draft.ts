@@ -118,6 +118,7 @@ export type ProductTemplateDraftPriceMatrix = {
   /** Saved-template round trip only (see ProductTemplateDraftPricedRow.isActive). */
   isActive?: boolean;
   label: string | null;
+  categoryLabel?: string | null;
   columns: ProductTemplateDraftMatrixColumn[];
   rows: ProductTemplateDraftMatrixRow[];
 };
@@ -550,6 +551,7 @@ function matrix(value: unknown, path: string, issues: IssueCollector): ProductTe
   return {
     id: requiredId(source.id, `${path}.id`, issues),
     label: nullableText(source.label, `${path}.label`, issues),
+    ...(source.categoryLabel !== undefined ? { categoryLabel: nullableText(source.categoryLabel, `${path}.categoryLabel`, issues) } : {}),
     columns,
     rows,
   };

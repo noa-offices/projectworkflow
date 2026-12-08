@@ -61,6 +61,7 @@ export const accessoryTargetQuantityEntries = (entries: Array<[AccessoryApplicab
 
 type PriceItem = { id?: string; item_name?: string; price?: number | null; prices?: Record<string, number | null>; unavailable_price_categories?: string[] };
 type PriceGroup = { id: string; group_name: string; price_categories?: Array<{ id: string; label: string }>; items: PriceItem[] };
+export type AccessoryMainCategory = string | { id: string; label: string };
 
 const numberValue = (value: unknown) => { const number = Number(value); return Number.isFinite(number) ? number : 0; };
 
@@ -71,13 +72,29 @@ export function accessoryItemPrice(group: Pick<PriceGroup, "price_categories">, 
   return { availableCategories, selectedCategory, unitPrice };
 }
 
+export function resolveAccessoryCategory(
+  group: Pick<PriceGroup, "price_categories">,
+  item: PriceItem,
+  explicitChoice?: string,
+  mainCategory?: AccessoryMainCategory,
+) {
+  const { availableCategories } = accessoryItemPrice(group, item);
+  if (availableCategories.some((category) => category.id === explicitChoice)) return explicitChoice;
+  const id = typeof mainCategory === "string" ? mainCategory : mainCategory?.id;
+  const label = (typeof mainCategory === "string" ? mainCategory : mainCategory?.label)?.trim().toLowerCase();
+  return (label ? availableCategories.find((category) => category.label.trim().toLowerCase() === label)?.id : undefined)
+    ?? availableCategories.find((category) => category.id === id)?.id;
+}
+
 /** One line per selected accessory, priced by its chosen price category (else the first available one, else its price). */
-export function accessoryPriceLines<G extends PriceGroup>(groups: readonly G[], activeQuantities: Record<string, number>, chosenCategory: (groupId: string, itemId: string) => string | undefined) {
+export function accessoryPriceLines<G extends PriceGroup>(groups: readonly G[], activeQuantities: Record<string, number>, chosenCategory: (groupId: string, itemId: string) => string | undefined, mainCategory?: AccessoryMainCategory) {
   return groups
     .flatMap((group) =>
       (group.items as G["items"][number][]).map((accessory) => {
         const id = accessory.id ?? accessory.item_name ?? "";
-        const { selectedCategory, unitPrice } = accessoryItemPrice(group, accessory, chosenCategory(group.id, id));
+        const explicitChoice = chosenCategory(group.id, id);
+        const categoryId = mainCategory === undefined ? explicitChoice : resolveAccessoryCategory(group, accessory, explicitChoice, mainCategory);
+        const { selectedCategory, unitPrice } = accessoryItemPrice(group, accessory, categoryId);
         return {
           accessory,
           groupName: group.group_name,

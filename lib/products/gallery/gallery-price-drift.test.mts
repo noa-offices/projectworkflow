@@ -18,8 +18,8 @@ const mirrored = [
   ["components/quotations/product-library-selector.tsx", "const activeAnnouncement = template.announced_price_change", "const previousQuotedPrice =", "246a4e42df42309c06aae8df9001a8c70db3f5d497dd480dfe4f54e795931d39"],
   ["components/quotations/product-library-selector.tsx", "const effectiveSelectedIds = Array.from(groupedOptions.entries())", "const effectiveSelectedNames =", "ff9c38148ff254386fb2136a195c4b6b271cf7c7f461e8977bc4c11426de8c85"],
   // Accessory prices: the logic (with its number parsing), then the call from the price core.
-  ["lib/products/accessory-rule-setup.ts", "const numberValue = (value: unknown)", null, "4f1fe5d479fee9a16d491b012b0516358af9d4f340787c9642a89730b64ad937"],
-  ["lib/products/configuration-price.ts", "const selectedPricingAccessories = accessoryPriceLines", "const matchingAccessoryTotal =", "4158593e78a48c882be7d310362c716eef7303f6afa0f36adbc1133ac4a1eae4"],
+  ["lib/products/accessory-rule-setup.ts", "const numberValue = (value: unknown)", null, "f3e01005eb3409bf9274bc11ce3eaf72ca5f2f13dc494443eca13c3dc7a66a2f"],
+  ["lib/products/configuration-price.ts", "const selectedPricingAccessories = accessoryPriceLines", "const matchingAccessoryTotal =", "a2ceae67dab76ed3061fcd29b36913a3a0b89a0e552ea6f760a16330c3daeb07"],
   // One pricing mode per line (modularInUse): the lines below decide when modular pricing applies and when a Base / Model or Price Matrix choice prices the line.
   ["app/quotations/actions.ts", "const modularInUse = usesModularPricing && modularGroups.some", "const configuredDimensionInput =", "9c8e0c52c6ae656146bd836498060b8e4ae2e5545e4ca3a9c3e08c050b3a5e5a"],
   ["app/quotations/actions.ts", "// Neither mode used: a modular template needs a modular item", "// Opt-in one-way-only (modular_excludes_base_models)", "527e28a1cca61fa5902ed6991cf528a07557e922d72fe6e4ceafca37e6fbfeaa"],
