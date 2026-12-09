@@ -7,6 +7,8 @@ import { defaultManufacturerPriceSelection, formatManufacturerPrice, manufacture
 import { parseSmartProductJsonImport, type SmartProductJsonImportResult } from "@/lib/products/smart-product-json-import";
 import { buildPriceUpdateKit, PRICE_UPDATE_KIT_FORM_NOTE } from "@/lib/products/price-update-kit";
 import type { ProductTemplatePricingIdGaps } from "@/lib/products/product-template-form-smart-workspace";
+import { getManualPriceCheckReleaseAction } from "@/components/products/manual-price-check-actions";
+import { pricesOnlyCheckDefaultReason } from "@/lib/products/prices-only-check-selection";
 
 type ApplyResult = { ok: true } | { ok: false; message: string };
 
@@ -25,11 +27,23 @@ function countFields(diff: ManufacturerUpdateDiff) {
   return [...counts.entries()];
 }
 
-export function ManufacturerPriceUpdateDialog({ current, onApply, onClose }: { current: ManufacturerUpdateWorkspace & { idGaps?: ProductTemplatePricingIdGaps }; onApply: (patches: ManufacturerPriceDifference[]) => ApplyResult; onClose: () => void }) {
+export function ManufacturerPriceUpdateDialog({ current, historyBrandId, onApply, onClose }: { current: ManufacturerUpdateWorkspace & { idGaps?: ProductTemplatePricingIdGaps }; historyBrandId?: string; onApply: (patches: ManufacturerPriceDifference[], checkRelease: string | null) => ApplyResult; onClose: () => void }) {
   const [rawJson, setRawJson] = useState("");
   const [result, setResult] = useState<SmartProductJsonImportResult | null>(null);
   const [diff, setDiff] = useState<ReturnType<typeof compareManufacturerUpdate> | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [checkChoice, setCheckChoice] = useState<boolean | null>(null);
+  const [manualRelease, setManualRelease] = useState<{ id: string; effectiveFrom: string; brandId: string } | null>(null);
+  useEffect(() => {
+    if (!historyBrandId) return;
+    let active = true;
+    void getManualPriceCheckReleaseAction(historyBrandId).then((release) => {
+      if (active) setManualRelease(release ? { ...release, brandId: historyBrandId } : null);
+    }).catch((error: unknown) => {
+      console.error("Could not load the manual price release", error);
+    });
+    return () => { active = false; };
+  }, [historyBrandId]);
   const [applyError, setApplyError] = useState("");
   const [copyResult, setCopyResult] = useState<{ kit: ReturnType<typeof buildPriceUpdateKit>; copied: boolean } | null>(null);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
@@ -51,8 +65,14 @@ export function ManufacturerPriceUpdateDialog({ current, onApply, onClose }: { c
   }
   const changedRows = useMemo(() => diff ? Object.values(diff.sections).flatMap((section) => section.matchedItems).flatMap((item) => item.priceFields.filter((field) => field.priceChanged).map((field) => ({ item, field }))) : [], [diff]);
   const flaggedSelected = changedRows.filter(({ field }) => manufacturerPriceNeedsReview(field) && selected.has(manufacturerPricePatchKey(field))).length;
+  const unselectedRed = changedRows.filter(({ field }) =>
+    field.warnings?.some(({ tone }) => tone === "red") && !selected.has(manufacturerPricePatchKey(field))).length;
+  const release = manualRelease?.brandId === historyBrandId ? manualRelease : null;
+  const checkReason = diff ? pricesOnlyCheckDefaultReason(diff.coverage.unmatched, diff.summary.notFoundInImportedSource, unselectedRed) : null;
+  const markChecked = checkChoice ?? !checkReason;
   const validate = () => {
     const next = parseSmartProductJsonImport(rawJson, { pricesOnly: true }); setResult(next); setApplyError("");
+    setCheckChoice(null);
     if (next.kind !== "valid" || !next.validation.draft) { setDiff(null); setSelected(new Set()); return; }
     const comparison = compareManufacturerUpdate(current, next.validation.draft);
     setDiff(comparison);
@@ -60,7 +80,7 @@ export function ManufacturerPriceUpdateDialog({ current, onApply, onClose }: { c
   };
   const apply = () => {
     const patches = diff ? selectedManufacturerPricePatches(diff, selected) : [];
-    const response = onApply(patches);
+    const response = onApply(patches, markChecked && release ? release.id : null);
     if (!response.ok) { setApplyError(response.message); return; }
     onClose();
   };
@@ -124,7 +144,7 @@ export function ManufacturerPriceUpdateDialog({ current, onApply, onClose }: { c
           <details className={sectionClass}><summary className="cursor-pointer text-sm font-semibold">Other Differences Ignored — {diff.summary.nonPriceDifferences + diff.summary.structuralDifferences}</summary><div className="mt-3 space-y-1 text-xs">{countFields(diff).map(([field, count]) => <p key={field}>{count} {field} difference{count === 1 ? "" : "s"}</p>)}{Object.values(diff.sections).flatMap((section) => section.structuralDifferences).map((item, index) => <p key={`${item.pricingType}-${item.incomingGroupId}-${index}`} className="text-amber-800">Structural difference: {item.detail} Manual review required.</p>)}{diff.deferredSections.map((item) => <p key={item.section}>{item.count} material suggestion{item.count === 1 ? "" : "s"} deferred.</p>)}</div></details>
         </div>}
       </div>
-      {diff ? <div className="flex items-center justify-between gap-3 border-t border-zinc-200 bg-white p-4"><div><p className="text-xs text-zinc-600">{selected.size} selected, {flaggedSelected} flagged selected · normal Save Template/Add Template is still required.</p>{applyError ? <p role="alert" className="mt-1 text-xs font-semibold text-red-700">{applyError}</p> : null}</div><div className="flex gap-2"><button type="button" onClick={() => { setDiff(null); setResult(null); setSelected(new Set()); setApplyError(""); }} className="rounded-md border border-zinc-300 px-3 py-2 text-sm font-semibold">Back</button><button type="button" disabled={!selected.size} onClick={apply} className="rounded-md bg-emerald-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Apply Selected Prices ({selected.size})</button></div></div> : null}
+      {diff ? <div className="flex items-center justify-between gap-3 border-t border-zinc-200 bg-white p-4"><div><p className="text-xs text-zinc-600">{selected.size} selected, {flaggedSelected} flagged selected · normal Save Template/Add Template is still required.</p>{release ? <div className="mt-2 space-y-1"><label className="flex items-start gap-2 text-xs text-zinc-800"><input type="checkbox" checked={markChecked} onChange={(event) => setCheckChoice(event.target.checked)} /> Also mark this product as price-checked for release {release.effectiveFrom} when I save</label>{checkReason ? <p className="text-xs text-zinc-600">{checkReason}</p> : null}</div> : null}{applyError ? <p role="alert" className="mt-1 text-xs font-semibold text-red-700">{applyError}</p> : null}</div><div className="flex gap-2"><button type="button" onClick={() => { setDiff(null); setResult(null); setSelected(new Set()); setApplyError(""); }} className="rounded-md border border-zinc-300 px-3 py-2 text-sm font-semibold">Back</button><button type="button" disabled={!selected.size} onClick={apply} className="rounded-md bg-emerald-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Apply Selected Prices ({selected.size})</button></div></div> : null}
     </div>
   </div>;
 }

@@ -31,6 +31,8 @@ import { saveProductTemplateRowReference } from "@/app/products/templates/row-re
 import { saveProductTemplateSubgroupReference } from "@/app/products/templates/subgroup-reference-actions";
 import { loadStagedReferenceFile, removeStagedReferenceFile } from "@/app/products/templates/staged-reference-files.server";
 import { isStagedImagePath, SAVE_REQUEST_FAILED_MESSAGE } from "@/lib/products/staged-image-upload";
+import { pricesOnlySnapshotColumns, type PricesOnlySavedPrices } from "@/lib/products/prices-only-history";
+import { recordPricesOnlySave } from "@/lib/products/prices-only-history.server";
 import { persistedProductTemplateSubgroupKeys, reconcileStaleProductTemplateSubgroupReferences, resolveProductTemplateSubgroupIdentity, type ProductTemplateSubgroupReferenceRow } from "@/lib/products/product-template-subgroup-references";
 import { bulkDeleteResultMessage, bulkLifecycleResultMessage } from "@/lib/products/product-management-bulk-lifecycle";
 import { brandPriceBaselineDate, latestBrandPriceListUpdate, scheduledBrandPriceListUpdate } from "@/lib/product-price-check";
@@ -1445,6 +1447,7 @@ async function saveProductTemplateUpdate(formData: FormData, userId: string, dis
   const expectedVersion = expectedPricingVersion(formData.get("expected_pricing_version"));
   if (expectedVersion === null) return { ok: false, message: pricingConflictMessage };
   const id = textValue(formData, "id");
+  const pricesOnlyApplied = formData.get("prices_only_applied") === "1";
   const submittedImageSettings = templateImageMetadataValue(formData);
   let initialPayload: ReturnType<typeof templatePayload>;
   try {
@@ -1476,9 +1479,9 @@ async function saveProductTemplateUpdate(formData: FormData, userId: string, dis
   const supabase = await createClient();
   const { data: currentTemplate, error: currentTemplateError } = await supabase
     .from("product_templates")
-    .select("id,brand_id,template_name,image_settings")
+    .select(pricesOnlyApplied ? `id,brand_id,template_name,image_settings,${pricesOnlySnapshotColumns}` : "id,brand_id,template_name,image_settings")
     .eq("id", id)
-    .maybeSingle<{ id: string; brand_id: string; template_name: string; image_settings: Record<string, unknown> | null }>();
+    .maybeSingle<PricesOnlySavedPrices & { id: string; brand_id: string; template_name: string; image_settings: Record<string, unknown> | null }>();
 
   if (currentTemplateError || !currentTemplate) {
     logServerActionError("PRODUCT TEMPLATE UPDATE READ ERROR", currentTemplateError, {
@@ -1515,8 +1518,8 @@ async function saveProductTemplateUpdate(formData: FormData, userId: string, dis
     })
     .eq("id", id)
     .eq("pricing_version", expectedVersion)
-    .select("id,pricing_version")
-    .maybeSingle();
+    .select(pricesOnlyApplied ? `id,brand_id,pricing_version,${pricesOnlySnapshotColumns}` : "id,pricing_version")
+    .maybeSingle<PricesOnlySavedPrices & { id: string; brand_id: string; pricing_version: string | number }>();
 
   if (error) {
     logServerActionError("PRODUCT TEMPLATE UPDATE ERROR", error, {
@@ -1537,6 +1540,14 @@ async function saveProductTemplateUpdate(formData: FormData, userId: string, dis
   }
 
   if (!savedTemplate) return { ok: false, message: pricingConflictMessage };
+
+  const pricesOnlyMessage = pricesOnlyApplied ? await recordPricesOnlySave({
+    client: supabase,
+    before: currentTemplate,
+    after: savedTemplate,
+    actorId: userId,
+    checkReleaseId: textValue(formData, "prices_only_check_release"),
+  }) : "";
 
   await reconcileSavedProductTemplateGroupReferences({
     accessoryPricing: payload.accessory_pricing,
@@ -1570,7 +1581,7 @@ async function saveProductTemplateUpdate(formData: FormData, userId: string, dis
   revalidatePath("/products/templates");
   return {
     ok: true,
-    message: templateSavedMessage("Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning + subCategoryWarning,
+    message: templateSavedMessage("Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning + subCategoryWarning + pricesOnlyMessage,
   };
 }
 
