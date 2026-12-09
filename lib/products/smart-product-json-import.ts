@@ -11,7 +11,7 @@ export type SmartProductJsonImportResult =
   | { kind: "validation"; validation: ProductTemplateDraftValidationResult; repaired?: SyntaxRepairKind[] }
   | { kind: "valid"; validation: ProductTemplateDraftValidationResult; repaired?: SyntaxRepairKind[] };
 
-export function parseSmartProductJsonImport(rawJson: string): SmartProductJsonImportResult {
+export function parseSmartProductJsonImport(rawJson: string, options?: { pricesOnly?: boolean }): SmartProductJsonImportResult {
   if (!rawJson.trim()) {
     return { kind: "empty", message: "Paste JSON before validating." };
   }
@@ -39,7 +39,7 @@ export function parseSmartProductJsonImport(rawJson: string): SmartProductJsonIm
     }
   }
 
-  const validation = normalizeProductTemplateDraft(parsed);
+  const validation = normalizeProductTemplateDraft(parsed, options);
   return validation.valid
     ? { kind: "valid", validation, ...(repaired ? { repaired } : {}) }
     : { kind: "validation", validation, ...(repaired ? { repaired } : {}) };

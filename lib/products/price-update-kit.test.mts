@@ -83,7 +83,7 @@ test("copied prices round trip through the existing comparison without price cha
   const result = compareManufacturerUpdate(current, draft);
   assert.equal(result.summary.changedPriceFields, 0);
   assert.equal(result.summary.ambiguousMatches, 0);
-  assert.equal(result.summary.unchangedPriceFields, 12);
+  assert.equal(result.summary.unchangedPriceFields, 13);
   draft.pricing.priceMatrices[0].rows[0].prices.B = 25;
   assert.equal(compareManufacturerUpdate(current, draft).summary.changedPriceFields, 1);
 });
@@ -140,5 +140,5 @@ test("the Prices Only dialog connects the Copy button to the kit and offers a re
   assert.match(dialog, /navigator\.clipboard\.writeText\(kit\.text\)/);
   assert.match(dialog, /readOnly/);
   assert.match(dialog, /\.select\(\)/);
-  assert.match(dialog, /does not update.*category-priced accessory prices, direct modular rows, or grouped Base\/Model prices/i);
+  assert.match(dialog, /The template default unit price is outside Prices Only/i);
 });

@@ -9,8 +9,14 @@ export function manufacturerSelectablePriceFields(diff: ManufacturerUpdateDiff) 
   return manufacturerChangedPriceFields(diff).filter((field) => !field.currencyChanged);
 }
 
-export function defaultManufacturerPriceSelection(diff: ManufacturerUpdateDiff) {
-  return new Set(manufacturerSelectablePriceFields(diff).map(manufacturerPricePatchKey));
+export function manufacturerPriceNeedsReview(field: ManufacturerPriceDifference) {
+  return field.warnings?.some(({ tone, label }) => tone === "red" || label === "Was empty") ?? false;
+}
+
+export function defaultManufacturerPriceSelection(diff: ManufacturerUpdateDiff, includeFlagged = false) {
+  return new Set(manufacturerSelectablePriceFields(diff)
+    .filter((field) => includeFlagged || !manufacturerPriceNeedsReview(field))
+    .map(manufacturerPricePatchKey));
 }
 
 export function selectedManufacturerPricePatches(diff: ManufacturerUpdateDiff, selected: ReadonlySet<string>): ManufacturerPriceDifference[] {
