@@ -463,6 +463,7 @@ export function ProductTemplateForm({
   template,
 }: ProductTemplateFormProps) {
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [pricesOnlyCheckRelease, setPricesOnlyCheckRelease] = useState<string | null | undefined>(undefined);
   const [imageProgress, setImageProgress] = useState<string | null>(null);
   const stagedUploadsRef = useRef<StagedUploadCache<File>>(new Map());
   const preserveFailedSave = useRef(false);
@@ -617,12 +618,13 @@ export function ProductTemplateForm({
     if (affected.has("modular")) setModularReplacement((current) => ({ groups: state.modularPricing as CategoryPricingRow[], version: (current?.version ?? 0) + 1 }));
     if (affected.has("accessory")) setAccessoryReplacement((current) => ({ groups: state.accessoryPricing as AccessoryPricingRow[], version: (current?.version ?? 0) + 1 }));
   }
-  function applyManufacturerPrices(patches: ManufacturerPriceDifference[]) {
+  function applyManufacturerPrices(patches: ManufacturerPriceDifference[], checkRelease: string | null) {
     const snapshot = currentFormSnapshot();
     if (!snapshot) return { ok: false as const, message: "Current Product Template form state is unavailable." };
     const result = applyManufacturerPricePatches(manufacturerPricingFormStateFromSnapshot(snapshot), patches);
     if (!result.ok) return { ok: false as const, message: result.errors.join(" ") };
     applyManufacturerPricingState(result.state, new Set(patches.map((patch) => patch.pricingType)));
+    if (template && !onSubmitAction && patches.length) setPricesOnlyCheckRelease(checkRelease);
     setExpandedSections((current) => ({ ...current, pricing: true }));
     setSmartSetupNotice(`${patches.length} manufacturer price field${patches.length === 1 ? "" : "s"} applied locally. Save the Product Template to persist.`);
     return { ok: true as const };
@@ -843,6 +845,10 @@ export function ProductTemplateForm({
     >
       <input type="hidden" name="id" value={templateId} />
       {template ? <input type="hidden" name="expected_pricing_version" value={template.pricing_version ?? ""} /> : null}
+      {pricesOnlyCheckRelease !== undefined ? <>
+        <input type="hidden" name="prices_only_applied" value="1" />
+        <input type="hidden" name="prices_only_check_release" value={pricesOnlyCheckRelease ?? ""} />
+      </> : null}
       {imageProgress ? <p role="status" className="rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-800">{imageProgress}</p> : null}
       {saveError ? <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">{saveError}</p> : null}
       <input type="hidden" name="return_to" value={returnTo} />
@@ -869,7 +875,7 @@ export function ProductTemplateForm({
             <div><h3 className="text-xs font-bold tracking-wide text-emerald-950">IMPORT &amp; UPDATE</h3><p className="mt-1 text-xs text-emerald-900">Review AI-generated JSON before applying it to this Product Template.</p></div>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <div className="rounded-md border border-emerald-300 bg-emerald-50 p-3"><div className="flex items-center gap-2"><span className="flex size-5 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-bold text-white">3</span><p className="text-sm font-semibold text-emerald-950">Import &amp; Review JSON</p></div><p className="mt-1 text-xs text-emerald-900">Paste new AI extraction.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Import & Review JSON" restoreAppliedJson={Boolean(saveError)} focus={selectedExtractionFocus} subCategoryContext={subCategoryImportContext} onRequestApply={requestSmartDraftApply} /></div></div>
-              {template || approvedSmartDraft ? <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3"><p className="text-sm font-semibold text-zinc-900">Update Existing Template</p><p className="mt-1 text-xs text-zinc-600">Add data or update saved content.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Update Existing Template" loadInitialWorkspace={currentSmartWorkspace} onApplyManufacturerFields={applyManufacturerFields} onApplyManufacturerPrices={applyManufacturerPrices} subCategoryContext={subCategoryImportContext} onRequestApply={requestIncrementalSmartDraftApply} /></div></div> : null}
+              {template || approvedSmartDraft ? <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3"><p className="text-sm font-semibold text-zinc-900">Update Existing Template</p><p className="mt-1 text-xs text-zinc-600">Add data or update saved content.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Update Existing Template" loadInitialWorkspace={currentSmartWorkspace} onApplyManufacturerFields={applyManufacturerFields} onApplyManufacturerPrices={applyManufacturerPrices} priceHistoryBrandId={template && !onSubmitAction ? selectedBrandId : undefined} subCategoryContext={subCategoryImportContext} onRequestApply={requestIncrementalSmartDraftApply} /></div></div> : null}
             </div>
             <p className="mt-3 rounded-md border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950"><span className="font-semibold">Information:</span> Nothing is saved until you apply the reviewed data and save the Product Template.</p>
           </section>

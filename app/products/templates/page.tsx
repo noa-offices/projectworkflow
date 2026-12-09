@@ -15,6 +15,7 @@ import {
   type VariantPricingRow,
 } from "@/components/products/variant-pricing-tables";
 import { ProductLibraryPreviewImage } from "@/components/products/product-library-preview-image";
+import { formatPriceHistoryAmounts } from "@/lib/products/prices-only-history";
 import { attachCategoryImageSlots, chosenCategoryImage, type CategoryImageRow } from "@/lib/products/template-category-images";
 import { CategoryHeroBanner } from "@/components/products/category-hero-banner";
 import { pickCategoryHero, type HeroLink, type HeroTemplate } from "@/lib/products/category-hero";
@@ -177,7 +178,7 @@ type ProductTemplateDetailPriceHistory = {
   source_record_id: string;
   price_field: string;
   old_price: number | null;
-  new_price: number;
+  new_price: number | null;
   currency: string | null;
   effective_from: string | null;
   note: string | null;
@@ -2986,10 +2987,12 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                                 const priceListUpdate = history.brand_price_list_update_id
                                   ? priceListUpdateById.get(history.brand_price_list_update_id)
                                   : null;
+                                const amounts = formatPriceHistoryAmounts(history.old_default_unit_price, history.new_default_unit_price,
+                                  (price) => formatMoney(history.currency ?? template.currency, price));
 
                                 return (
                                   <p key={history.id} className="text-xs leading-5 text-zinc-500">
-                                    {formatShortDate(history.changed_at)} - {actorDisplayName(actorNameById, history.changed_by)} updated source price {formatMoney(history.currency ?? template.currency, Number(history.old_default_unit_price ?? 0))} {"->"} {formatMoney(history.currency ?? template.currency, Number(history.new_default_unit_price ?? 0))}
+                                    {formatShortDate(history.changed_at)} - {actorDisplayName(actorNameById, history.changed_by)} updated source price {amounts.old} {"->"} {amounts.new}
                                     {priceListUpdate ? ` - ${priceListUpdate.title}` : ""}
                                   </p>
                                 );
@@ -3279,10 +3282,13 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                                     ? priceListUpdateById.get(history.brand_price_list_update_id)
                                     : null;
                                   const sourceLabel = history.source_table.replace("product_templates.", "").replaceAll("_", " ");
+                                  const amounts = formatPriceHistoryAmounts(history.old_price, history.new_price,
+                                    (price) => formatMoney(history.currency ?? template.currency, price));
 
                                   return (
-                                    <p key={history.id} className="text-xs leading-5 text-zinc-500">
-                                      {formatShortDate(history.changed_at)} - {actorDisplayName(actorNameById, history.changed_by)} updated {sourceLabel} {history.price_field} {formatMoney(history.currency ?? template.currency, Number(history.old_price ?? 0))} {"->"} {formatMoney(history.currency ?? template.currency, history.new_price)}
+                                    <p key={history.id} title={history.note === "Prices Only" ? history.source_record_id : undefined} className="text-xs leading-5 text-zinc-500">
+                                      {formatShortDate(history.changed_at)} - {actorDisplayName(actorNameById, history.changed_by)} updated {sourceLabel} {history.price_field} {amounts.old} {"->"} {amounts.new}
+                                      {history.note === "Prices Only" ? " - Prices Only" : ""}
                                       {priceListUpdate ? ` - ${priceListUpdate.title}` : ""}
                                     </p>
                                   );
