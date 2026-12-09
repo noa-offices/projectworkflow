@@ -30,7 +30,7 @@ import { uploadPendingRowImagesAfterSave } from "@/lib/products/smart-product-ro
 import { saveProductTemplateRowReference } from "@/app/products/templates/row-reference-actions";
 import { saveProductTemplateSubgroupReference } from "@/app/products/templates/subgroup-reference-actions";
 import { loadStagedReferenceFile, removeStagedReferenceFile } from "@/app/products/templates/staged-reference-files.server";
-import { isStagedImagePath } from "@/lib/products/staged-image-upload";
+import { isStagedImagePath, SAVE_REQUEST_FAILED_MESSAGE } from "@/lib/products/staged-image-upload";
 import { persistedProductTemplateSubgroupKeys, reconcileStaleProductTemplateSubgroupReferences, resolveProductTemplateSubgroupIdentity, type ProductTemplateSubgroupReferenceRow } from "@/lib/products/product-template-subgroup-references";
 import { bulkDeleteResultMessage, bulkLifecycleResultMessage } from "@/lib/products/product-management-bulk-lifecycle";
 import { brandPriceBaselineDate, latestBrandPriceListUpdate, scheduledBrandPriceListUpdate } from "@/lib/product-price-check";
@@ -1429,30 +1429,48 @@ export async function createProductTemplate(formData: FormData) {
 
 export async function updateProductTemplate(formData: FormData) {
   const { user, displayName } = await requireProductLibraryManager();
+  const result = await saveProductTemplateUpdate(formData, user.id, displayName).catch((error: unknown) => {
+    logServerActionError("PRODUCT TEMPLATE UPDATE UNEXPECTED ERROR", error, {
+      action: "updateProductTemplate",
+      recordId: textValue(formData, "id") || null,
+      table: "product_templates",
+    });
+    return { ok: false as const, message: SAVE_REQUEST_FAILED_MESSAGE };
+  });
+  if (!result.ok) return result;
+  redirectWithMessageToPath(returnPath(formData), result.message);
+}
+
+async function saveProductTemplateUpdate(formData: FormData, userId: string, displayName: string): Promise<{ ok: boolean; message: string }> {
   const expectedVersion = expectedPricingVersion(formData.get("expected_pricing_version"));
   if (expectedVersion === null) return { ok: false, message: pricingConflictMessage };
   const id = textValue(formData, "id");
   const submittedImageSettings = templateImageMetadataValue(formData);
-  const redirectPath = returnPath(formData);
   let initialPayload: ReturnType<typeof templatePayload>;
   try {
     initialPayload = templatePayload(formData);
   } catch (error) {
-    if (error instanceof AccessoryPricingContractError) redirectWithMessageToPath(redirectPath, accessoryPricingErrorMessage(error.issues[0]));
+    if (error instanceof AccessoryPricingContractError) {
+      return { ok: false, message: accessoryPricingErrorMessage(error.issues[0]) };
+    }
     return { ok: false, message: actionErrorMessage("Product template could not be saved", error) };
   }
 
   if (!id || !initialPayload.brand_id || !initialPayload.template_name) {
-    redirectWithMessageToPath(redirectPath, "Template id, brand, and template name are required.");
+    return { ok: false, message: "Template id, brand, and template name are required." };
   }
 
-  await validateProductTemplateCategories({
-    brandId: initialPayload.brand_id,
-    mainCategoryId: initialPayload.main_category_id,
-    redirectPath,
-    subCategoryId: initialPayload.sub_category_id,
-    extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
-  });
+  try {
+    await validateProductTemplateCategories({
+      brandId: initialPayload.brand_id,
+      mainCategoryId: initialPayload.main_category_id,
+      subCategoryId: initialPayload.sub_category_id,
+      extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
+    });
+  } catch (error) {
+    if (error instanceof Error) return { ok: false, message: error.message };
+    throw error;
+  }
   const payload = await normalizeTemplateImagePayload(initialPayload, id);
 
   const supabase = await createClient();
@@ -1468,7 +1486,7 @@ export async function updateProductTemplate(formData: FormData) {
       recordId: id,
       table: "product_templates",
     });
-    redirectWithMessageToPath(redirectPath, actionErrorMessage("Product template could not be loaded", currentTemplateError));
+    return { ok: false, message: actionErrorMessage("Product template could not be loaded", currentTemplateError) };
   }
 
   const nextImageSettings = { ...normalizedImageSettingsValue(currentTemplate.image_settings) };
@@ -1508,7 +1526,14 @@ export async function updateProductTemplate(formData: FormData) {
       recordId: id,
       table: "product_templates",
     });
-    redirectWithMessageToPath(redirectPath, actionErrorMessage("Product template could not be updated", error));
+    const duplicateName = error.code === "23505" &&
+      /\bproduct_templates_brand_category_name_unique_idx\b/.test(error.message);
+    return {
+      ok: false,
+      message: duplicateName
+        ? `A template named '${initialPayload.template_name}' already exists for this brand and category. Change the name or the sub category, or open the existing template to edit it.`
+        : actionErrorMessage("Product template could not be updated", error),
+    };
   }
 
   if (!savedTemplate) return { ok: false, message: pricingConflictMessage };
@@ -1537,13 +1562,16 @@ export async function updateProductTemplate(formData: FormData) {
       templateName: payload.template_name,
     },
     actorName: displayName,
-    createdBy: user.id,
+    createdBy: userId,
   });
 
   const sourceCleanupWarning = await cleanupTemporarySourceAfterSave(supabase, formData);
 
   revalidatePath("/products/templates");
-  redirectWithMessageToPath(redirectPath, templateSavedMessage("Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning + subCategoryWarning);
+  return {
+    ok: true,
+    message: templateSavedMessage("Product template updated.", pendingRowReferences.failed + pendingSubgroupReferences.failed) + sourceCleanupWarning + subCategoryWarning,
+  };
 }
 
 export async function updateProductTemplateForQuotationModal(formData: FormData): Promise<ProductTemplateModalActionResult> {
