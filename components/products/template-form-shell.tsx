@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type InvalidEvent, type ReactNode, useMemo, useState } from "react";
+import { type InvalidEvent, type ReactNode, type Ref, useMemo, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
 
@@ -10,6 +10,7 @@ type TemplateFormShellProps = {
   cancelHref?: string;
   cancelLabel?: string;
   children: ReactNode;
+  formRef?: Ref<HTMLFormElement>;
   initialMessage?: string;
   onInvalidFieldName?: (fieldName: string) => void;
   onCancel?: () => void;
@@ -121,6 +122,7 @@ export function TemplateFormShell({
   cancelHref,
   cancelLabel = "Cancel",
   children,
+  formRef,
   initialMessage,
   onInvalidFieldName,
   onCancel,
@@ -134,6 +136,7 @@ export function TemplateFormShell({
 
   return (
     <form
+      ref={formRef}
       action={action}
       onReset={(event) => { if (preventReset?.()) event.preventDefault(); }}
       className="space-y-4 pb-28"
