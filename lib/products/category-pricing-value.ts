@@ -10,6 +10,12 @@ import {
 import { parseNullablePricingNumber } from "./nullable-pricing";
 import { explicitCategoryPriceValue, explicitPricingCategoryLabels, manualDefaultPriceCategories, pricingColumns, PricingColumnIdentityError } from "./pricing-category-columns";
 
+function normalizedImportantRequirements(value: unknown) {
+  return Array.isArray(value)
+    ? Array.from(new Set(value.filter((line): line is string => typeof line === "string").map((line) => line.trim()).filter(Boolean)))
+    : [];
+}
+
 /**
  * Rebuilds the save-ready `category_pricing` column from submitted Category/Matrix and Modular
  * FormData JSON. Extracted from the "use server" template actions module (which may only export
@@ -55,6 +61,7 @@ export function categoryPricingValue(rawValue: string, modularRawValue: string, 
       const role = typeof row.modular_role === "string" && (MODULAR_ROLES as readonly string[]).includes(row.modular_role)
         ? row.modular_role as ModularRole
         : undefined;
+      const importantRequirements = normalizedImportantRequirements(row.importantRequirements);
 
       return {
         id: typeof row.id === "string" && row.id ? row.id : `category-${index}`,
@@ -79,6 +86,7 @@ export function categoryPricingValue(rawValue: string, modularRawValue: string, 
         unavailable_categories: Array.from(new Set((Array.isArray(row.unavailable_categories) ? row.unavailable_categories : [])
           .filter((category): category is string => typeof category === "string" && normalizedPrices.has(category)))),
         specification: typeof row.specification === "string" ? row.specification.trim() : "",
+        ...(importantRequirements.length ? { importantRequirements } : {}),
         modular_default_dimension:
           typeof row.modular_default_dimension === "string" && row.modular_default_dimension.trim()
             ? row.modular_default_dimension.trim()
@@ -97,9 +105,7 @@ export function categoryPricingValue(rawValue: string, modularRawValue: string, 
       const role = typeof row.modular_role === "string" && (MODULAR_ROLES as readonly string[]).includes(row.modular_role)
         ? row.modular_role as ModularRole
         : undefined;
-      const importantRequirements = Array.isArray(row.importantRequirements)
-        ? Array.from(new Set(row.importantRequirements.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter(Boolean)))
-        : [];
+      const importantRequirements = normalizedImportantRequirements(row.importantRequirements);
       return {
         id: typeof row.id === "string" && row.id ? row.id : `modular-direct-${index}`,
         pricing_type: MODULAR_ITEM_PRICING_TYPE,
