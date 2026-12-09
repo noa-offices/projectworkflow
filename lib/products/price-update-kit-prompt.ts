@@ -1,0 +1,7 @@
+export const PRICE_UPDATE_KIT_PROMPT = `You are updating PRICES of an EXISTING template from a new supplier price list I will attach (Excel, PDF, or text). Do not create a new template or rename the brand or supplier.
+
+Step 1: Reply ONLY with a DIFF TABLE first. Include template, matrix/group, row, column/category, old price, new price, and % change. Flag changes over 25%, all decreases, and any price that becomes empty or zero. Never invent a price. If a cell has no reliable match, keep its saved price and report it under "Not found in new list". Report new rows, columns, or products under "New in list (needs a separate import)" without adding them. End the table with a short "Missing / unclear" list in its final rows. Stop and wait for my approval.
+
+Step 2: After I approve, return one strict JSON block containing the same CURRENT_TEMPLATE_JSON with only the approved price values changed. Use version 1, with no comments, trailing commas, or surrounding text.
+
+Never change or reuse any id (template, matrix, group, row, item, or category). Keep column labels, names, dimensions, currency, codes, and order exactly as supplied. Do not delete rows or columns. Every matrix row needs a value for every column. Use null only if the saved value was null or the new list explicitly says it is not sold. Category-priced accessories must keep the same category ids and labels as the matrix columns. Preserve the supplied category mappings and flag any mismatch for review.`;
