@@ -259,7 +259,26 @@ function TextField({ label, multiline, onChange, value }: { label: string; multi
 }
 
 function ImportantRequirementsField({ value, onChange }: { value?: string[]; onChange: (value: string[] | undefined) => void }) {
-  return <label className="block md:col-span-2"><span className="mb-1 block text-xs font-medium text-zinc-600">Important Requirements</span><textarea aria-label="Important Requirements" value={(value ?? []).join("\n")} onChange={(event) => { const requirements = reviewImportantRequirements(event.target.value); onChange(requirements.length ? requirements : undefined); }} placeholder="One requirement per line" className={textareaClass} /></label>;
+  const [editingText, setEditingText] = useState<string | null>(null);
+
+  return (
+    <label className="block md:col-span-2">
+      <span className="mb-1 block text-xs font-medium text-zinc-600">Important Requirements</span>
+      <textarea
+        aria-label="Important Requirements"
+        value={editingText ?? (value ?? []).join("\n")}
+        onChange={(event) => {
+          const text = event.target.value;
+          setEditingText(text);
+          const requirements = reviewImportantRequirements(text);
+          onChange(requirements.length ? requirements : undefined);
+        }}
+        onBlur={() => setEditingText(null)}
+        placeholder="One requirement per line"
+        className={textareaClass}
+      />
+    </label>
+  );
 }
 
 /** Smart Setup applicability-review notice for an optionGroups item still marked reviewStatus: "needs_review". Confirm keeps the item and its commercial fields untouched; Exclude removes only this item from the reviewed draft. */
