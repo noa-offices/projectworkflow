@@ -1,4 +1,5 @@
 import type { ProductTemplatePricingIdGaps } from "./product-template-form-smart-workspace";
+import { LEGACY_BASE_MODEL_GROUP_ID } from "./base-model-pricing-groups";
 import type {
   ProductTemplateDraft,
   ProductTemplateDraftPricedRow,
@@ -63,9 +64,13 @@ export function buildPriceUpdateKit(draft: ProductTemplateDraft, { templateName,
         price: row.price, additionalPrice: row.additionalPrice, layoutType: row.layoutType,
       })),
       baseModelRows: pricing.baseModelRows.map((row) => ({
-        ...compactRow(row), groupId: row.groupId, groupLabel: row.groupLabel, price: row.price, role: row.role,
+        ...compactRow(row),
+        ...(row.groupId === LEGACY_BASE_MODEL_GROUP_ID ? {} : { groupId: row.groupId, groupLabel: row.groupLabel }),
+        price: row.price,
+        role: row.role,
       })),
-      priceMatrices: pricing.priceMatrices.map(compactMatrix),
+      // The finish editor can expose a modular group without any standard price cells.
+      priceMatrices: pricing.priceMatrices.filter((matrix) => matrix.rows.length > 0 && matrix.columns.length > 0).map(compactMatrix),
       modularGroups: pricing.modularGroups.map((group) => ({
         id: group.id,
         label: group.label,

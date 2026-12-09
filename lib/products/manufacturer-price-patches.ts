@@ -38,11 +38,19 @@ export function manufacturerPricePatchKey(patch: ManufacturerPriceDifference) {
 }
 
 function rowsForGroup(rows: JsonRow[], pricingType: ManufacturerPricingType, groupId: string) {
-  const legacy = pricingType === "base_model" ? LEGACY_BASE_MODEL_GROUP_ID : pricingType === "workstation" ? LEGACY_WORKSTATION_GROUP_ID : null;
-  if (groupId === legacy) return rows.flatMap((entry) => Array.isArray(entry.items) ? entry.items.filter((item): item is JsonRow => Boolean(item) && typeof item === "object" && !Array.isArray(item)) : [entry]);
-  const group = rows.find((entry) => entry.id === groupId);
-  if (!group) return [];
-  return Array.isArray(group.items) ? group.items.filter((item): item is JsonRow => Boolean(item) && typeof item === "object" && !Array.isArray(item)) : [group];
+  const groupRows = (entry: JsonRow) => Array.isArray(entry.items) ? entry.items.filter((item): item is JsonRow => Boolean(item) && typeof item === "object" && !Array.isArray(item)) : [entry];
+  if (pricingType === "base_model" && groupId === LEGACY_BASE_MODEL_GROUP_ID) {
+    const legacyRows = rows.filter((entry) => Array.isArray(entry.items)
+      ? entry.id === LEGACY_BASE_MODEL_GROUP_ID
+      : entry.pricing_type !== "base_model_group");
+    return { rows: legacyRows.flatMap(groupRows) };
+  }
+  if (pricingType === "workstation" && groupId === LEGACY_WORKSTATION_GROUP_ID) {
+    return { rows: rows.flatMap(groupRows) };
+  }
+  const groups = rows.filter((entry) => entry.id === groupId);
+  if (groups.length !== 1) return { rows: [] };
+  return { rows: groupRows(groups[0]), group: groups[0] };
 }
 
 function sourceRows(state: ManufacturerPricingFormState, pricingType: ManufacturerPricingType) {
@@ -55,11 +63,21 @@ function sourceRows(state: ManufacturerPricingFormState, pricingType: Manufactur
 
 function priceValue(row: JsonRow, patch: ManufacturerPriceDifference) {
   if (patch.pricingType === "workstation") return patch.field === "additional_price" ? row.additional_price : row.default_price;
-  if (patch.pricingType === "category_matrix" || patch.pricingType === "modular") {
-    const prices = row.prices && typeof row.prices === "object" && !Array.isArray(row.prices) ? row.prices as JsonRow : {};
-    return patch.columnId ? prices[patch.columnId] : undefined;
-  }
+  if (patch.columnId) return priceCells(row)[patch.columnId];
   return row.price;
+}
+
+function priceCells(row: JsonRow): JsonRow {
+  return row.prices && typeof row.prices === "object" && !Array.isArray(row.prices) ? row.prices as JsonRow : {};
+}
+
+function accessoryCategoryError(group: JsonRow | undefined, row: JsonRow, columnId: string) {
+  const categories = group?.price_categories;
+  if (!Array.isArray(categories) || !categories.some((category) => category?.id === columnId)) {
+    return `Current accessory category '${columnId}' was not found.`;
+  }
+  const unavailable = row.unavailable_price_categories;
+  return Array.isArray(unavailable) && unavailable.includes(columnId) ? `Accessory category '${columnId}' is unavailable.` : null;
 }
 
 function samePrice(value: unknown, expected: number | null) {
@@ -76,17 +94,21 @@ export function applyManufacturerPricePatches(current: ManufacturerPricingFormSt
     if (seen.has(key)) { errors.push(`Duplicate price patch for ${patch.groupId}/${patch.rowId}/${patch.field}.`); return; }
     seen.add(key);
     if (patch.currencyChanged) { errors.push(`Currency differs for ${patch.groupId}/${patch.rowId}; Prices Only cannot apply it.`); return; }
-    const matches = rowsForGroup(sourceRows(state, patch.pricingType), patch.pricingType, patch.groupId).filter((row) => row.id === patch.rowId);
+    const { group, rows } = rowsForGroup(sourceRows(state, patch.pricingType), patch.pricingType, patch.groupId);
+    const matches = rows.filter((row) => row.id === patch.rowId);
     if (matches.length !== 1) { errors.push(`Expected one current row for ${patch.groupId}/${patch.rowId}, found ${matches.length}.`); return; }
     const row = matches[0];
     if (!samePrice(priceValue(row, patch), patch.currentValue)) { errors.push(`Current price changed for ${patch.groupId}/${patch.rowId}/${patch.field}; refresh the comparison.`); return; }
-    if (patch.pricingType === "workstation") row[patch.field] = patch.incomingValue;
-    else if (patch.pricingType === "category_matrix" || patch.pricingType === "modular") {
-      if (!patch.columnId) { errors.push(`Price column is missing for ${patch.groupId}/${patch.rowId}.`); return; }
-      const prices = row.prices && typeof row.prices === "object" && !Array.isArray(row.prices) ? row.prices as JsonRow : null;
-      if (!prices || !(patch.columnId in prices)) { errors.push(`Current price column '${patch.columnId}' was not found for ${patch.groupId}/${patch.rowId}.`); return; }
+    if (patch.columnId) {
+      const prices = priceCells(row);
+      const error = patch.pricingType === "accessory"
+        ? accessoryCategoryError(group, row, patch.columnId)
+        : Object.hasOwn(prices, patch.columnId) ? null : `Current price column '${patch.columnId}' was not found for ${patch.groupId}/${patch.rowId}.`;
+      if (error) { errors.push(error); return; }
       row.prices = { ...prices, [patch.columnId]: patch.incomingValue };
-    } else row.price = patch.incomingValue;
+    } else if (patch.pricingType === "category_matrix" || (patch.pricingType === "modular" && group?.modular_pricing_mode !== "direct")) {
+      errors.push(`Price column is missing for ${patch.groupId}/${patch.rowId}.`);
+    } else row[patch.field] = patch.incomingValue;
   });
   return errors.length ? { ok: false, errors } : { ok: true, state };
 }

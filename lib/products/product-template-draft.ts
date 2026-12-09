@@ -726,7 +726,7 @@ function source(value: unknown, path: string, issues: IssueCollector): ProductTe
 }
 
 /** Normalizes safe presentation details and reports ordinary validation failures as data. */
-export function normalizeProductTemplateDraft(input: unknown): ProductTemplateDraftValidationResult {
+export function normalizeProductTemplateDraft(input: unknown, { pricesOnly = false } = {}): ProductTemplateDraftValidationResult {
   const issues: IssueCollector = { errors: [], warnings: [] };
   const root = object(input, "draft", issues);
   const rawVersion = root.version;
@@ -780,7 +780,7 @@ export function normalizeProductTemplateDraft(input: unknown): ProductTemplateDr
       if (role && !validRole) error(issues, `${path}.role`, 'Base/Model row role must be "system_base" or omitted.');
       return { ...base, ...(groupId ? { groupId } : {}), ...(groupLabel ? { groupLabel } : {}), ...(validRole ? { role: validRole } : {}) };
     });
-  uniqueIds(baseModelRows.map((row) => row.id), "draft.pricing.baseModelRows", issues);
+  uniqueIds(baseModelRows.map((row) => pricesOnly ? JSON.stringify([row.groupId ?? null, row.id]) : row.id), "draft.pricing.baseModelRows", issues);
   const priceMatrices = array(pricingInput.priceMatrices, "draft.pricing.priceMatrices", issues)
     .map((value, index) => matrix(value, `draft.pricing.priceMatrices[${index}]`, issues));
   uniqueIds(priceMatrices.map((item) => item.id), "draft.pricing.priceMatrices", issues);
@@ -851,7 +851,7 @@ export function normalizeProductTemplateDraft(input: unknown): ProductTemplateDr
     uniqueIds(priceCategories.map((category) => category.id), `draft.optionGroups[${index}].priceCategories`, issues);
     const categoryIds = new Set(priceCategories.map((category) => category.id));
     const items = array(item.items, `draft.optionGroups[${index}].items`, issues)
-      .map((row, rowIndex) => { const path = `draft.optionGroups[${index}].items[${rowIndex}]`; const source = object(row, path, issues); const base = pricedRow(source, path, issues); const values = object(source.prices, `${path}.prices`, issues); const prices = Object.fromEntries(Object.entries(values).map(([id, value]) => [id, price(value, `${path}.prices.${id}`, issues)])); Object.keys(prices).forEach((id) => { if (!categoryIds.has(id)) error(issues, `${path}.prices.${id}`, "Unknown accessory price category."); }); const role = nullableText(source.role, `${path}.role`, issues); if (role && !["normal", "companion", "structural_support"].includes(role)) error(issues, `${path}.role`, 'Option item role must be "normal", "companion", or "structural_support".'); const compatibleTargets = structuralSupportCompatibleTargets(source.compatibleTargets, `${path}.compatibleTargets`, issues); return { ...base, ...(priceCategories.length ? { prices } : {}), ...(role && role !== "normal" && ["companion", "structural_support"].includes(role) ? { role: role as AccessoryItemRole } : {}), ...(compatibleTargets ? { compatibleTargets } : {}), ...reviewMetadata(source, path, issues) }; });
+      .map((row, rowIndex) => { const path = `draft.optionGroups[${index}].items[${rowIndex}]`; const source = object(row, path, issues); const base = pricedRow(source, path, issues); const values = object(source.prices, `${path}.prices`, issues); const prices = Object.fromEntries(Object.entries(values).map(([id, value]) => [id, price(value, `${path}.prices.${id}`, issues)])); Object.keys(prices).forEach((id) => { if (!categoryIds.has(id)) error(issues, `${path}.prices.${id}`, "Unknown accessory price category."); }); const role = nullableText(source.role, `${path}.role`, issues); if (role && !["normal", "companion", "structural_support"].includes(role)) error(issues, `${path}.role`, 'Option item role must be "normal", "companion", or "structural_support".'); const compatibleTargets = structuralSupportCompatibleTargets(source.compatibleTargets, `${path}.compatibleTargets`, issues); return { ...base, ...(priceCategories.length ? { prices } : {}), ...(pricesOnly && priceCategories.length ? { unavailablePriceCategoryIds: codeList(source.unavailablePriceCategoryIds ?? source.unavailableCategoryIds ?? source.unavailable_price_categories, `${path}.unavailablePriceCategoryIds`, issues).filter((id) => categoryIds.has(id)) } : {}), ...(role && role !== "normal" && ["companion", "structural_support"].includes(role) ? { role: role as AccessoryItemRole } : {}), ...(compatibleTargets ? { compatibleTargets } : {}), ...reviewMetadata(source, path, issues) }; });
     uniqueIds(items.map((option) => option.id), `draft.optionGroups[${index}].items`, issues);
     const itemIds = new Set(items.map((option) => option.id));
     const configuration = conditionalConfiguration(item.conditionalConfiguration, `draft.optionGroups[${index}].conditionalConfiguration`, issues, itemIds);
