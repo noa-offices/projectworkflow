@@ -11,6 +11,9 @@ import { pricingColumns } from "./pricing-category-columns";
 
 type FormSnapshot = Record<string, string>;
 type JsonRow = Record<string, unknown>;
+const pricingFields = ["variant_pricing", "desking_size_pricing", "category_pricing", "modular_item_pricing", "accessory_pricing"] as const;
+type SavedPricing = Partial<Record<typeof pricingFields[number], unknown>>;
+export type ProductTemplatePricingIdGaps = { rows: number; groups: number; derivedModularMatrices: number };
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
 const currency = (value: unknown): ProductTemplateDraftCurrency | null => parseSupportedCurrency(value);
 const price = (value: unknown) => value === null || value === "" || value === undefined ? null : Number.isFinite(Number(value)) ? Number(value) : null;
@@ -20,9 +23,27 @@ const modularRole = (value: unknown): "starter" | "intermediate" | "terminal" | 
 };
 const dimension = (value: unknown): ProductTemplateDraftDimension | null => text(value) ? { width: null, depth: null, height: null, diameter: null, unit: null, rawText: text(value) } : null;
 const code = (value: unknown) => text(value) ? [text(value)!] : [];
-const parse = (value: string) => { try { const parsed: unknown = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed.filter((item): item is JsonRow => Boolean(item) && typeof item === "object" && !Array.isArray(item)) : []; } catch { return []; } };
-const row = (item: JsonRow, fallbackId?: string): ProductTemplateDraftPricedRow => ({ id: text(item.id) ?? fallbackId ?? crypto.randomUUID(), label: text(item.variant_name ?? item.label ?? item.item_name), displayName: text(item.display_name ?? item.item_name), dimensions: dimension(item.dimension ?? item.default_dimension), currency: currency(item.currency), price: price(item.price ?? item.default_price), specification: text(item.specification), ...(Array.isArray(item.importantRequirements) ? { importantRequirements: reviewImportantRequirements(item.importantRequirements.filter((value): value is string => typeof value === "string").join("\n")) } : {}), ...(item.is_active === false ? { isActive: false } : {}), supplierCodes: code(item.supplier_price_list_code ?? item.base_supplier_price_list_code), referenceCodes: [] });
-const matrixRow = (item: JsonRow, columns: string[]) => { const base = row(item); const prices = (item.prices && typeof item.prices === "object" ? item.prices : {}) as Record<string, unknown>; return { id: base.id, label: base.label, displayName: base.displayName, dimensions: base.dimensions, currency: base.currency, specification: base.specification, supplierCodes: base.supplierCodes, referenceCodes: base.referenceCodes, ...(base.importantRequirements ? { importantRequirements: base.importantRequirements } : {}), ...(base.isActive === false ? { isActive: false } : {}), prices: Object.fromEntries(columns.map((column) => [column, price(prices[column] ?? (column === "price" ? base.price : null))])), unavailableCategoryIds: Array.isArray(item.unavailable_categories) ? item.unavailable_categories.filter((category): category is string => typeof category === "string" && columns.includes(category)) : [] }; };
+const pricingRecords = (value: unknown): JsonRow[] => Array.isArray(value)
+  ? value.filter((item): item is JsonRow => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+  : [];
+const parse = (value: string) => { try { return pricingRecords(JSON.parse(value || "[]")); } catch { return []; } };
+const readPricing = (value: unknown) => typeof value === "string" ? parse(value) : pricingRecords(value);
+
+function countMissingPricingIds(pricing: SavedPricing) {
+  let rows = 0;
+  let groups = 0;
+  for (const field of pricingFields) {
+    for (const entry of readPricing(pricing[field])) {
+      if (Array.isArray(entry.items)) {
+        if (!text(entry.id)) groups++;
+        rows += pricingRecords(entry.items).filter((item) => !text(item.id)).length;
+      } else if (!text(entry.id)) rows++;
+    }
+  }
+  return { rows, groups };
+}
+const row = (item: JsonRow, id: string): ProductTemplateDraftPricedRow => ({ id, label: text(item.variant_name ?? item.label ?? item.item_name), displayName: text(item.display_name ?? item.item_name), dimensions: dimension(item.dimension ?? item.default_dimension), currency: currency(item.currency), price: price(item.price ?? item.default_price), specification: text(item.specification), ...(Array.isArray(item.importantRequirements) ? { importantRequirements: reviewImportantRequirements(item.importantRequirements.filter((value): value is string => typeof value === "string").join("\n")) } : {}), ...(item.is_active === false ? { isActive: false } : {}), supplierCodes: code(item.supplier_price_list_code ?? item.base_supplier_price_list_code), referenceCodes: [] });
+const matrixRow = (item: JsonRow, columns: string[], id: string) => { const base = row(item, id); const prices = (item.prices && typeof item.prices === "object" ? item.prices : {}) as Record<string, unknown>; return { id: base.id, label: base.label, displayName: base.displayName, dimensions: base.dimensions, currency: base.currency, specification: base.specification, supplierCodes: base.supplierCodes, referenceCodes: base.referenceCodes, ...(base.importantRequirements ? { importantRequirements: base.importantRequirements } : {}), ...(base.isActive === false ? { isActive: false } : {}), prices: Object.fromEntries(columns.map((column) => [column, price(prices[column] ?? (column === "price" ? base.price : null))])), unavailableCategoryIds: Array.isArray(item.unavailable_categories) ? item.unavailable_categories.filter((category): category is string => typeof category === "string" && columns.includes(category)) : [] }; };
 // Saved order is authoritative: sort_order (when present) decides the order, so open -> Apply -> save never reorders saved data.
 const ordered = <T extends { sort_order?: unknown }>(items: T[]): T[] => items.map((item, index) => ({ item, index, key: typeof item.sort_order === "number" && Number.isFinite(item.sort_order) ? item.sort_order : index })).sort((left, right) => left.key - right.key || left.index - right.index).map((entry) => entry.item);
 const subgroups = (value: unknown) => Array.isArray(value) ? value as BaseModelPricingSubgroup[] : [];
@@ -69,33 +90,54 @@ function accessoryConfiguration(group: JsonRow): SmartReviewAccessoryConfigurati
   }) : [] };
 }
 
-export function productTemplateFormSmartWorkspace(snapshot: FormSnapshot): { draft: ProductTemplateDraft; plan: SmartSetupReviewRoutingPlan; subgroups: SmartReviewedPricingSubgroups } {
-  const baseGroups = baseModelPricingGroups<JsonRow>(parse(snapshot.variant_pricing));
-  const workstationGroups = normalizeWorkstationPricing<JsonRow>(parse(snapshot.desking_size_pricing)).groups;
-  const categoryGroups = [...ordered(parse(snapshot.category_pricing)), ...ordered(parse(snapshot.modular_item_pricing))];
-  const accessoryGroups = ordered(parse(snapshot.accessory_pricing));
+export function productTemplateFormSmartWorkspace(snapshot: FormSnapshot, savedPricing?: SavedPricing): {
+  draft: ProductTemplateDraft;
+  plan: SmartSetupReviewRoutingPlan;
+  subgroups: SmartReviewedPricingSubgroups;
+  idGaps: ProductTemplatePricingIdGaps;
+} {
+  const livePricing = Object.fromEntries(pricingFields.map((field) => [field, parse(snapshot[field])]));
+  // The editor may already have filled missing IDs in its hidden fields. Check the saved records when available.
+  const idGaps = countMissingPricingIds(savedPricing ?? livePricing);
+  const usedIds = new Set(Object.values(livePricing).flatMap((records) => records.flatMap((entry) => [
+    text(entry.id),
+    ...pricingRecords(entry.items).map((item) => text(item.id)),
+  ])));
+  const idFor = (entry: JsonRow, fallback: string) => {
+    const id = text(entry.id);
+    if (id) return id;
+    let available = fallback;
+    for (let suffix = 2; usedIds.has(available); suffix++) available = `${fallback}-${suffix}`;
+    usedIds.add(available);
+    return available;
+  };
+  const baseGroups = baseModelPricingGroups<JsonRow>(livePricing.variant_pricing);
+  const workstationGroups = normalizeWorkstationPricing<JsonRow>(livePricing.desking_size_pricing).groups;
+  const categoryGroups = [...ordered(livePricing.category_pricing), ...ordered(livePricing.modular_item_pricing)];
+  const accessoryGroups = ordered(livePricing.accessory_pricing);
   // Legacy flat group reopens as ungrouped rows; every explicit group reopens as native grouped rows
   // (never as a fake one-column matrix) so group id/label/role/subgroups round-trip.
-  const baseRows: ProductTemplateDraftBaseModelRow[] = ordered(baseGroups).flatMap((group) => ordered(group.items).map((item) => ({
-    ...row(item),
+  const baseRows: ProductTemplateDraftBaseModelRow[] = ordered(baseGroups).flatMap((group, groupIndex) => ordered(group.items).map((item, index) => ({
+    ...row(item, idFor(item, `base-${groupIndex}-row-${index}`)),
     ...(group.isSyntheticLegacyGroup ? {} : { groupId: group.id, ...(text(group.group_name) ? { groupLabel: text(group.group_name)! } : {}), ...(group.is_active === false ? { groupIsActive: false } : {}) }),
     ...(item.role === "system_base" ? { role: "system_base" as const } : {}),
   })));
   const standardCategories = categoryGroups.filter((group) => group.pricing_type !== "modular_group").map((group, index) => {
     const columns = pricingColumns(group);
     const categoryLabel = text(group.category_label);
+    const id = idFor(group, `category-${index}`);
     return {
-      id: text(group.id) ?? `category-${index}`,
+      id,
       ...(group.is_active === false ? { isActive: false } : {}),
       label: text(group.group_name),
       ...(categoryLabel ? { categoryLabel } : {}),
       columns: columns.map((column) => ({ id: column.id, label: column.label, dimensionCode: column.dimension_code })),
-      rows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item) => matrixRow(item, columns.map((column) => column.id))),
+      rows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item, rowIndex) => matrixRow(item, columns.map((column) => column.id), idFor(item, `${id}-row-${rowIndex}`))),
     };
   });
   const modularGroups = categoryGroups.filter((group) => group.pricing_type === "modular_group").map((group, index) => {
     const columns = pricingColumns(group);
-    const id = text(group.id) ?? `modular-${index}`;
+    const id = idFor(group, `modular-${index}`);
     const base = { id, ...(group.is_active === false ? { isActive: false } : {}), label: text(group.group_name), defaultDimensions: dimension(group.modular_default_dimension), defaultSpecification: text(group.modular_default_specification) };
     if (group.modular_pricing_mode === "direct") {
       const composition = group.modular_composition && typeof group.modular_composition === "object" && !Array.isArray(group.modular_composition) ? group.modular_composition as JsonRow : null;
@@ -104,15 +146,15 @@ export function productTemplateFormSmartWorkspace(snapshot: FormSnapshot): { dra
         ...(text(group.modular_selection_family) ? { selectionFamily: text(group.modular_selection_family)! } : {}),
         ...(group.modular_excludes_base_models === true ? { excludesBaseModels: true } : {}),
         pricingMode: "direct" as const,
-        directRows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item) => ({ ...row(item), ...(modularRole(item.modular_role) ? { role: modularRole(item.modular_role) } : {}) })),
+        directRows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item, rowIndex) => ({ ...row(item, idFor(item, `${id}-row-${rowIndex}`)), ...(modularRole(item.modular_role) ? { role: modularRole(item.modular_role) } : {}) })),
         ...(composition ? { composition: { minStarters: price(composition.min_starters) ?? 0, maxStarters: price(composition.max_starters) } } : {}),
       };
     }
     const composition = group.modular_composition && typeof group.modular_composition === "object" && !Array.isArray(group.modular_composition) ? group.modular_composition as JsonRow : null;
-    return { ...base, ...(group.modular_excludes_base_models === true ? { excludesBaseModels: true } : {}), matrix: { id: `${id}-matrix`, label: text(group.group_name), columns: columns.map((column) => ({ id: column.id, label: column.label, dimensionCode: column.dimension_code })), rows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item) => ({ ...matrixRow(item, columns.map((column) => column.id)), ...(modularRole(item.modular_role) ? { role: modularRole(item.modular_role) } : {}) })) }, ...(composition ? { composition: { minStarters: price(composition.min_starters) ?? 0, maxStarters: price(composition.max_starters) } } : {}) };
+    return { ...base, ...(group.modular_excludes_base_models === true ? { excludesBaseModels: true } : {}), matrix: { id: `${id}-matrix`, label: text(group.group_name), columns: columns.map((column) => ({ id: column.id, label: column.label, dimensionCode: column.dimension_code })), rows: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : []).map((item, rowIndex) => ({ ...matrixRow(item, columns.map((column) => column.id), idFor(item, `${id}-row-${rowIndex}`)), ...(modularRole(item.modular_role) ? { role: modularRole(item.modular_role) } : {}) })) }, ...(composition ? { composition: { minStarters: price(composition.min_starters) ?? 0, maxStarters: price(composition.max_starters) } } : {}) };
   });
-  const optionGroups = accessoryGroups.map((group, index) => { const priceCategories = Array.isArray(group.price_categories) ? group.price_categories.flatMap((value) => { const category = value as JsonRow; const id = text(category?.id); const label = text(category?.label); return id && label ? [{ id, label }] : []; }) : []; return { id: text(group.id) ?? `accessory-${index}`, ...(group.is_active === false ? { isActive: false } : {}), label: text(group.group_name), selection: savedOptionSelection(group), ...(priceCategories.length ? { priceCategories } : {}), items: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : [group]).map((item) => { const prices = item.prices && typeof item.prices === "object" && !Array.isArray(item.prices) ? item.prices as JsonRow : {}; const itemRole = optionItemRole(item.role); const compatibleTargets = itemRole === "structural_support" ? optionItemCompatibleTargets(item.compatible_targets) : undefined; return { ...row(item), ...(priceCategories.length ? { prices: Object.fromEntries(priceCategories.map((category) => [category.id, price(prices[category.id])])) } : {}), ...(itemRole ? { role: itemRole } : {}), ...(Array.isArray(item.unavailable_price_categories) && item.unavailable_price_categories.length ? { unavailablePriceCategoryIds: item.unavailable_price_categories.filter((value): value is string => typeof value === "string") } : {}), ...(compatibleTargets ? { compatibleTargets } : {}) }; }) }; });
-  const draft: ProductTemplateDraft = { version: 1, template: { templateName: text(snapshot.template_name), templateCode: text(snapshot.template_code), itemCode: text(snapshot.item_code), internalSelectionName: text(snapshot.internal_selection_name), description: text(snapshot.description), specification: text(snapshot.default_specification), origin: text(snapshot.origin), supplierName: text(snapshot.supplier_name), dimensions: null, supplierCodes: [], referenceCodes: [] }, defaultCurrency: currency(snapshot.currency), pricing: { workstationRows: ordered(workstationGroups).flatMap((group) => ordered(group.items).map((item, index) => { const layout = text(item.layout_type)?.toLowerCase(); return { ...row(item, `${group.id}-size-${index}`), ...(group.isSyntheticLegacyGroup ? {} : { groupId: group.id, ...(text(group.group_name) ? { groupLabel: text(group.group_name)! } : {}) }), additionalPrice: price(item.additional_price), layoutType: layout === "linear" || layout === "cluster" || layout === "both" ? layout : null }; })), baseModelRows: baseRows, priceMatrices: standardCategories, modularGroups }, optionGroups, materialSuggestions: [], linkedFamilySuggestions: [], extractionWarnings: [], confidence: null, sources: [] };
+  const optionGroups = accessoryGroups.map((group, index) => { const id = idFor(group, `accessory-${index}`); const priceCategories = Array.isArray(group.price_categories) ? group.price_categories.flatMap((value) => { const category = value as JsonRow; const id = text(category?.id); const label = text(category?.label); return id && label ? [{ id, label }] : []; }) : []; return { id, ...(group.is_active === false ? { isActive: false } : {}), label: text(group.group_name), selection: savedOptionSelection(group), ...(priceCategories.length ? { priceCategories } : {}), items: ordered(Array.isArray(group.items) ? group.items as JsonRow[] : [group]).map((item, itemIndex) => { const prices = item.prices && typeof item.prices === "object" && !Array.isArray(item.prices) ? item.prices as JsonRow : {}; const itemRole = optionItemRole(item.role); const compatibleTargets = itemRole === "structural_support" ? optionItemCompatibleTargets(item.compatible_targets) : undefined; return { ...row(item, idFor(item, `${id}-item-${itemIndex}`)), ...(priceCategories.length ? { prices: Object.fromEntries(priceCategories.map((category) => [category.id, price(prices[category.id])])) } : {}), ...(itemRole ? { role: itemRole } : {}), ...(Array.isArray(item.unavailable_price_categories) && item.unavailable_price_categories.length ? { unavailablePriceCategoryIds: item.unavailable_price_categories.filter((value): value is string => typeof value === "string") } : {}), ...(compatibleTargets ? { compatibleTargets } : {}) }; }) }; });
+  const draft: ProductTemplateDraft = { version: 1, template: { templateName: text(snapshot.template_name), templateCode: text(snapshot.template_code), itemCode: text(snapshot.item_code), internalSelectionName: text(snapshot.internal_selection_name), description: text(snapshot.description), specification: text(snapshot.default_specification), origin: text(snapshot.origin), supplierName: text(snapshot.supplier_name), dimensions: null, supplierCodes: [], referenceCodes: [] }, defaultCurrency: currency(snapshot.currency), pricing: { workstationRows: ordered(workstationGroups).flatMap((group) => ordered(group.items).map((item, index) => { const layout = text(item.layout_type)?.toLowerCase(); return { ...row(item, idFor(item, `${group.id}-size-${index}`)), ...(group.isSyntheticLegacyGroup ? {} : { groupId: group.id, ...(text(group.group_name) ? { groupLabel: text(group.group_name)! } : {}) }), additionalPrice: price(item.additional_price), layoutType: layout === "linear" || layout === "cluster" || layout === "both" ? layout : null }; })), baseModelRows: baseRows, priceMatrices: standardCategories, modularGroups }, optionGroups, materialSuggestions: [], linkedFamilySuggestions: [], extractionWarnings: [], confidence: null, sources: [] };
   const plan = createSmartSetupReviewRouting(draft);
   const categoryMatrixIds = new Set(standardCategories.map((matrix) => matrix.id));
   plan.routes.forEach((route) => { if (route.sourceKind === "matrix" && categoryMatrixIds.has(route.sourceId)) { route.destination = "category_matrix"; route.recommendedDestination = "category_matrix"; } });
@@ -122,5 +164,8 @@ export function productTemplateFormSmartWorkspace(snapshot: FormSnapshot): { dra
   workstationGroups.forEach((group) => { if (group.subgroups?.length) reviewed["workstation:rows"] = [...(reviewed["workstation:rows"] ?? []), ...subgroups(group.subgroups)]; });
   categoryGroups.forEach((group) => { const key = group.pricing_type === "modular_group" ? `modular:${text(group.id)}` : `matrix:${text(group.id)}`; if (subgroups(group.subgroups).length) reviewed[key] = subgroups(group.subgroups); });
   accessoryGroups.forEach((group, index) => { if (subgroups(group.subgroups).length) reviewed[`option:${optionGroups[index].id}`] = subgroups(group.subgroups); });
-  return { draft, plan, subgroups: reviewed };
+  return {
+    draft, plan, subgroups: reviewed,
+    idGaps: { ...idGaps, derivedModularMatrices: modularGroups.filter((group) => "matrix" in group).length },
+  };
 }

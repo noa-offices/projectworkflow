@@ -605,7 +605,7 @@ export function ProductTemplateForm({
     const fields = ["template_name", "template_code", "item_code", "internal_selection_name", "description", "default_specification", "origin", "supplier_name", "currency", "desking_size_pricing", "variant_pricing", "category_pricing", "modular_item_pricing", "modular_item_pricing_defaults", "accessory_pricing"];
     return Object.fromEntries(fields.map((field) => [field, typeof data.get(field) === "string" ? String(data.get(field)) : ""]));
   }
-  function currentSmartWorkspace() { const snapshot = currentFormSnapshot(); return snapshot ? { ...productTemplateFormSmartWorkspace(snapshot), sourcePdfStoragePath: smartSourcePdfMeta?.sourcePdfStoragePath, sourcePdfFileName: smartSourcePdfMeta?.sourcePdfFileName } : null; }
+  function currentSmartWorkspace() { const snapshot = currentFormSnapshot(); return snapshot ? { ...productTemplateFormSmartWorkspace(snapshot, template), sourcePdfStoragePath: smartSourcePdfMeta?.sourcePdfStoragePath, sourcePdfFileName: smartSourcePdfMeta?.sourcePdfFileName } : null; }
   function applyManufacturerPricingState(state: Pick<ManufacturerFieldPatchState, "deskingSizePricing" | "variantPricing" | "categoryPricing" | "modularPricing" | "accessoryPricing">, affected: Set<string>) {
     if (affected.has("workstation")) setWorkstationReplacement((current) => ({ pricing: state.deskingSizePricing, rows: [], version: (current?.version ?? 0) + 1 }));
     if (affected.has("base_model")) {
