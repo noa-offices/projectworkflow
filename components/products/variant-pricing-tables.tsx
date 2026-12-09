@@ -114,6 +114,7 @@ export type VariantPricingRow = {
 };
 
 export type CategoryPricingRow = {
+  category_label?: string;
   price_columns?: PricingColumn[];
   id?: string;
   group_id?: string;
@@ -518,6 +519,7 @@ function normalizeCategoryGroup(
     group_name: row.group_name?.trim() || "Finish Category Pricing",
     price_categories: priceCategories,
     price_columns: pricingColumns({ ...row, price_categories: priceCategories }),
+    ...(row.category_label ? { category_label: row.category_label } : {}),
     is_active: row.is_active !== false,
     sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : index,
     items,

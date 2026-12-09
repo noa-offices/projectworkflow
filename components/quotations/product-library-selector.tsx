@@ -68,7 +68,7 @@ import {
 import { configuratorModes } from "@/lib/quotations/configurator-choosers";
 import { applyModularRowQuantity, BASE_MODEL_DISABLED_NOTE, MODULAR_DISABLED_NOTE, modularGroupsExcludeBaseModels, SINGLE_STARTER_HINT, validateModularCompositionGroups } from "@/lib/products/modular-composition";
 import { resolveMainAccessoryTargets } from "@/lib/products/main-accessory-targets";
-import { accessoryItemPrice, evaluateAccessoryRules } from "@/lib/products/accessory-rule-setup";
+import { accessoryItemPrice, evaluateAccessoryRules, resolveAccessoryCategory, type AccessoryMainCategory } from "@/lib/products/accessory-rule-setup";
 import { accessoryApplicabilityTargetKey } from "@/lib/products/accessory-conditional-configuration";
 import { flattenBaseModelPricingRows, type BaseModelPricingGroup } from "@/lib/products/base-model-pricing-groups";
 import { MATRIX_FAMILY_MISSING_MESSAGE, mixedProductFamilies, productFamilyOptions, selectedProductFamily, type ProductFamilyOption } from "@/lib/products/product-family-options";
@@ -588,16 +588,14 @@ function AccessoryItemMetadata({ groupId, item, onViewDiagram, rowReferences }: 
   return <>{showsDimension ? <span className="mt-1 block text-[11px] text-zinc-500"><span className="font-semibold text-zinc-700">Size:</span> {dimension}</span> : null}{reference?.previewUrl ? <button type="button" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onViewDiagram(item, reference.previewUrl!); }} className="mt-1 text-[11px] font-semibold text-emerald-900 hover:text-emerald-700">View diagram</button> : null}</>;
 }
 
-function AccessoryCategoryPriceSelector({ group, item, value, onChange, currency }: { group: ReturnType<typeof activeAccessoryRows>[number]; item: AccessoryPricingItem; value: string; onChange: (value: string) => void; currency: string }) {
-  const categories = (group.price_categories ?? []).filter((category) => item.prices?.[category.id] !== null && item.prices?.[category.id] !== undefined && !item.unavailable_price_categories?.includes(category.id));
-  if (!categories.length) return null;
-  const selected = categories.find((category) => category.id === value) ?? categories[0];
-  return <span className="mt-1 flex items-center gap-2 text-[11px] text-zinc-600"><span>Category:</span><select value={selected.id} onChange={(event) => onChange(event.target.value)} className="h-7 border border-zinc-300 bg-white px-1 text-[11px]"><>{categories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</></select><span className="font-semibold text-zinc-900">{formatMoney(item.currency ?? currency, numberValue(item.prices?.[selected.id]))}</span></span>;
+function AccessoryCategoryPriceSelector({ group, item, value, mainCategory, onChange, currency }: { group: ReturnType<typeof activeAccessoryRows>[number]; item: AccessoryPricingItem; value?: string; mainCategory?: AccessoryMainCategory; onChange: (value: string) => void; currency: string }) {
+  const { availableCategories, selectedCategory, unitPrice } = accessoryItemPrice(group, item, resolveAccessoryCategory(group, item, value, mainCategory));
+  if (!selectedCategory) return null;
+  return <span className="mt-1 flex items-center gap-2 text-[11px] text-zinc-600"><span>Category:</span><select aria-label="Category" value={selectedCategory.id} onChange={(event) => onChange(event.target.value)} className="h-7 border border-zinc-300 bg-white px-1 text-[11px]"><>{availableCategories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</></select><span className="font-semibold text-zinc-900">{formatMoney(item.currency ?? currency, unitPrice)}</span></span>;
 }
 
-function accessoryDisplayPrice(group: ReturnType<typeof activeAccessoryRows>[number], item: AccessoryPricingItem, categoryId: string) {
-  const category = (group.price_categories ?? []).find((entry) => entry.id === categoryId) ?? (group.price_categories ?? []).find((entry) => item.prices?.[entry.id] !== null && item.prices?.[entry.id] !== undefined && !item.unavailable_price_categories?.includes(entry.id));
-  return category ? numberValue(item.prices?.[category.id]) : numberValue(item.price);
+function accessoryDisplayPrice(group: ReturnType<typeof activeAccessoryRows>[number], item: AccessoryPricingItem, categoryId?: string, mainCategory?: AccessoryMainCategory) {
+  return accessoryItemPrice(group, item, resolveAccessoryCategory(group, item, categoryId, mainCategory)).unitPrice;
 }
 
 function AccessoryGroupHeader({ expanded, groupName, itemCount, required, chooseOne = false, selectedCount, onToggle }: { expanded: boolean; groupName: string; itemCount: number; required: boolean; chooseOne?: boolean; selectedCount: number; onToggle: () => void }) {
@@ -627,13 +625,15 @@ function AccessoryConfigurationFields({
   onResetRequired,
   ordinaryOptionGroupIds,
   lockedItemIds,
-  categories,
+  categoryChoice,
+  mainCategory,
   onCategoryChange,
 }: {
   /** Linked-product popup only: required items that cannot be removed. Absent = unchanged standalone display. */
   lockedItemIds?: ReadonlySet<string>;
-  categories?: Record<string, string>;
-  onCategoryChange?: (itemId: string, categoryId: string) => void;
+  categoryChoice: (groupId: string, itemId: string) => string | undefined;
+  mainCategory?: AccessoryMainCategory;
+  onCategoryChange: (groupId: string, itemId: string, categoryId: string) => void;
   /** Groups whose option_item rules are triggered by an ordinary accessory item (for example a Stirrup Kit). Empty/absent = unchanged display. */
   ordinaryOptionGroupIds?: ReadonlySet<string>;
   onResetRequired: (itemId: string) => void;
@@ -669,12 +669,10 @@ function AccessoryConfigurationFields({
       <div key={section.role} className="mt-4 space-y-2">
         <p className="text-xs font-bold uppercase tracking-wide text-zinc-700">{section.title}</p>
         {sectionGroups.map(({ evaluation, group, items }) => {
-          const priceFor = (item: AccessoryPricingItem) => categories
-            ? accessoryItemPrice(group, item, categories[item.id ?? ""]).unitPrice
-            : numberValue(item.price);
-          const categoryPicker = (item: AccessoryPricingItem) => item.id && onCategoryChange
+          const priceFor = (item: AccessoryPricingItem) => accessoryDisplayPrice(group, item, categoryChoice(group.id, item.id ?? ""), mainCategory);
+          const categoryPicker = (item: AccessoryPricingItem) => item.id
             ? <AccessoryCategoryPriceSelector key={item.id} group={group} item={item} currency={rowCurrency}
-                value={categories?.[item.id] ?? ""} onChange={(value) => onCategoryChange(item.id!, value)} />
+                value={categoryChoice(group.id, item.id)} mainCategory={mainCategory} onChange={(value) => onCategoryChange(group.id, item.id!, value)} />
             : null;
           const exactlyOne = evaluation.maxSelections === 1;
           const groupItemIds = group.items.map((item) => item.id ?? "").filter(Boolean);
@@ -1974,6 +1972,11 @@ export function ProductLibrarySelector({
                   const selectedFabricCategory = savedFabricCategory && availableCategoryColumns.includes(savedFabricCategory)
                     ? savedFabricCategory
                     : availableCategoryColumns[0] ?? "";
+                  const selectedMatrixColumn = selectedCategoryGroup?.price_columns.find((column) => column.id === selectedFabricCategory);
+                  const mainAccessoryCategory = selectedCategoryRow && selectedFabricCategory ? selectedMatrixColumn ?? selectedFabricCategory : undefined;
+                  const accessoryCategoryChoice = (groupId: string, itemId: string) => selectedAccessoryCategories[`${template.id}:${groupId}:${itemId}`];
+                  const setAccessoryCategoryChoice = (groupId: string, itemId: string, categoryId: string) =>
+                    setSelectedAccessoryCategories((current) => ({ ...current, [`${template.id}:${groupId}:${itemId}`]: categoryId }));
                   const selectedModularItems = priceModularItems(modularGroups, templateModularQuantities, selectedFabricCategory);
                   // Modular pricing, snapshots and the modular specification apply only when a modular item has a quantity above 0.
                   const modularInUse = usesModularPricing && selectedModularItems.length > 0;
@@ -2214,6 +2217,7 @@ export function ProductLibrarySelector({
                     template,
                     configuration: {
                       selectedVariantRow, selectedCategoryRow, selectedFabricCategory, selectedWorkstationVariantRow,
+                      selectedFabricCategoryLabel: selectedMatrixColumn?.label,
                       modularInUse, modularItems: selectedModularItems, accessoryConfiguration, selectedAccessoryCategories,
                       usesWorkstationFlow, system: { row: nativeSystem.selected?.row, quantity: selectedSystemQuantities[template.id] },
                       workstation: isDesking && selectedSizeRow ? {
@@ -3509,7 +3513,7 @@ export function ProductLibrarySelector({
                               </select>
                             </label>
                             <label className="block">
-                              <span className="text-[10px] font-bold uppercase text-zinc-500">Fabric / Leather Category</span>
+                              <span className="text-[10px] font-bold uppercase text-zinc-500">{selectedCategoryGroup?.category_label ?? "Fabric / Leather Category"}</span>
                               <select
                                 value={selectedFabricCategory}
                                 onChange={(event) => setSelectedFabricCategories((current) => ({ ...current, [template.id]: event.target.value }))}
@@ -3738,6 +3742,9 @@ export function ProductLibrarySelector({
                           evaluations={conditionalFieldEvaluations}
                           ordinaryOptionGroupIds={ordinaryOptionGroupIds}
                           groups={allAccessoryGroups}
+                          categoryChoice={accessoryCategoryChoice}
+                          mainCategory={mainAccessoryCategory}
+                          onCategoryChange={setAccessoryCategoryChoice}
                           quantities={templatePricingAccessoryQuantities}
                           rowCurrency={rowCurrency}
                           rowReferences={rowReferenceImages}
@@ -3854,7 +3861,7 @@ export function ProductLibrarySelector({
                                                 className="mr-2 h-4 w-4 rounded border-zinc-300 align-middle"
                                               />
                                               <span className="font-medium text-zinc-900">{accessory.item_name}</span>
-                                              <AccessoryCategoryPriceSelector group={group} item={accessory} currency={rowCurrency} value={selectedAccessoryCategories[`${template.id}:${group.id}:${id}`] ?? ""} onChange={(categoryId) => setSelectedAccessoryCategories((current) => ({ ...current, [`${template.id}:${group.id}:${id}`]: categoryId }))} />
+                                              <AccessoryCategoryPriceSelector group={group} item={accessory} currency={rowCurrency} value={accessoryCategoryChoice(group.id, id)} mainCategory={mainAccessoryCategory} onChange={(categoryId) => setAccessoryCategoryChoice(group.id, id, categoryId)} />
                                               {accessory.supplier_price_list_code ? (
                                                 <span className="mt-1 block text-[11px] text-zinc-500">
                                                   <span className="font-semibold text-zinc-700">Supplier Code:</span> {accessory.supplier_price_list_code}<AccessoryItemMetadata groupId={group.id} item={accessory} rowReferences={rowReferenceImages} onViewDiagram={(item, url) => setDiagramPreview({ label: "Accessory diagram", templateId: template.id, title: [item.item_name || "Accessory", item.supplier_price_list_code, item.dimension].filter(Boolean).join(" — "), url })} />
@@ -3862,7 +3869,7 @@ export function ProductLibrarySelector({
                                               ) : null}
                                             </span>
                                             <span className="font-semibold">
-                                              {formatMoney(accessory.currency ?? rowCurrency, accessoryDisplayPrice(group, accessory, selectedAccessoryCategories[`${template.id}:${group.id}:${id}`] ?? ""))}
+                                              {formatMoney(accessory.currency ?? rowCurrency, accessoryDisplayPrice(group, accessory, accessoryCategoryChoice(group.id, id), mainAccessoryCategory))}
                                             </span>
                                             <input
                                               type="number"
@@ -3938,7 +3945,7 @@ export function ProductLibrarySelector({
                                             className="mr-2 h-4 w-4 rounded border-zinc-300 align-middle"
                                           />
                                           <span className="font-medium text-zinc-900">{accessory.item_name}</span>
-                                          <AccessoryCategoryPriceSelector group={group} item={accessory} currency={rowCurrency} value={selectedAccessoryCategories[`${template.id}:${group.id}:${id}`] ?? ""} onChange={(categoryId) => setSelectedAccessoryCategories((current) => ({ ...current, [`${template.id}:${group.id}:${id}`]: categoryId }))} />
+                                          <AccessoryCategoryPriceSelector group={group} item={accessory} currency={rowCurrency} value={accessoryCategoryChoice(group.id, id)} mainCategory={mainAccessoryCategory} onChange={(categoryId) => setAccessoryCategoryChoice(group.id, id, categoryId)} />
                                           {accessory.supplier_price_list_code ? (
                                             <span className="mt-1 block text-[11px] text-zinc-500">
                                               <span className="font-semibold text-zinc-700">Supplier Code:</span> {accessory.supplier_price_list_code}<AccessoryItemMetadata groupId={group.id} item={accessory} rowReferences={rowReferenceImages} onViewDiagram={(item, url) => setDiagramPreview({ label: "Accessory diagram", templateId: template.id, title: [item.item_name || "Accessory", item.supplier_price_list_code, item.dimension].filter(Boolean).join(" — "), url })} />
@@ -3946,7 +3953,7 @@ export function ProductLibrarySelector({
                                           ) : null}
                                         </span>
                                         <span className="font-semibold">
-                                          {formatMoney(accessory.currency ?? rowCurrency, accessoryDisplayPrice(group, accessory, selectedAccessoryCategories[`${template.id}:${group.id}:${id}`] ?? ""))}
+                                          {formatMoney(accessory.currency ?? rowCurrency, accessoryDisplayPrice(group, accessory, accessoryCategoryChoice(group.id, id), mainAccessoryCategory))}
                                         </span>
                                         <input
                                           type="number"
@@ -4210,6 +4217,8 @@ export function ProductLibrarySelector({
                                             money={(amount) => formatMoney(line.currency, amount)}
                                             renderFields={(props) => <AccessoryConfigurationFields {...props}
                                               groups={line.childAccessoryGroups}
+                                              categoryChoice={(_groupId, itemId) => props.categories[itemId]}
+                                              onCategoryChange={(_groupId, itemId, categoryId) => props.onCategoryChange(itemId, categoryId)}
                                               rowCurrency={line.currency}
                                               rowReferences={loadedLinkedRowReferences?.templateId === line.childTemplate.id ? loadedLinkedRowReferences.images : {}}
                                               onViewDiagram={(item, url) => setDiagramPreview({

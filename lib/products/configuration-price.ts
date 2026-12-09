@@ -48,6 +48,7 @@ export type VariantPricingRow = {
 };
 
 export type CategoryPricingRow = {
+  category_label?: string;
   id?: string;
   group_id?: string;
   group_name?: string;
@@ -176,6 +177,7 @@ export type ConfigurationPriceInput<Child extends ConfigurationPriceTemplate = C
     selectedVariantRow?: VariantPricingRow | null;
     selectedCategoryRow?: CategoryPricingRow | null;
     selectedFabricCategory: string;
+    selectedFabricCategoryLabel?: string;
     selectedWorkstationVariantRow?: VariantPricingRow | null;
     modularInUse: boolean;
     modularItems: ReturnType<typeof priceModularItems>;
@@ -527,7 +529,10 @@ export function priceConfiguration<Child extends ConfigurationPriceTemplate, Lin
   const selectedWorkstationVariantPrice = selectedWorkstationVariantRow
     ? numberValue(selectedWorkstationVariantRow.price)
     : 0;
-  const selectedPricingAccessories = accessoryPriceLines(allAccessoryGroups, accessoryConfiguration.activeQuantities, (groupId, id) => selectedAccessoryCategories[`${template.id}:${groupId}:${id}`]);
+  const mainAccessoryCategory = selectedCategoryRow && selectedFabricCategory
+    ? { id: selectedFabricCategory, label: configuration.selectedFabricCategoryLabel ?? selectedFabricCategory }
+    : undefined;
+  const selectedPricingAccessories = accessoryPriceLines(allAccessoryGroups, accessoryConfiguration.activeQuantities, (groupId, id) => selectedAccessoryCategories[`${template.id}:${groupId}:${id}`], mainAccessoryCategory);
   const matchingAccessoryTotal = selectedPricingAccessories
     .filter((line) => normalizeCurrency(line.accessory.currency ?? rowCurrency) === normalizeCurrency(rowCurrency))
     .reduce((total, line) => total + line.qty * line.unitPrice, 0);

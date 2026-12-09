@@ -140,6 +140,7 @@ export function categoryPricingValue(rawValue: string, modularRawValue: string, 
       is_active: group.is_active !== false,
       price_categories: pricingColumns(group).map((column) => column.id),
       price_columns: pricingColumns(group),
+      ...(group.category_label ? { category_label: group.category_label } : {}),
       items: (group.items ?? [])
         .map((item, itemIndex) => normalizeCategoryRow(item as Record<string, unknown>, itemIndex, pricingColumns(group).map((column) => column.id)))
         .filter((row) =>

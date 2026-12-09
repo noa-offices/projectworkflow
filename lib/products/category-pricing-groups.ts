@@ -5,6 +5,7 @@ import {
 import { pricingColumns, type PricingColumn } from "./pricing-category-columns";
 
 export type CategoryPricingGroupLike<TItem> = {
+  category_label?: string;
   id?: string;
   group_name?: string;
   items?: TItem[];
@@ -79,6 +80,7 @@ export function groupedStandardCategoryPricingRows<TItem extends StandardCategor
 
       const priceColumns = pricingColumns({ ...group, items });
       const priceCategories = priceColumns.map((column) => column.id);
+      const categoryLabel = typeof group.category_label === "string" ? group.category_label.trim() : "";
 
       return {
         id: group.id ?? `finish-group-${index}`,
@@ -87,6 +89,7 @@ export function groupedStandardCategoryPricingRows<TItem extends StandardCategor
         sort_order: numberValue(group.sort_order ?? index),
         price_categories: priceCategories,
         price_columns: priceColumns,
+        ...(categoryLabel ? { category_label: categoryLabel } : {}),
         items,
       };
     })
