@@ -1342,29 +1342,31 @@ function componentPayload(formData: FormData, userId?: string) {
 export async function createProductTemplate(formData: FormData) {
   const { user, displayName } = await requireProductLibraryManager();
   const templateId = textValue(formData, "id");
-  const redirectPath = returnPath(formData, "/products/templates?addTemplate=1");
   let initialPayload: ReturnType<typeof createTemplatePayload>;
   try {
     initialPayload = createTemplatePayload(formData, user.id);
   } catch (error) {
-    if (error instanceof AccessoryPricingContractError) redirectWithMessageToPath(redirectPath, accessoryPricingErrorMessage(error.issues[0]));
+    if (error instanceof AccessoryPricingContractError) {
+      return { ok: false, message: accessoryPricingErrorMessage(error.issues[0]) };
+    }
     throw error;
   }
 
   if (!initialPayload.brand_id || !initialPayload.template_name) {
-    redirectWithMessageToPath(
-      redirectPath,
-      "Brand and item name/template name are required.",
-    );
+    return { ok: false, message: "Brand and item name/template name are required." };
   }
 
-  await validateProductTemplateCategories({
-    brandId: initialPayload.brand_id,
-    mainCategoryId: initialPayload.main_category_id,
-    redirectPath,
-    subCategoryId: initialPayload.sub_category_id,
-    extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
-  });
+  try {
+    await validateProductTemplateCategories({
+      brandId: initialPayload.brand_id,
+      mainCategoryId: initialPayload.main_category_id,
+      subCategoryId: initialPayload.sub_category_id,
+      extraSubCategoryIds: extraSubCategoryIdsFromForm(formData),
+    });
+  } catch (error) {
+    if (error instanceof Error) return { ok: false, message: error.message };
+    throw error;
+  }
   const payload = await normalizeTemplateImagePayload(initialPayload, templateId);
 
   const supabase = await createClient();
@@ -1380,10 +1382,14 @@ export async function createProductTemplate(formData: FormData) {
       recordId: templateId || null,
       table: "product_templates",
     });
-    redirectWithMessageToPath(
-      redirectPath,
-      actionErrorMessage("Product template could not be saved", error),
-    );
+    const duplicateName = error?.code === "23505" &&
+      /\bproduct_templates_brand_category_name_unique_idx\b/.test(error.message);
+    return {
+      ok: false,
+      message: duplicateName
+        ? `A template named '${initialPayload.template_name}' already exists for this brand and category. Change the name or the sub category, or open the existing template to edit it.`
+        : actionErrorMessage("Product template could not be saved", error),
+    };
   }
 
   const pendingRowReferences = await persistPendingRowReferenceUploads(formData, template.id, payload);
