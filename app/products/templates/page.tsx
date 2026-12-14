@@ -45,6 +45,7 @@ import { ProductCompactCard, productCardGridClass } from "@/components/products/
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import { brandAndCategoryLine, oneLineText, templateCodeLine } from "@/lib/products/product-card-text";
 import { TemplateMaterialGroupSelectionPanel } from "@/components/products/template-material-group-selection-panel";
+import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-template-picker";
 import { ProductTemplateForm } from "@/components/products/product-template-form";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
@@ -63,6 +64,7 @@ import { ensureDefaultProductCategoryTree } from "@/lib/product-default-category
 import { materialDisplayCategoryLabel } from "@/lib/products/material-classification";
 import { flattenBaseModelPricingRows } from "@/lib/products/base-model-pricing-groups";
 import { flattenWorkstationPricingRows } from "@/lib/products/workstation-pricing-groups";
+import { buildLinkedFamilyOptions, type LinkedFamilyPickerOptions } from "@/lib/products/linked-family-options";
 import { loadSupplierFamilyPriceStatusMap } from "@/lib/products/supplier-family-price-status-loader";
 import { readProductPages } from "@/lib/products/supplier-price-repository";
 import {
@@ -1069,36 +1071,17 @@ function ComponentForm({
 
 function LinkedProductFamilyForm({
   link,
-  templates,
+  pickerOptions,
   templateId,
-}: {
-  link?: LinkedProductFamily;
-  templates: ProductTemplate[];
-  templateId: string;
-}) {
-  const linkedTemplateOptions = templates.filter((template) => template.id !== templateId);
-
+}: { templateId: string } & (
+  | { link: LinkedProductFamily; pickerOptions?: never }
+  | { link?: never; pickerOptions: LinkedFamilyPickerOptions }
+)) {
   return (
     <form action={link ? updateLinkedProductFamily : createLinkedProductFamily} className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
       {link ? <input type="hidden" name="id" value={link.id} /> : null}
       <input type="hidden" name="parent_template_id" value={templateId} />
-      {link ? null : (
-        <label className="block xl:col-span-2">
-          <span className="text-xs font-semibold uppercase text-zinc-500">Product family</span>
-          <select
-            name="linked_template_id"
-            required
-            className="mt-1 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-emerald-800 focus:ring-2 focus:ring-emerald-900/10"
-          >
-            <option value="">Select product template</option>
-            {linkedTemplateOptions.map((template) => (
-              <option key={template.id} value={template.id}>
-                {template.template_name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      {pickerOptions ? <LinkedFamilyTemplatePicker {...pickerOptions} /> : null}
       <Field name="label" label="Label" defaultValue={link?.label} />
       <Field name="default_qty" label="Default qty" type="number" defaultValue={link?.default_qty ?? 0} />
       <Field name="sort_order" label="Sort order" type="number" defaultValue={link?.sort_order ?? 0} />
@@ -3477,7 +3460,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                             <div className="mt-3 w-[min(960px,calc(100vw-4rem))] rounded-lg border border-zinc-200 bg-zinc-50 p-4 shadow-sm">
                               <LinkedProductFamilyForm
                                 templateId={template.id}
-                                templates={activeTemplateList}
+                                pickerOptions={buildLinkedFamilyOptions(template, activeTemplateList, brandMap, categoryMap)}
                               />
                             </div>
                           </details>
@@ -3512,7 +3495,6 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                                 <LinkedProductFamilyForm
                                   link={link}
                                   templateId={template.id}
-                                  templates={activeTemplateList}
                                 />
                               </div>
                             </details>
