@@ -1861,9 +1861,6 @@ export function ProductLibrarySelector({
                           <PriceCheckBadge compact template={template} />
                           <AnnouncedPriceBadge announcement={template.announced_price_change} className="mt-1" />
                         </span>
-                        <span className="shrink-0 text-right text-xs font-bold text-zinc-700">
-                          {formatMoney(template.currency, numberValue(template.default_unit_price))}
-                        </span>
                       </button>
                     );
                   })}
