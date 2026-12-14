@@ -2246,6 +2246,8 @@ export function ProductLibrarySelector({
                   });
                   const { linked: selectedLinkedProducts, derivedDesking, selectedCategoryPrice, systemQuantity, matchingAccessoryTotal, matchingLinkedProductTotal,
                     hasMixedAccessoryCurrencies, hasMixedLinkedProductCurrencies } = price;
+                  const selectedLinkedProductCount = selectedLinkedProducts.filter((line) => line.qty > 0).length;
+                  const hasRequiredLinkedProduct = selectedLinkedProducts.some((line) => line.link.is_required);
                   const { mainItemCurrency, mainItemUnitPrice, mainItemLabel, additionalClusterLine, workstationOptionalLine,
                     pricingAccessorySummary, modularSummary, linkedProductSummary, linkedAccessorySummary, systemContribution, selectedPricingAccessories } = price.lines;
                   const { originalCurrencyTotals, rowCurrency } = price.buckets;
@@ -3987,10 +3989,17 @@ export function ProductLibrarySelector({
                           </div>
                         ) : null}
                         {selectedLinkedProducts.length ? (
-                          <div className="mt-4 space-y-2">
-                            <p className="text-xs font-bold uppercase tracking-wide text-zinc-700">
-                              {usesWorkstationFlow ? "4. Linked Product Families / Screens & Add-ons" : "Linked Product Families / Screens & Add-ons"}
-                            </p>
+                          <details className="group/linked-families mt-4 space-y-2">
+                            <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 border border-zinc-200 bg-zinc-50 p-2">
+                              <span className="text-xs font-bold uppercase tracking-wide text-zinc-700">
+                                {usesWorkstationFlow ? "4. Linked Product Families / Screens & Add-ons" : "Linked Product Families / Screens & Add-ons"}
+                              </span>
+                              <span className="ml-auto flex items-center gap-2 text-[11px] font-medium text-zinc-600">
+                                {hasRequiredLinkedProduct ? <span className="font-semibold text-amber-700">Required</span> : null}
+                                <span>{selectedLinkedProductCount ? `${selectedLinkedProductCount} selected` : "None selected"}</span>
+                                <span aria-hidden="true" className="transition-transform group-open/linked-families:rotate-90">›</span>
+                              </span>
+                            </summary>
                             {selectedLinkedProducts.map((line, lineIndex) => (
                               <fieldset key={line.instanceKey} className="border border-zinc-200 bg-zinc-50 p-2">
                                 <legend className="px-1 text-[10px] font-bold uppercase text-zinc-500">
@@ -4355,7 +4364,7 @@ export function ProductLibrarySelector({
                                 </div>
                               </fieldset>
                             ))}
-                          </div>
+                          </details>
                         ) : null}
                         {groupedOptions.size ? (
                           <div className="mt-3 grid gap-2 md:grid-cols-2">

@@ -21,6 +21,7 @@ export type ProductSpecificationAccessoryInput = {
 export type ProductSpecificationLinkedProductInput = {
   append_to_specification: boolean;
   label?: string | null;
+  qty?: number | null;
   selected_category?: string | null;
   specification?: string | null;
   template_name?: string | null;
@@ -359,6 +360,7 @@ function componentSpecificationPhrase(snapshot: ProductSpecificationOptionInput)
 
 function linkedProductSpecificationPhrase(snapshot: ProductSpecificationLinkedProductInput) {
   if (!snapshot.append_to_specification) return "";
+  if (typeof snapshot.qty === "number" && snapshot.qty <= 0) return "";
 
   const combined = [
     snapshot.label,
