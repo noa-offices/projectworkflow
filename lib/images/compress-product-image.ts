@@ -1,8 +1,10 @@
 "use client";
 
 const maxOptimizedImageSizeBytes = 3 * 1024 * 1024;
-const maxLongEdgeCandidates = [2200, 2000, 1800];
-const qualityCandidates = [0.92, 0.9, 0.88, 0.86, 0.84];
+const targetImageSizeBytes = 600 * 1024;
+const maxLongEdgeCandidates = [1600, 1400, 1200];
+const qualityCandidates = [0.82, 0.76, 0.70, 0.64];
+const outputType = "image/webp";
 const supportedInputTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 export type CompressProductImageResult = {
@@ -12,32 +14,16 @@ export type CompressProductImageResult = {
   originalSizeBytes: number;
 };
 
-function extensionForMimeType(type: string) {
-  if (type === "image/jpeg") return "jpg";
-  if (type === "image/png") return "png";
-  if (type === "image/webp") return "webp";
-  return "bin";
-}
-
-function filenameWithExtension(filename: string, extension: string) {
-  const base = filename.replace(/\.[^.]+$/, "") || "image";
-  return `${base}.${extension}`;
-}
-
-function safeCanvasToBlob(
-  canvas: HTMLCanvasElement,
-  type: string,
-  quality?: number,
-) {
+function encodeWebP(canvas: HTMLCanvasElement, quality: number) {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
-      if (blob) {
+      if (blob?.type === outputType) {
         resolve(blob);
         return;
       }
 
       reject(new Error("Image could not be compressed in this browser."));
-    }, type, quality);
+    }, outputType, quality);
   });
 }
 
@@ -72,6 +58,50 @@ function resizedDimensions(width: number, height: number, maxLongEdge: number) {
   };
 }
 
+type ProductImageCompressionStep =
+  | { kind: "encode"; width: number; height: number; quality: number }
+  | { kind: "compressed"; candidateIndex: number }
+  | { kind: "original" };
+
+export function getProductImageCompressionStep(
+  width: number,
+  height: number,
+  originalSizeBytes: number,
+  candidateSizes: readonly number[],
+): ProductImageCompressionStep {
+  let bestIndex = -1;
+  let bestSize = Infinity;
+  for (const [index, size] of candidateSizes.entries()) {
+    if (size < bestSize) {
+      bestIndex = index;
+      bestSize = size;
+    }
+  }
+
+  const longestEdge = Math.max(width, height);
+  const edges = maxLongEdgeCandidates.filter(
+    (edge, index) => index === 0 || edge < longestEdge,
+  );
+  const edge = edges[Math.floor(candidateSizes.length / qualityCandidates.length)];
+  const qualityIndex = candidateSizes.length % qualityCandidates.length;
+
+  if (
+    edge !== undefined &&
+    bestSize > targetImageSizeBytes &&
+    (qualityIndex !== 0 || bestSize > maxOptimizedImageSizeBytes)
+  ) {
+    return { kind: "encode", ...resizedDimensions(width, height, edge), quality: qualityCandidates[qualityIndex] };
+  }
+
+  if (bestSize <= maxOptimizedImageSizeBytes && bestSize < originalSizeBytes) {
+    return { kind: "compressed", candidateIndex: bestIndex };
+  }
+  if (originalSizeBytes <= maxOptimizedImageSizeBytes) {
+    return { kind: "original" };
+  }
+  throw new Error("Image is still larger than 3 MB after compression. Please choose a smaller image.");
+}
+
 function drawImageToCanvas(image: HTMLImageElement, width: number, height: number) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -86,90 +116,45 @@ function drawImageToCanvas(image: HTMLImageElement, width: number, height: numbe
   return canvas;
 }
 
-async function attemptCompression(
-  canvas: HTMLCanvasElement,
-  sourceFile: File,
-  targetType: string,
-  quality?: number,
-) {
-  const blob = await safeCanvasToBlob(canvas, targetType, quality);
-  const extension = extensionForMimeType(targetType);
-  return new File([blob], filenameWithExtension(sourceFile.name, extension), {
-    lastModified: sourceFile.lastModified,
-    type: targetType,
-  });
-}
-
 export async function compressProductImage(file: File): Promise<CompressProductImageResult> {
   if (!supportedInputTypes.has(file.type)) {
     throw new Error("Only PNG, JPG, JPEG, and WebP images can be uploaded.");
   }
 
   const sourceImage = await loadImageFromFile(file);
-  const preferredOutputType = "image/webp";
-  const fallbackOutputType = file.type;
-  const shouldKeepOriginal =
-    file.size <= maxOptimizedImageSizeBytes &&
-    Math.max(sourceImage.width, sourceImage.height) <= maxLongEdgeCandidates[0];
+  const candidates: Blob[] = [];
+  let canvas: HTMLCanvasElement | undefined;
 
-  if (shouldKeepOriginal) {
-    return {
-      compressedFile: file,
-      compressedSizeBytes: file.size,
-      compressionApplied: false,
-      originalSizeBytes: file.size,
-    };
-  }
-
-  let bestCandidate: File | null = null;
-
-  for (const maxLongEdge of maxLongEdgeCandidates) {
-    const { height, width } = resizedDimensions(
+  while (true) {
+    const step = getProductImageCompressionStep(
       sourceImage.width,
       sourceImage.height,
-      maxLongEdge,
+      file.size,
+      candidates.map((candidate) => candidate.size),
     );
-    const canvas = drawImageToCanvas(sourceImage, width, height);
-
-    for (const quality of qualityCandidates) {
-      for (const outputType of [preferredOutputType, fallbackOutputType]) {
-        const candidate = await attemptCompression(
-          canvas,
-          file,
-          outputType,
-          outputType === "image/png" ? undefined : quality,
-        );
-
-        if (!bestCandidate || candidate.size < bestCandidate.size) {
-          bestCandidate = candidate;
-        }
-
-        if (candidate.size <= maxOptimizedImageSizeBytes) {
-          return {
-            compressedFile: candidate,
-            compressedSizeBytes: candidate.size,
-            compressionApplied:
-              candidate.size !== file.size ||
-              candidate.type !== file.type ||
-              width !== sourceImage.width ||
-              height !== sourceImage.height,
-            originalSizeBytes: file.size,
-          };
-        }
+    if (step.kind === "encode") {
+      if (!canvas || canvas.width !== step.width || canvas.height !== step.height) {
+        canvas = drawImageToCanvas(sourceImage, step.width, step.height);
       }
+      candidates.push(await encodeWebP(canvas, step.quality));
+      continue;
     }
-  }
 
-  if (bestCandidate && bestCandidate.size <= maxOptimizedImageSizeBytes) {
+    let compressedFile = file;
+    if (step.kind === "compressed") {
+      const baseName = file.name.replace(/\.[^.]+$/, "") || "image";
+      compressedFile = new File([candidates[step.candidateIndex]], `${baseName}.webp`, {
+        lastModified: file.lastModified,
+        type: outputType,
+      });
+    }
     return {
-      compressedFile: bestCandidate,
-      compressedSizeBytes: bestCandidate.size,
-      compressionApplied: true,
+      compressedFile,
+      compressedSizeBytes: compressedFile.size,
+      compressionApplied: step.kind === "compressed",
       originalSizeBytes: file.size,
     };
   }
-
-  throw new Error("Image is still larger than 3 MB after compression. Please choose a smaller image.");
 }
 
 export { maxOptimizedImageSizeBytes };
