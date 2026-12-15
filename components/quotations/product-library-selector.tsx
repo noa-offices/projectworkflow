@@ -4,7 +4,7 @@ import { blockLinkedFinishServerAdd, buildLinkedFinishSnapshot, linkedFinishQtyW
 import { SupplierCoverageAction } from "./supplier-coverage-popup";
 import { ManualPriceLinesButton } from "./manual-price-lines-button";
 import { SupplierPriceLinesAction } from "./supplier-price-lines-popup";
-import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { addProductTemplateToQuotation } from "@/app/quotations/actions";
 import { linkProductTemplateMaterialGroup } from "@/app/products/templates/actions";
 import type { SavedMaterialGroupLink } from "./link-material-group-picker";
@@ -44,6 +44,7 @@ import {
   type ProductTemplateMaterialGroupLink,
 } from "@/components/quotations/finish-selections-editor";
 import { formatMoney, normalizeCurrency } from "@/lib/currencies";
+import { resolveLibraryExchangeRates } from "@/lib/products/library-default-rates";
 import {
   IMAGE_PREVIEW_ZOOM_MAX,
   IMAGE_PREVIEW_ZOOM_MIN,
@@ -1073,6 +1074,7 @@ export function ProductLibrarySelector({
   categories,
   clientHistory,
   components,
+  defaultCurrencyRates = {},
   linkedFamilies,
   materialGroups,
   materials,
@@ -1095,6 +1097,7 @@ export function ProductLibrarySelector({
   /** The quotation's client, for "Add from {client} history" next to My Collection. Omitted => no history button. */
   clientHistory?: { clientId: string | null; clientName: string; quoteCurrency?: string | null };
   components: ProductLibraryComponent[];
+  defaultCurrencyRates?: Record<string, string>;
   linkedFamilies: ProductLibraryLinkedFamily[];
   materialGroups: FinishMaterialGroup[];
   materials: FinishMaterial[];
@@ -1120,6 +1123,7 @@ export function ProductLibrarySelector({
   triggerLabel?: string;
 }) {
   const isLocalMode = Boolean(onAddLocalItem);
+  const exchangeRateHelpId = useId();
   const [isTemplateActionPending, startTemplateActionTransition] = useTransition();
   const [isOpen, setIsOpen] = useState(false);
   const [reconfigureError, setReconfigureError] = useState("");
@@ -2249,7 +2253,9 @@ export function ProductLibrarySelector({
                     pricingAccessorySummary, modularSummary, linkedProductSummary, linkedAccessorySummary, systemContribution, selectedPricingAccessories } = price.lines;
                   const { originalCurrencyTotals, rowCurrency } = price.buckets;
                   const activeAnnouncement = template.announced_price_change?.state === "active" ? template.announced_price_change : null;
-                  const templateExchangeRates = exchangeRates[template.id] ?? {};
+                  const { rates: templateExchangeRates, defaultedCurrencies } = resolveLibraryExchangeRates(
+                    originalCurrencyTotals, defaultCurrencyRates, exchangeRates[template.id] ?? {},
+                  );
                   const { announcedBlocked, announcedChange, nonAedCurrencies, missingExchangeRateCurrencyList, missingExchangeRate,
                     convertedPreviewTotal, previewCurrency, rawPreviewUnitPriceWithConversion, previewUnitPriceWithConversion, effectiveQuoteUnitPrice } = toQuotePrice({
                     buckets: price.buckets, rates: templateExchangeRates, rule: pricingRule, override: templatePriceOverrides[template.id],
@@ -4614,28 +4620,34 @@ export function ProductLibrarySelector({
                               </p>
                             ))}
                             {nonAedCurrencies.map((currency) => (
-                              <label key={currency} className="block">
-                                <span className="text-[10px] font-bold uppercase">
-                                  {currency} to AED rate
-                                </span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  step="0.0001"
-                                  placeholder={currency === "USD" ? "3.67" : currency === "EUR" ? "4.10" : ""}
-                                  value={templateExchangeRates[currency] ?? ""}
-                                  onChange={(event) =>
-                                    setExchangeRates((current) => ({
-                                      ...current,
-                                      [template.id]: {
-                                        ...(current[template.id] ?? {}),
-                                        [currency]: event.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className="mt-1 h-8 w-full border border-amber-300 bg-white px-2 text-xs outline-none focus:border-emerald-800"
-                                />
-                              </label>
+                              <div key={currency}>
+                                <label className="block">
+                                  <span className="text-[10px] font-bold uppercase">
+                                    {currency} to AED rate
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="0.0001"
+                                    placeholder={currency === "USD" ? "3.67" : currency === "EUR" ? "4.10" : ""}
+                                    value={templateExchangeRates[currency] ?? ""}
+                                    aria-describedby={defaultedCurrencies.has(currency) ? `${exchangeRateHelpId}-${currency}` : undefined}
+                                    onChange={(event) =>
+                                      setExchangeRates((current) => ({
+                                        ...current,
+                                        [template.id]: {
+                                          ...(current[template.id] ?? {}),
+                                          [currency]: event.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="mt-1 h-8 w-full border border-amber-300 bg-white px-2 text-xs outline-none focus:border-emerald-800"
+                                  />
+                                </label>
+                                {defaultedCurrencies.has(currency) ? (
+                                  <p id={`${exchangeRateHelpId}-${currency}`}>Default rate from settings</p>
+                                ) : null}
+                              </div>
                             ))}
                             {missingExchangeRate ? (
                               <p>Enter an exchange rate for {missingExchangeRateCurrencyList.join(", ")} to calculate the AED total.</p>

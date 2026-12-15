@@ -1760,6 +1760,7 @@ export function LocalQuotationBuilder({
   canManageProductLibrary,
   canWriteQuotation = false,
   clientName,
+  defaultCurrencyRates = {},
   documentSetupAction,
   preSendFacts,
   initialWorkspace,
@@ -1779,6 +1780,7 @@ export function LocalQuotationBuilder({
   canManageProductLibrary: boolean;
   canWriteQuotation?: boolean;
   clientName: string;
+  defaultCurrencyRates?: Record<string, string>;
   documentSetupAction?: ReactNode;
   /** Document setup facts for the read-only pre-send checks (omit to skip those checks). */
   preSendFacts?: PreSendDocument | null;
@@ -5612,6 +5614,7 @@ export function LocalQuotationBuilder({
                               categories={productCategories}
                               clientHistory={{ clientId: workspace.client_id ?? null, clientName: currentClientName === "-" ? "" : currentClientName, quoteCurrency: workspace.currency }}
                               components={productComponents}
+                              defaultCurrencyRates={defaultCurrencyRates}
                               linkedFamilies={productLinkedFamilies}
                               materialGroups={materialGroups}
                               materials={materials}
@@ -5729,6 +5732,7 @@ export function LocalQuotationBuilder({
                     categories={productCategories}
                     clientHistory={{ clientId: workspace.client_id ?? null, clientName: currentClientName === "-" ? "" : currentClientName, quoteCurrency: workspace.currency }}
                     components={productComponents}
+                    defaultCurrencyRates={defaultCurrencyRates}
                     linkedFamilies={productLinkedFamilies}
                     materialGroups={materialGroups}
                     materials={materials}
@@ -6117,6 +6121,7 @@ export function LocalQuotationBuilder({
           brands={productBrands}
           categories={productCategories}
           components={productComponents}
+          defaultCurrencyRates={defaultCurrencyRates}
           linkedFamilies={productLinkedFamilies}
           materialGroups={materialGroups}
           materials={materials}
