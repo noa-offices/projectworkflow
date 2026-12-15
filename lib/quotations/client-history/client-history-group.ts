@@ -1,4 +1,5 @@
 import { specPreview, type ClientHistoryListItem } from "./client-history";
+import { configurationTextDifferences } from "../product-picker-groups";
 
 export type ClientHistoryGroup = {
   key: string;
@@ -20,24 +21,7 @@ export function groupClientHistory(items: readonly ClientHistoryListItem[]): Cli
   return [...groups.values()];
 }
 
-function sharedLeadingWords(words: string[], sibling: string[]): number {
-  let count = 0;
-  while (count < words.length && count < sibling.length && words[count] === sibling[count]) count++;
-  return count;
-}
-
 /** Start the preview where the closest distinct sibling's specification diverges. */
 export function configurationSpecPreviews(specifications: readonly string[]): string[] {
-  const texts = specifications.map((specification) => specification.replace(/\s+/g, " ").trim());
-  const distinctSpecs = [...new Set(texts)].filter(Boolean).sort()
-    .map((text) => ({ text, words: text.split(" ") }));
-  // In sorted order, a closest match for any shared prefix is an immediate neighbor.
-  const previews = new Map(distinctSpecs.map(({ text, words }, index) => {
-    const prefix = Math.max(
-      sharedLeadingWords(words, distinctSpecs[index - 1]?.words ?? []),
-      sharedLeadingWords(words, distinctSpecs[index + 1]?.words ?? []),
-    );
-    return [text, specPreview(words.slice(prefix).join(" ") || text)];
-  }));
-  return texts.map((text) => previews.get(text) ?? "");
+  return configurationTextDifferences(specifications).map(({ text, difference }) => specPreview(difference || text));
 }

@@ -6,6 +6,7 @@ import { EscapeLayerProvider, useEscapeLayerRegistry } from "@/components/produc
 import { ShareControl } from "@/components/products/my-collection-share-send";
 import { SharedWithYouTab } from "@/components/products/my-collection-shared";
 import { CustomItemPickerPane, CustomItemTargetContext } from "@/components/quotations/custom-item-picker-pane";
+import { ProductPickerGroupCard } from "@/components/quotations/product-picker-group-card";
 import { ConfiguredFilterColumn, RemovedProducts, SetupActionRow, SetupRenameInput, SetupThumbnail, useSetupActions, type SetupCallbacks } from "@/components/products/my-collection-list";
 import { listPickerSetups, loadSetupForReplay, markSetupUsed } from "@/lib/products/saved-setups/actions";
 import { listRemovedSetups } from "@/lib/products/saved-setups/saved-setups-list-actions";
@@ -27,6 +28,7 @@ import {
   type CollectionSortMode,
 } from "@/lib/products/saved-setups/collection-view";
 import type { PickerSetup, SetupForUse, SetupListItem } from "@/lib/products/saved-setups/saved-setups-service";
+import { pickerNameDifferences } from "@/lib/quotations/product-picker-groups";
 
 /**
  * "Add from My Collection": the user's own USABLE setups (Recently used, then Brand > Product > setups) and custom items,
@@ -35,10 +37,19 @@ import type { PickerSetup, SetupForUse, SetupListItem } from "@/lib/products/sav
  * to the quotation here, and no price is read or shown.
  * `onChoose` returns an error message to keep the picker open with a notice, or null when it took over.
  */
-function SetupPickCard({ disabled, item, onPick, showProduct, onMessage, callbacks }: { disabled: boolean; item: PickerSetup; onPick: (id: string) => void; showProduct: boolean; onMessage: (message: string) => void; callbacks: SetupCallbacks }) {
+function SetupPickCard({ disabled, item, onPick, showProduct, onMessage, callbacks, compact = false, difference }: {
+  disabled: boolean;
+  item: PickerSetup;
+  onPick: (id: string) => void;
+  showProduct: boolean;
+  onMessage: (message: string) => void;
+  callbacks: SetupCallbacks;
+  compact?: boolean;
+  difference?: string;
+}) {
   const actions = useSetupActions(item, onMessage, callbacks);
   return (
-    <li className="flex min-w-0 flex-col gap-2 rounded-lg border border-zinc-200 bg-white p-3 shadow-sm transition hover:border-emerald-700">
+    <li className={`flex min-w-0 flex-col gap-2 ${compact ? "border-t border-zinc-200 py-2" : "rounded-lg border border-zinc-200 bg-white p-3 shadow-sm transition hover:border-emerald-700"}`}>
       {actions.editing ? (
         <SetupRenameInput actions={actions} />
       ) : (
@@ -49,11 +60,12 @@ function SetupPickCard({ disabled, item, onPick, showProduct, onMessage, callbac
           onClick={() => onPick(item.id)}
           className="flex h-full w-full items-center gap-3 rounded-md text-left transition hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800 disabled:cursor-wait disabled:opacity-60"
         >
-          <SetupThumbnail path={item.imagePath} alt={item.setupName} size={88} />
+          <SetupThumbnail path={item.imagePath} alt={item.setupName} size={compact ? 64 : 88} />
           <span className="min-w-0 flex-1">
             <span className="block break-words text-sm font-bold leading-snug text-zinc-900">{item.setupName}</span>
             {showProduct ? <span className="mt-1 block truncate text-xs text-zinc-500">{item.productName}</span> : null}
             {item.productCode ? <span className="mt-1 block truncate text-xs text-zinc-400">{item.productCode}</span> : null}
+            {difference && difference !== item.productCode ? <span className="mt-1 line-clamp-2 break-words text-xs text-emerald-900">{difference}</span> : null}
           </span>
         </button>
       )}
@@ -336,15 +348,42 @@ export function AddFromMyCollectionButton({
                                 const { visible, remaining } = showMoreSlice(entry.setups, limit);
                                 return (
                                   <div key={entry.productName}>
-                                    <p className="mb-2 text-sm font-semibold text-zinc-800">{entry.productName}</p>
-                                    <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                                      {visible.map((item) => <SetupPickCard key={item.id} item={item} disabled={pending} onPick={choose} showProduct={false} onMessage={setNotice} callbacks={setupCallbacks} />)}
-                                    </ul>
-                                    {remaining > 0 ? (
-                                      <button type="button" onClick={() => setShown((current) => ({ ...current, [key]: limit + CONFIGURED_PAGE_SIZE }))} className="mt-3 h-8 rounded-md border border-zinc-300 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:border-emerald-800 hover:text-emerald-900">
-                                        Show more ({remaining} more)
-                                      </button>
-                                    ) : null}
+                                    {visible.length === 1 ? (
+                                      <>
+                                        <p className="mb-2 text-sm font-semibold text-zinc-800">{entry.productName}</p>
+                                        <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                                          <SetupPickCard key={visible[0].id} item={visible[0]} disabled={pending} onPick={choose} showProduct={false} onMessage={setNotice} callbacks={setupCallbacks} />
+                                        </ul>
+                                      </>
+                                    ) : (
+                                      <ul>
+                                        <ProductPickerGroupCard
+                                          entries={visible}
+                                          name={entry.productName}
+                                          subtitle={group.brandName}
+                                          label="setups"
+                                          getPictureSource={(item) => item.imagePath}
+                                          renderPicture={(item, size) => <SetupThumbnail key={item.id} path={item.imagePath} alt={item.setupName} size={size} />}
+                                          renderEntries={() => {
+                                            const differences = pickerNameDifferences(visible.map((item) => item.setupName));
+                                            return (
+                                              <>
+                                                <ul aria-label="Setups">
+                                                  {visible.map((item, index) => (
+                                                    <SetupPickCard key={item.id} item={item} disabled={pending} onPick={choose} showProduct={false} onMessage={setNotice} callbacks={setupCallbacks} compact difference={differences[index]} />
+                                                  ))}
+                                                </ul>
+                                                {remaining > 0 ? (
+                                                  <button type="button" onClick={() => setShown((current) => ({ ...current, [key]: limit + CONFIGURED_PAGE_SIZE }))} className="h-8 self-start rounded-md border border-zinc-300 bg-white px-3 text-xs font-semibold text-zinc-700 transition hover:border-emerald-800 hover:text-emerald-900">
+                                                    Show more ({remaining} more)
+                                                  </button>
+                                                ) : null}
+                                              </>
+                                            );
+                                          }}
+                                        />
+                                      </ul>
+                                    )}
                                   </div>
                                 );
                               })}
