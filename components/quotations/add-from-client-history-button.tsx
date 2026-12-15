@@ -3,6 +3,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CustomItemTargetContext } from "@/components/quotations/custom-item-picker-pane";
+import { ProductPickerGroupCard } from "@/components/quotations/product-picker-group-card";
 import { SetupThumbnail } from "@/components/products/my-collection-list";
 import {
   addHistoryItemToQuotationAction,
@@ -36,18 +37,18 @@ import type { SetupForUse } from "@/lib/products/saved-setups/saved-setups-servi
  */
 const SEARCH_DEBOUNCE_MS = 300;
 
-function Picture({ item }: { item: ClientHistoryListItem }) {
+function Picture({ item, size = 88 }: { item: ClientHistoryListItem; size?: number }) {
   const [failed, setFailed] = useState(false);
-  if (item.picture?.kind === "template") return <SetupThumbnail path={item.picture.path} alt={item.itemName} size={88} />;
+  if (item.picture?.kind === "template") return <SetupThumbnail path={item.picture.path} alt={item.itemName} size={size} />;
   if (item.picture?.kind === "signed" && !failed) {
     return (
-      <div className="flex h-[88px] w-[88px] shrink-0 items-center justify-center overflow-hidden rounded-md border border-zinc-200 bg-zinc-50">
+      <div style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-zinc-200 bg-zinc-50">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={item.picture.url} alt={item.itemName} className="h-full w-full object-contain" loading="lazy" onError={() => setFailed(true)} />
       </div>
     );
   }
-  return <SetupThumbnail path={null} alt={item.itemName} size={88} />;
+  return <SetupThumbnail path={null} alt={item.itemName} size={size} />;
 }
 
 type HistoryEntryControls = {
@@ -88,7 +89,7 @@ function HistoryCard({
   return (
     <li className={`flex min-w-0 flex-col gap-2 ${compact ? "border-t border-zinc-200 py-3" : "rounded-lg border border-zinc-200 bg-white p-3 shadow-sm"}`}>
       <div className="flex min-w-0 items-start gap-3">
-        {!compact ? <Picture item={item} /> : null}
+        <Picture item={item} size={compact ? 64 : 88} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <p className={compact ? "line-clamp-2 break-words text-xs font-medium text-zinc-900" : "break-words text-sm font-bold leading-snug text-zinc-900"}>
@@ -163,46 +164,36 @@ function HistoryCard({
 }
 
 function HistoryGroupCard({ group, controls }: { group: ClientHistoryGroup; controls: HistoryEntryControls }) {
-  const [open, setOpen] = useState(false);
   const { entries } = group;
   const newest = entries[0];
-  const pictureItem = entries.find((item) => item.picture) ?? newest;
   const brandCode = [newest.brand, newest.itemCode].filter(Boolean).join(" · ");
-  const previews = useMemo(
-    () => open ? configurationSpecPreviews(entries.map((item) => item.specShort)) : [],
-    [entries, open],
-  );
 
   return (
-    <li className="flex min-w-0 flex-col gap-2 rounded-lg border border-zinc-200 bg-white p-3 shadow-sm">
-      <div className="flex min-w-0 items-start gap-3">
-        <Picture key={pictureItem.id} item={pictureItem} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <p className="min-w-0 break-words text-sm font-bold leading-snug text-zinc-900">{newest.itemName}</p>
-            <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">{entries.length} configurations</span>
-          </div>
-          {brandCode ? <p className="mt-1 truncate text-xs text-zinc-500">{brandCode}</p> : null}
+    <ProductPickerGroupCard
+      entries={entries}
+      name={newest.itemName}
+      subtitle={brandCode}
+      label="configurations"
+      coverSize={88}
+      getPictureSource={({ picture }) => picture?.kind === "signed" ? picture.url : picture?.path}
+      renderPicture={(item, size) => <Picture key={item.id} item={item} size={size} />}
+      summary={(
+        <>
           <p className="mt-1 break-words text-xs font-semibold text-zinc-800">{lastQuotedPrice(newest)}</p>
           <p className="break-words text-xs text-zinc-500">{lastQuotedMeta(newest)}</p>
-        </div>
-      </div>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className="self-start rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-emerald-900 transition hover:border-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800"
-      >
-        {open ? "Hide" : "Show"} {entries.length} configurations
-      </button>
-      {open ? (
-        <ul aria-label="Configurations">
-          {entries.map((item, index) => (
-            <HistoryCard key={item.id} {...controls} compact item={item} preview={previews[index]} />
-          ))}
-        </ul>
-      ) : null}
-    </li>
+        </>
+      )}
+      renderEntries={() => {
+        const previews = configurationSpecPreviews(entries.map((item) => item.specShort));
+        return (
+          <ul aria-label="Configurations">
+            {entries.map((item, index) => (
+              <HistoryCard key={item.id} {...controls} compact item={item} preview={previews[index]} />
+            ))}
+          </ul>
+        );
+      }}
+    />
   );
 }
 

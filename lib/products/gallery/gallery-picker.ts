@@ -30,4 +30,21 @@ export function appendPickerPage(current: readonly GalleryListItem[], next: read
   return [...current, ...next.filter((item) => !seen.has(item.id))];
 }
 
+/** Keep the order supplied by the current gallery sort and group only the loaded entries. */
+export function groupGalleryPickerItems<T extends { id: string; templateId: string | null }>(
+  items: readonly T[],
+): Array<{ key: string; entries: [T, ...T[]] }> {
+  const groups = new Map<string, [T, ...T[]]>();
+  for (const item of items) {
+    const key = item.templateId ? `template:${item.templateId}` : `entry:${item.id}`;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return Array.from(groups, ([key, entries]) => ({ key, entries }));
+}
+
 export const pickerKindLine = (item: Pick<GalleryListItem, "brandName" | "categoryName">) => [item.brandName, item.categoryName].filter(Boolean).join(" · ");
+
+/** Tags shown only on an expanded version row. */
+export const pickerVersionLabels = (item: Pick<GalleryListItem, "tags">) => item.tags.join(" · ");
