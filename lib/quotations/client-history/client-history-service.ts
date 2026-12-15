@@ -170,7 +170,7 @@ export async function listClientHistory(supabase: SupabaseClient, input: ListCli
         itemName: row.item_name,
         brand: row.brand ?? "",
         itemCode: row.item_code ?? "",
-        specShort: specPreview(row.spec_short),
+        specShort: row.kind === "custom" ? specPreview(row.spec_short) : row.spec_short?.trim() ?? "",
         unitLabel: row.unit_label ?? "",
         qty: numberOrNull(row.qty),
         currency: row.currency,

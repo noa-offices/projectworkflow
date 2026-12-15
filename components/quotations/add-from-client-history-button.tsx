@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState, useTransition } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CustomItemTargetContext } from "@/components/quotations/custom-item-picker-pane";
 import { SetupThumbnail } from "@/components/products/my-collection-list";
@@ -10,7 +10,8 @@ import {
   getClientHistoryItemForAddAction,
   listClientHistoryAction,
 } from "@/lib/quotations/client-history/client-history-actions";
-import type { ClientHistoryListItem } from "@/lib/quotations/client-history/client-history";
+import { specPreview, type ClientHistoryListItem } from "@/lib/quotations/client-history/client-history";
+import { configurationSpecPreviews, groupClientHistory, type ClientHistoryGroup } from "@/lib/quotations/client-history/client-history-group";
 import {
   CLIENT_HISTORY_KIND_FILTERS,
   CLIENT_HISTORY_KIND_LABELS,
@@ -49,42 +50,63 @@ function Picture({ item }: { item: ClientHistoryListItem }) {
   return <SetupThumbnail path={null} alt={item.itemName} size={88} />;
 }
 
-function HistoryCard({
-  busy,
-  clientName,
-  confirming,
-  expanded,
-  item,
-  onAdd,
-  onAskRemove,
-  onCancelRemove,
-  onRemove,
-  onToggle,
-}: {
+type HistoryEntryControls = {
   busy: boolean;
   clientName: string;
-  confirming: boolean;
-  expanded: boolean;
-  item: ClientHistoryListItem;
+  confirmId: string | null;
+  expandedId: string | null;
   onAdd: (item: ClientHistoryListItem) => void;
   onAskRemove: (id: string) => void;
   onCancelRemove: () => void;
   onRemove: (id: string) => void;
   onToggle: (id: string) => void;
+};
+
+function HistoryCard({
+  compact = false,
+  item,
+  preview = item.kind === "custom" ? item.specShort : specPreview(item.specShort),
+  busy,
+  clientName,
+  confirmId,
+  expandedId,
+  onAdd,
+  onAskRemove,
+  onCancelRemove,
+  onRemove,
+  onToggle,
+}: HistoryEntryControls & {
+  compact?: boolean;
+  item: ClientHistoryListItem;
+  preview?: string;
 }) {
+  const confirming = confirmId === item.id;
+  const expanded = expandedId === item.id;
   const change = previousPriceChangeText(item);
   const brandCode = [item.brand, item.itemCode].filter(Boolean).join(" · ");
+  const specificationLine = preview || (item.kind === "custom" ? "" : "No specification recorded");
   return (
-    <li className="flex min-w-0 flex-col gap-2 rounded-lg border border-zinc-200 bg-white p-3 shadow-sm">
+    <li className={`flex min-w-0 flex-col gap-2 ${compact ? "border-t border-zinc-200 py-3" : "rounded-lg border border-zinc-200 bg-white p-3 shadow-sm"}`}>
       <div className="flex min-w-0 items-start gap-3">
-        <Picture item={item} />
+        {!compact ? <Picture item={item} /> : null}
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
-            <p className="break-words text-sm font-bold leading-snug text-zinc-900">{item.itemName}</p>
+            <p className={compact ? "line-clamp-2 break-words text-xs font-medium text-zinc-900" : "break-words text-sm font-bold leading-snug text-zinc-900"}>
+              {compact ? specificationLine : item.itemName}
+            </p>
             <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-600">{CLIENT_HISTORY_KIND_LABELS[item.kind]}</span>
           </div>
-          {brandCode ? <p className="mt-1 truncate text-xs text-zinc-500">{brandCode}</p> : null}
-          {item.specShort ? <p className="mt-1 line-clamp-2 text-xs text-zinc-500">{item.specShort}</p> : null}
+          {!compact && brandCode ? <p className="mt-1 truncate text-xs text-zinc-500">{brandCode}</p> : null}
+          {!compact && specificationLine ? <p className="mt-1 line-clamp-2 text-xs text-zinc-500">{specificationLine}</p> : null}
+          {item.kind !== "custom" && item.specShort ? (
+            <details className="group/spec mt-1">
+              <summary className="w-fit cursor-pointer text-xs font-medium text-emerald-900">
+                <span className="group-open/spec:hidden">Show full specification</span>
+                <span className="hidden group-open/spec:inline">Hide full specification</span>
+              </summary>
+              <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-zinc-50 px-2 py-1 text-xs text-zinc-700">{item.specShort}</p>
+            </details>
+          ) : null}
           <p className="mt-1 break-words text-xs font-semibold text-zinc-800">{lastQuotedPrice(item)}</p>
           <p className="break-words text-xs text-zinc-500">
             {lastQuotedMeta(item)}
@@ -136,6 +158,50 @@ function HistoryCard({
           </svg>
         </button>
       </div>
+    </li>
+  );
+}
+
+function HistoryGroupCard({ group, controls }: { group: ClientHistoryGroup; controls: HistoryEntryControls }) {
+  const [open, setOpen] = useState(false);
+  const { entries } = group;
+  const newest = entries[0];
+  const pictureItem = entries.find((item) => item.picture) ?? newest;
+  const brandCode = [newest.brand, newest.itemCode].filter(Boolean).join(" · ");
+  const previews = useMemo(
+    () => open ? configurationSpecPreviews(entries.map((item) => item.specShort)) : [],
+    [entries, open],
+  );
+
+  return (
+    <li className="flex min-w-0 flex-col gap-2 rounded-lg border border-zinc-200 bg-white p-3 shadow-sm">
+      <div className="flex min-w-0 items-start gap-3">
+        <Picture key={pictureItem.id} item={pictureItem} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <p className="min-w-0 break-words text-sm font-bold leading-snug text-zinc-900">{newest.itemName}</p>
+            <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">{entries.length} configurations</span>
+          </div>
+          {brandCode ? <p className="mt-1 truncate text-xs text-zinc-500">{brandCode}</p> : null}
+          <p className="mt-1 break-words text-xs font-semibold text-zinc-800">{lastQuotedPrice(newest)}</p>
+          <p className="break-words text-xs text-zinc-500">{lastQuotedMeta(newest)}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="self-start rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-emerald-900 transition hover:border-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800"
+      >
+        {open ? "Hide" : "Show"} {entries.length} configurations
+      </button>
+      {open ? (
+        <ul aria-label="Configurations">
+          {entries.map((item, index) => (
+            <HistoryCard key={item.id} {...controls} compact item={item} preview={previews[index]} />
+          ))}
+        </ul>
+      ) : null}
     </li>
   );
 }
@@ -327,6 +393,18 @@ export function AddFromClientHistoryButton({
     });
   }
 
+  const groups = useMemo(() => groupClientHistory(items ?? []), [items]);
+  const entryControls: HistoryEntryControls = {
+    busy: pending,
+    clientName: name,
+    confirmId,
+    expandedId,
+    onAdd: add,
+    onAskRemove: setConfirmId,
+    onCancelRemove: () => setConfirmId(null),
+    onRemove: remove,
+    onToggle: (id) => setExpandedId((current) => (current === id ? null : id)),
+  };
   const label = shortClientName(name);
   return (
     <>
@@ -402,20 +480,10 @@ export function AddFromClientHistoryButton({
               ) : (
                 <>
                   <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                    {items.map((item) => (
-                      <HistoryCard
-                        key={item.id}
-                        busy={pending}
-                        clientName={name}
-                        confirming={confirmId === item.id}
-                        expanded={expandedId === item.id}
-                        item={item}
-                        onAdd={add}
-                        onAskRemove={setConfirmId}
-                        onCancelRemove={() => setConfirmId(null)}
-                        onRemove={remove}
-                        onToggle={(id) => setExpandedId((current) => (current === id ? null : id))}
-                      />
+                    {groups.map((group) => (
+                      group.entries.length === 1
+                        ? <HistoryCard key={group.key} {...entryControls} item={group.entries[0]} />
+                        : <HistoryGroupCard key={group.key} group={group} controls={entryControls} />
                     ))}
                   </ul>
                   <div className="mt-4 flex items-center gap-3">
