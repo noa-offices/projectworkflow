@@ -2,6 +2,7 @@ import { attachCategoryHeroes } from "@/lib/products/category-hero";
 import { attachCategoryImageSlots, type CategoryImageRow } from "@/lib/products/template-category-images";
 import { attachExtraSubCategories, type ExtraSubRow } from "@/lib/products/template-sub-categories";
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
+import { listProductLibraryDefaultRatesAction } from "@/lib/products/product-library-default-rates-actions";
 import { notFound } from "next/navigation";
 import { LockedQuotationView } from "@/components/quotations/quotation-locked-view";
 import { isQuotationLocked } from "@/lib/quotations/quotation-lock";
@@ -170,6 +171,7 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
     { data: extraSubRows },
     { data: categoryHeroRows },
     { data: categoryImageRows },
+    libraryDefaultRates,
   ] = await Promise.all([
     readProductPages((from, to) => supabase
       .from("product_categories")
@@ -255,7 +257,11 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
       .from("product_template_category_images")
       .select("product_template_id,sub_category_id,image_slot")
       .returns<CategoryImageRow[]>(),
+    listProductLibraryDefaultRatesAction(),
   ]);
+  const defaultCurrencyRates = Object.fromEntries(
+    libraryDefaultRates.map(({ currency, rate }) => [currency.trim().toUpperCase(), String(rate)]),
+  );
   const productCategories = productCategoryRows ? attachCategoryHeroes(productCategoryRows, categoryHeroRows) : productCategoryRows;
   const productTemplates = productTemplateRows
     ? attachCategoryImageSlots(attachExtraSubCategories(productTemplateRows, extraSubRows, productCategories ?? []), categoryImageRows)
@@ -364,6 +370,7 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
         canManageProductLibrary={canManageProductLibrary}
         canWriteQuotation={canReconfigureLocalQuotation(profile?.role)}
         clientName={resolvedDocumentSetup.header.clientDisplayName}
+        defaultCurrencyRates={defaultCurrencyRates}
         documentSetupAction={
           <DocumentSetupDialog
             clientId={quotation.client_id}
