@@ -170,6 +170,7 @@ export type ClientHistoryListItem = {
   itemName: string;
   brand: string;
   itemCode: string;
+  /** Stored specification for product entries, or the original card preview for custom items. */
   specShort: string;
   unitLabel: string;
   qty: number | null;
