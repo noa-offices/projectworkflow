@@ -1145,9 +1145,19 @@ function SmartProductJsonImportInner({ selectedBrandId = "", brands = [], savedB
     setReviewedDraft(nextDraft);
     setRoutingPlan(nextDraft ? createSmartSetupReviewRouting(nextDraft) : null);
     // Initial review-only organization: only pre-populates Base/Model visual subgroups (no explicit
-    // subgroup metadata exists yet at this point), and only when rows share a stable family label.
+    // subgroup metadata exists yet at this point), and only when at least one family label repeats.
     // The user can still freely edit/remove/reassign afterward via the existing manual controls.
-    setReviewedSubgroups(nextDraft ? { "base_model:rows": inferBaseModelVisualSubgroups(draftUngroupedBaseModelRows(nextDraft.pricing)), ...Object.fromEntries(draftBaseModelGroupIds(nextDraft.pricing).map((groupId) => [baseModelGroupRouteKey(groupId), inferNativeMainProductFamilies(draftBaseModelGroupRows(nextDraft.pricing, groupId))])) } : {});
+    if (nextDraft) {
+      const baseModelRows = draftUngroupedBaseModelRows(nextDraft.pricing);
+      setReviewedSubgroups({
+        "base_model:rows": mode === "edit_existing"
+          ? inferBaseModelVisualSubgroups(baseModelRows)
+          : inferBaseModelVisualSubgroups(baseModelRows, undefined, { includeSingleRowFamilies: true }),
+        ...Object.fromEntries(draftBaseModelGroupIds(nextDraft.pricing).map((groupId) => [baseModelGroupRouteKey(groupId), inferNativeMainProductFamilies(draftBaseModelGroupRows(nextDraft.pricing, groupId))])),
+      });
+    } else {
+      setReviewedSubgroups({});
+    }
     setReviewIsDirty(false);
     setConflicts([]);
     setImportCount(nextDraft ? 1 : 0);

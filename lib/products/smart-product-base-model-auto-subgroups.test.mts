@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { deriveVisualSubgroupFamilyLabel, inferBaseModelVisualSubgroups } from "./smart-product-base-model-auto-subgroups.js";
+import { inferNativeMainProductFamilies } from "./smart-product-base-model-auto-subgroups.js";
 
 function row(id: string, displayName: string | null, extra: Partial<{ label: string | null; dimensionsRawText: string; price: number }> = {}) {
   return { id, displayName, label: extra.label ?? null, dimensionsRawText: extra.dimensionsRawText, price: extra.price };
@@ -77,4 +79,78 @@ test("inference never mutates the input rows and produces pricing-authoritative-
     assert.equal(subgroup.is_active, true);
     assert.equal(typeof subgroup.sort_order, "number");
   });
+});
+
+const mixedRows = [
+  row("tray", "Pedestal with Top Tray - 90"),
+  row("desk-120", "Desk - 120"),
+  row("desk-140", "Desk - 140"),
+  row("cabinet", "Cabinet - 80"),
+];
+const deskFamily = {
+  id: "auto-desk",
+  subgroup_name: "Desk",
+  sort_order: 0,
+  is_active: true,
+  row_ids: ["desk-120", "desk-140"],
+};
+
+test("default Base/Model inference includes only repeated families in a mixed list", () => {
+  assert.deepEqual(inferBaseModelVisualSubgroups(mixedRows), [deskFamily]);
+});
+
+test("opted-in Base/Model inference includes single-row families in first-seen order", () => {
+  const groups = inferBaseModelVisualSubgroups(mixedRows, undefined, { includeSingleRowFamilies: true });
+  assert.deepEqual(groups, [
+    { id: "auto-pedestal-with-top-tray", subgroup_name: "Pedestal with Top Tray", sort_order: 0, is_active: true, row_ids: ["tray"] },
+    { ...deskFamily, sort_order: 1 },
+    { id: "auto-cabinet", subgroup_name: "Cabinet", sort_order: 2, is_active: true, row_ids: ["cabinet"] },
+  ]);
+});
+
+test("opted-in Base/Model inference leaves an all-singleton list flat", () => {
+  const rows = [row("desk", "Desk - 120"), row("cabinet", "Cabinet - 80")];
+  assert.deepEqual(inferBaseModelVisualSubgroups(rows, undefined, { includeSingleRowFamilies: true }), []);
+});
+
+test("opted-in Base/Model inference still skips system bases and numeric-only names", () => {
+  const rows = [
+    ...mixedRows,
+    { ...row("system-desk", "Desk - 160"), role: "system_base" },
+    { ...row("system-base", "System Base"), role: "system_base" },
+    row("numeric", "120"),
+  ];
+  const assignedIds = inferBaseModelVisualSubgroups(rows, undefined, { includeSingleRowFamilies: true })
+    .flatMap((group) => group.row_ids);
+  assert.deepEqual(assignedIds, mixedRows.map(({ id }) => id));
+});
+
+test("native Main Product inference still includes only repeated families in a mixed list", () => {
+  assert.deepEqual(inferNativeMainProductFamilies(mixedRows), [deskFamily]);
+});
+
+test("opted-in Mobile Pedestal inference assigns all 18 models across eight families", () => {
+  const families = [
+    { name: "3 Drawer Mobile Pedestal (Metal)", count: 7 },
+    { name: "2 Drawer Mobile Pedestal (Metal)", count: 2 },
+    { name: "2 Drawer Hanging Cabinet", count: 3 },
+    { name: "1 Drawer Hanging Cabinet", count: 2 },
+    { name: "2 Drawer Mobile Pedestal with Top Tray", count: 1 },
+    { name: "3 Drawer Mobile Pedestal with Handle (Melamine)", count: 1 },
+    { name: "3 Drawer Mobile Pedestal with Knife Edge Handle (Melamine)", count: 1 },
+    { name: "1 Drawer + 1 Door Hanging Cabinet", count: 1 },
+  ];
+  const rows = families.flatMap(({ name, count }, familyIndex) => Array.from({ length: count }, (_, rowIndex) =>
+    row(`model-${familyIndex}-${rowIndex}`, `${name} - ${120 + rowIndex * 10}`),
+  ));
+  const groups = inferBaseModelVisualSubgroups(rows, undefined, { includeSingleRowFamilies: true });
+  assert.equal(rows.length, 18);
+  assert.deepEqual(groups.map((group) => ({ name: group.subgroup_name, count: group.row_ids.length })), families);
+  assert.deepEqual(groups.flatMap((group) => group.row_ids).toSorted(), rows.map(({ id }) => id).toSorted());
+});
+
+test("only fresh Base/Model JSON validation opts into single-row families", () => {
+  const source = readFileSync("components/products/smart-product-json-import.tsx", "utf8");
+  assert.match(source, /mode === "edit_existing"\s*\? inferBaseModelVisualSubgroups\(baseModelRows\)\s*:\s*inferBaseModelVisualSubgroups\(baseModelRows, undefined, \{ includeSingleRowFamilies: true \}\)/);
+  assert.equal(source.match(/includeSingleRowFamilies:\s*true/g)?.length, 1);
 });
