@@ -55,11 +55,14 @@ function familySlug(label: string) {
  * Infers an INITIAL review-only visual-subgroup organization for Base/Model rows that have no
  * explicit subgroup assignment yet. Only ever called when the reviewed draft has zero existing
  * subgroups for the route (see GROUPING SOURCE PRIORITY: explicit metadata is always authoritative
- * and is never overwritten by this). Groups only form when at least two rows share the exact same
- * derived family label; every other row is left out entirely so it falls through to Ungrouped —
- * ambiguous or single-occurrence names are never forced into a group.
+ * and is never overwritten by this). At least one family must have two or more rows. The opt-in
+ * also includes single-row families once that threshold is met.
  */
-export function inferBaseModelVisualSubgroups<TRow extends AutoGroupableRow>(rows: readonly TRow[], deriveFamily: (name: string) => string = deriveVisualSubgroupFamilyLabel): BaseModelPricingSubgroup[] {
+export function inferBaseModelVisualSubgroups<TRow extends AutoGroupableRow>(
+  rows: readonly TRow[],
+  deriveFamily: (name: string) => string = deriveVisualSubgroupFamilyLabel,
+  options?: { includeSingleRowFamilies?: boolean },
+): BaseModelPricingSubgroup[] {
   const familyOrder: string[] = [];
   const rowIdsByFamily = new Map<string, string[]>();
   rows.forEach((row) => {
@@ -71,9 +74,9 @@ export function inferBaseModelVisualSubgroups<TRow extends AutoGroupableRow>(row
     if (!rowIdsByFamily.has(family)) { rowIdsByFamily.set(family, []); familyOrder.push(family); }
     rowIdsByFamily.get(family)?.push(row.id);
   });
-  return familyOrder
-    .filter((family) => (rowIdsByFamily.get(family) ?? []).length >= 2)
-    .map((family, index) => ({ id: `auto-${familySlug(family)}`, subgroup_name: family, sort_order: index, is_active: true, row_ids: rowIdsByFamily.get(family) ?? [] }));
+  const repeatedFamilies = familyOrder.filter((family) => (rowIdsByFamily.get(family) ?? []).length >= 2);
+  const families = options?.includeSingleRowFamilies && repeatedFamilies.length > 0 ? familyOrder : repeatedFamilies;
+  return families.map((family, index) => ({ id: `auto-${familySlug(family)}`, subgroup_name: family, sort_order: index, is_active: true, row_ids: rowIdsByFamily.get(family) ?? [] }));
 }
 
 /**
