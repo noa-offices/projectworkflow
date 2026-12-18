@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { compressProductImageCanvas } from "@/lib/images/compress-product-image";
+import { dragToPosition } from "@/lib/images/image-pan-zoom";
 import { previewScale } from "@/lib/images/image-preview-scale";
 import { hasRecolorEffect, type RecolorOptions } from "@/lib/images/image-recolor";
 import { drawRecoloredImage, loadRecolorSource } from "@/lib/images/recolor-image-canvas";
@@ -219,17 +220,13 @@ export function ImageAdjustmentDialog({
   }
 
   function startDrag(frame: HTMLDivElement, clientX: number, clientY: number) {
-    const { width, height } = frame.getBoundingClientRect();
-    const initialX = settings.positionX;
-    const initialY = settings.positionY;
+    const image = frame.querySelector("img");
+    if (!image?.naturalWidth || !image.naturalHeight) return;
+    const bounds = frame.getBoundingClientRect();
+    const size = { width: image.naturalWidth, height: image.naturalHeight };
 
     dragUpdate.current = (nextClientX, nextClientY) => {
-      const deltaX = ((nextClientX - clientX) / width) * 100;
-      const deltaY = ((nextClientY - clientY) / height) * 100;
-      updateSettings({
-        positionX: initialX + deltaX,
-        positionY: initialY + deltaY,
-      });
+      updateSettings(dragToPosition(settings, bounds, size, { x: nextClientX - clientX, y: nextClientY - clientY }));
     };
   }
 
