@@ -84,7 +84,7 @@ export function QuotationImageCellBase({
     normalizeImageDisplaySettings(imageSettings),
   );
   const [frameSize, setFrameSize] = useState({ width: 180, height: 132 });
-  const [isAdjusting, setIsAdjusting] = useState(false);
+  const [adjustment, setAdjustment] = useState<{ mode: "adjust" | "crop"; url: string; path: string } | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [filePending, setFilePending] = useState(false);
   const [editingImageValue, setEditingImageValue] = useState<string | null>(null);
@@ -93,6 +93,7 @@ export function QuotationImageCellBase({
   const [settingsStatus, setSettingsStatus] = useState<UploadStatus>("idle");
   const imageValue = value || "";
   const previewUrl = preview?.path === imageValue ? preview.url : "";
+  const isAdjusting = adjustment !== null;
   const savingSettings = settingsStatus === "uploading";
   const canMoveImage = canEdit && Boolean(previewUrl && imageValue && onAdjustSave);
   const isEditingInCell = canMoveImage && editingImageValue === imageValue;
@@ -247,7 +248,7 @@ export function QuotationImageCellBase({
         stopInCellEdit();
         focusCellAfterEdit();
       }
-      setIsAdjusting(false);
+      setAdjustment(null);
       setSettingsStatus("idle");
     } catch (error) {
       setSettingsStatus("failed");
@@ -269,6 +270,12 @@ export function QuotationImageCellBase({
 
   function openTools() {
     if (canEdit && !isEditingInCell && !isAdjusting) setToolsOpen(true);
+  }
+
+  function openAdjustment(mode: "adjust" | "crop") {
+    stopInCellEdit();
+    cellRef.current?.focus({ preventScroll: true });
+    setAdjustment({ mode, url: previewUrl, path: imageValue });
   }
 
   function handleCellKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -451,15 +458,21 @@ export function QuotationImageCellBase({
             {previewUrl ? (
               <button
                 type="button"
-                onClick={() => {
-                  stopInCellEdit();
-                  cellRef.current?.focus({ preventScroll: true });
-                  setIsAdjusting(true);
-                }}
+                onClick={() => openAdjustment("adjust")}
                 disabled={uploading || savingSettings}
                 className="text-[10px] font-semibold text-zinc-600 transition hover:text-zinc-950 disabled:text-zinc-400"
               >
                 Adjust
+              </button>
+            ) : null}
+            {previewUrl && onAdjustSave && onFileSelected ? (
+              <button
+                type="button"
+                onClick={() => openAdjustment("crop")}
+                disabled={uploading || savingSettings}
+                className="text-[10px] font-semibold text-zinc-600 transition hover:text-zinc-950 disabled:text-zinc-400"
+              >
+                Crop
               </button>
             ) : null}
             {canMoveImage ? (
@@ -496,16 +509,18 @@ export function QuotationImageCellBase({
         </span>
       ) : null}
 
-      {isAdjusting && previewUrl ? (
+      {adjustment ? (
         <ImageAdjustmentDialog
-          imageUrl={previewUrl}
+          imageUrl={adjustment.url}
+          initialMode={adjustment.mode === "crop" ? "crop" : undefined}
           initialSettings={currentImageSettings}
-          onCancel={() => setIsAdjusting(false)}
+          onCancel={() => setAdjustment(null)}
           onSave={handleAdjustSave}
           onSaveWithImage={onAdjustSave && onFileSelected ? handleAdjustSave : undefined}
           previewFrameHeight={frameSize.height}
           previewFrameWidth={frameSize.width}
           saving={settingsStatus === "uploading"}
+          sourcePath={adjustment.path}
         />
       ) : null}
     </div>
