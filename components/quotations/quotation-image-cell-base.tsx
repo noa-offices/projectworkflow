@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, ChangeEvent, ClipboardEvent, FocusEvent, MouseEvent } from "react";
+import type { CSSProperties, ChangeEvent, ClipboardEvent, FocusEvent, KeyboardEvent, MouseEvent } from "react";
 import {
   ImageAdjustmentDialog,
   normalizeImageDisplaySettings,
   type ImageDisplaySettings,
 } from "@/components/images/image-adjustment-dialog";
 import { QuotationImageFrame } from "@/components/quotations/quotation-image-frame";
-import { QuotationImageCellEditor } from "@/components/quotations/quotation-image-cell-editor";
+import { QuotationImageCellEditor, QuotationImageFloatingToolbar } from "@/components/quotations/quotation-image-cell-editor";
 import {
   isDirectImageUrl,
   markQuotationImagePathFailed,
@@ -75,6 +75,7 @@ export function QuotationImageCellBase({
   value: string | null;
 }) {
   const cellRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const imageLoad = useRef<{ path: string; retried: boolean; refreshing: boolean } | null>(null);
@@ -84,6 +85,8 @@ export function QuotationImageCellBase({
   );
   const [frameSize, setFrameSize] = useState({ width: 180, height: 132 });
   const [isAdjusting, setIsAdjusting] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [filePending, setFilePending] = useState(false);
   const [editingImageValue, setEditingImageValue] = useState<string | null>(null);
   const [isSelected, setIsSelected] = useState(false);
   const [localError, setLocalError] = useState("");
@@ -94,6 +97,31 @@ export function QuotationImageCellBase({
   const canMoveImage = canEdit && Boolean(previewUrl && imageValue && onAdjustSave);
   const isEditingInCell = canMoveImage && editingImageValue === imageValue;
   const moveDisabled = Boolean(uploading || isAdjusting || savingSettings || isEditingInCell);
+  const showTools = canEdit && toolsOpen && !isEditingInCell;
+  const toolsBusy = filePending || uploading || savingSettings || isAdjusting;
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const handlePickerCancel = () => setFilePending(false);
+    input.addEventListener("cancel", handlePickerCancel);
+    return () => input.removeEventListener("cancel", handlePickerCancel);
+  }, [canEdit]);
+
+  useEffect(() => {
+    if (showTools) toolsRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+  }, [showTools]);
+
+  useEffect(() => {
+    if (!showTools || toolsBusy) return;
+    function closeToolsFromOutside(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node) || cellRef.current?.contains(target) || toolsRef.current?.contains(target)) return;
+      setToolsOpen(false);
+    }
+    document.addEventListener("pointerdown", closeToolsFromOutside, true);
+    return () => document.removeEventListener("pointerdown", closeToolsFromOutside, true);
+  }, [showTools, toolsBusy]);
 
   useEffect(() => {
     if (!imageValue) return;
@@ -141,6 +169,7 @@ export function QuotationImageCellBase({
 
   function startInCellEdit() {
     if (!canMoveImage || moveDisabled) return;
+    setToolsOpen(false);
     setLocalError("");
     setEditingImageValue(imageValue);
   }
@@ -172,10 +201,18 @@ export function QuotationImageCellBase({
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !onFileSelected) return;
+    if (!file || !onFileSelected) {
+      setFilePending(false);
+      return;
+    }
 
     stopInCellEdit();
-    await onFileSelected(file);
+    setFilePending(true);
+    try {
+      await onFileSelected(file);
+    } finally {
+      setFilePending(false);
+    }
   }
 
   async function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -224,8 +261,27 @@ export function QuotationImageCellBase({
   function handleBlur(event: FocusEvent<HTMLDivElement>) {
     const nextTarget = event.relatedTarget instanceof Node ? event.relatedTarget : null;
 
-    if (!event.currentTarget.contains(nextTarget)) {
+    if (!event.currentTarget.contains(nextTarget) && !toolsRef.current?.contains(nextTarget)) {
       setIsSelected(false);
+      if (!toolsBusy) setToolsOpen(false);
+    }
+  }
+
+  function openTools() {
+    if (canEdit && !isEditingInCell && !isAdjusting) setToolsOpen(true);
+  }
+
+  function handleCellKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (!canEdit || isAdjusting || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (showTools && event.key === "Escape" && !toolsBusy) {
+      event.preventDefault();
+      event.stopPropagation();
+      cellRef.current?.focus({ preventScroll: true });
+      setToolsOpen(false);
+    } else if (event.target === event.currentTarget && (event.key === "Enter" || event.key === "F2")) {
+      event.preventDefault();
+      event.stopPropagation();
+      openTools();
     }
   }
 
@@ -244,7 +300,7 @@ export function QuotationImageCellBase({
 
   const boxClassName =
     "relative flex h-full min-h-[72px] w-full min-w-0 flex-1 items-center justify-center overflow-hidden border border-dashed bg-white transition";
-  const selectedClassName = isSelected
+  const selectedClassName = isSelected || showTools || isEditingInCell
     ? "border-emerald-600 ring-1 ring-emerald-600"
     : "border-zinc-300";
   const effectiveError = errorMessage || (imageValue ? localError : "");
@@ -297,6 +353,7 @@ export function QuotationImageCellBase({
       onFocus={() => setIsSelected(true)}
       onMouseDown={handleCellMouseDown}
       onPaste={handlePaste}
+      onKeyDown={handleCellKeyDown}
       className={resolvedContainerClassName}
       data-quotation-image-cell
       aria-label={fieldLabel ?? (canEdit ? "Quotation image cell. Paste image or upload." : "Quotation image cell")}
@@ -320,7 +377,7 @@ export function QuotationImageCellBase({
       ) : previewUrl ? (
         canEdit ? (
           <div
-            onDoubleClick={canMoveImage && !moveDisabled ? startInCellEdit : undefined}
+            onDoubleClick={openTools}
             className={`${boxClassName} ${selectedClassName} cursor-default`}
             style={boxStyle}
             data-quotation-image-box
@@ -343,29 +400,37 @@ export function QuotationImageCellBase({
       ) : (
         <span
           ref={frameRef}
+          onDoubleClick={canEdit ? openTools : undefined}
           className={`${boxClassName} ${selectedClassName} px-2 text-center text-[11px] text-zinc-400`}
           style={boxStyle}
           data-quotation-image-box
         >
-          {canEdit ? (emptyHint ?? "Paste image or upload") : "No image"}
+          {canEdit ? (emptyHint ?? "Double-click to upload, or paste an image") : "No image"}
         </span>
       )}
 
       {canEdit ? (
-        <>
-          <input
-            ref={inputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="sr-only"
-            onChange={handleFileChange}
-          />
-          <div className={resolvedControlsClassName} data-quotation-image-controls>
+        <input
+          ref={inputRef}
+          type="file"
+          tabIndex={-1}
+          accept="image/png,image/jpeg,image/webp"
+          className="sr-only"
+          onChange={handleFileChange}
+        />
+      ) : null}
+
+      {showTools ? (
+        <QuotationImageFloatingToolbar anchorRef={cellRef} panelRef={toolsRef}>
+          <div className={resolvedControlsClassName} data-quotation-image-controls inert={isAdjusting}>
             <button
               type="button"
               onClick={() => {
                 stopInCellEdit();
-                inputRef.current?.click();
+                if (inputRef.current) {
+                  setFilePending(true);
+                  inputRef.current.click();
+                }
               }}
               disabled={uploading || savingSettings}
               className="text-[10px] font-semibold text-emerald-900 transition hover:text-emerald-800 disabled:text-zinc-400"
@@ -388,6 +453,7 @@ export function QuotationImageCellBase({
                 type="button"
                 onClick={() => {
                   stopInCellEdit();
+                  cellRef.current?.focus({ preventScroll: true });
                   setIsAdjusting(true);
                 }}
                 disabled={uploading || savingSettings}
@@ -410,6 +476,7 @@ export function QuotationImageCellBase({
               <button
                 type="button"
                 onClick={() => {
+                  setToolsOpen(false);
                   stopInCellEdit();
                   onClear();
                 }}
@@ -420,7 +487,7 @@ export function QuotationImageCellBase({
               </button>
             ) : null}
           </div>
-        </>
+        </QuotationImageFloatingToolbar>
       ) : null}
 
       {effectiveError && !isEditingInCell ? (
