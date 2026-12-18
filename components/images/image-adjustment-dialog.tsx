@@ -1,6 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { compressProductImageCanvas } from "@/lib/images/compress-product-image";
+import { previewScale } from "@/lib/images/image-preview-scale";
+import { hasRecolorEffect, type RecolorOptions } from "@/lib/images/image-recolor";
+import { drawRecoloredImage, loadRecolorSource } from "@/lib/images/recolor-image-canvas";
 import {
   defaultImageDisplaySettings,
   imageDisplayStyle,
@@ -15,6 +19,30 @@ export {
   normalizeImageDisplaySettings,
   type ImageDisplaySettings,
 };
+
+const defaultColour: RecolorOptions = {
+  mode: "none",
+  tint: "#364152",
+  strength: 100,
+  brightness: 0,
+  contrast: 0,
+};
+
+const colourModes = [
+  { value: "none", label: "Original" },
+  { value: "grayscale", label: "Black & white" },
+  { value: "tint", label: "Monochrome tint" },
+] as const;
+
+const tintPresets = [
+  { value: "#000000", label: "Black" },
+  { value: "#364152", label: "Charcoal" },
+  { value: "#777777", label: "Grey" },
+  { value: "#355c86", label: "Blue" },
+  { value: "#3c6b5a", label: "Green" },
+  { value: "#8b503a", label: "Copper" },
+  { value: "#836441", label: "Sepia" },
+];
 
 function Slider({
   label,
@@ -55,6 +83,7 @@ export function ImageAdjustmentDialog({
   initialSettings,
   onCancel,
   onSave,
+  onSaveWithImage,
   previewFrameHeight,
   previewFrameWidth,
   saving,
@@ -63,16 +92,107 @@ export function ImageAdjustmentDialog({
   initialSettings?: Partial<ImageDisplaySettings> | null;
   onCancel: () => void;
   onSave: (settings: ImageDisplaySettings) => void;
+  onSaveWithImage?: (settings: ImageDisplaySettings, editedFile: File) => Promise<void> | void;
   previewFrameHeight?: number;
   previewFrameWidth?: number;
   saving?: boolean;
 }) {
   const [settings, setSettings] = useState(() => normalizeImageDisplaySettings(initialSettings));
-  const previewRef = useRef<HTMLDivElement | null>(null);
+  const [colour, setColour] = useState(defaultColour);
+  const [source, setSource] = useState<{ url: string; bitmap: ImageBitmap }>();
+  const [processedPreview, setProcessedPreview] = useState<{ sourceUrl: string; url: string; options: RecolorOptions }>();
+  const [previewError, setPreviewError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [baking, setBaking] = useState(false);
+  const [availableWidth, setAvailableWidth] = useState(0);
+  const previewPanelRef = useRef<HTMLDivElement | null>(null);
+  const dragUpdate = useRef<((clientX: number, clientY: number) => void) | null>(null);
 
-  const frameWidth = Math.max(Math.round(previewFrameWidth ?? 180), 120);
-  const frameHeight = Math.max(Math.round(previewFrameHeight ?? 112), 72);
+  const frameWidth = Math.max(Math.round(previewFrameWidth ?? 180), 1);
+  const frameHeight = Math.max(Math.round(previewFrameHeight ?? 112), 1);
+  const scale = previewScale(frameWidth, frameHeight, Math.min(availableWidth, 560), 440);
   const zoomPercent = Math.round(settings.zoom * 100);
+  const busy = saving || baking;
+  const loadColourSource = Boolean(onSaveWithImage) && colour.mode !== "none";
+  const effectActive = Boolean(onSaveWithImage) && hasRecolorEffect(colour);
+  const bitmap = effectActive && source?.url === imageUrl ? source.bitmap : undefined;
+  const livePreview = effectActive && processedPreview?.sourceUrl === imageUrl ? processedPreview : undefined;
+
+  useEffect(() => {
+    const panel = previewPanelRef.current;
+    if (!panel) return;
+    const observer = new ResizeObserver(([entry]) => setAvailableWidth(entry.contentRect.width));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!loadColourSource) return;
+    const controller = new AbortController();
+    let loadedBitmap: ImageBitmap | undefined;
+    void loadRecolorSource(imageUrl, controller.signal)
+      .then((nextBitmap) => {
+        if (controller.signal.aborted) {
+          nextBitmap.close();
+          return;
+        }
+        loadedBitmap = nextBitmap;
+        setSource({ url: imageUrl, bitmap: nextBitmap });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setPreviewError(error instanceof Error ? error.message : "Colour preview could not be loaded.");
+        }
+      });
+    return () => {
+      controller.abort();
+      loadedBitmap?.close();
+    };
+  }, [imageUrl, loadColourSource]);
+
+  useEffect(() => {
+    if (!bitmap) return;
+    const request = requestAnimationFrame(() => {
+      try {
+        const canvas = drawRecoloredImage(bitmap, colour, 800);
+        setProcessedPreview({ sourceUrl: imageUrl, url: canvas.toDataURL(), options: colour });
+        setPreviewError("");
+      } catch {
+        setPreviewError("Colour preview could not be rendered.");
+      }
+    });
+    return () => cancelAnimationFrame(request);
+  }, [bitmap, colour, imageUrl]);
+
+  function updateColour(patch: Partial<RecolorOptions>) {
+    setColour((current) => patch.mode === "none" ? defaultColour : { ...current, ...patch });
+    setSaveError("");
+    if (patch.mode === "none") {
+      setSource(undefined);
+      setProcessedPreview(undefined);
+      setPreviewError("");
+    }
+  }
+
+  async function save() {
+    if (!onSaveWithImage || !effectActive) {
+      onSave(settings);
+      return;
+    }
+    if (!bitmap || previewError || livePreview?.options !== colour) return;
+
+    setBaking(true);
+    setSaveError("");
+    try {
+      const canvas = drawRecoloredImage(bitmap, colour, 2400);
+      const file = await compressProductImageCanvas(canvas, "adjusted-image.webp");
+      await onSaveWithImage(settings, file);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Edited image could not be saved.");
+    } finally {
+      setBaking(false);
+    }
+  }
 
   function updateSettings(patch: Partial<ImageDisplaySettings>) {
     setSettings((current) => normalizeImageDisplaySettings({ ...current, ...patch }));
@@ -95,91 +215,80 @@ export function ImageAdjustmentDialog({
 
   function resetAll() {
     setSettings(defaultImageDisplaySettings);
+    updateColour({ mode: "none" });
   }
 
-  function startDrag(clientX: number, clientY: number) {
-    const frame = previewRef.current;
-    if (!frame) return;
-
+  function startDrag(frame: HTMLDivElement, clientX: number, clientY: number) {
     const { width, height } = frame.getBoundingClientRect();
-    const startX = clientX;
-    const startY = clientY;
     const initialX = settings.positionX;
     const initialY = settings.positionY;
 
-    function updatePosition(nextClientX: number, nextClientY: number) {
-      const deltaX = width > 0 ? ((nextClientX - startX) / width) * 100 : 0;
-      const deltaY = height > 0 ? ((nextClientY - startY) / height) * 100 : 0;
+    dragUpdate.current = (nextClientX, nextClientY) => {
+      const deltaX = ((nextClientX - clientX) / width) * 100;
+      const deltaY = ((nextClientY - clientY) / height) * 100;
       updateSettings({
         positionX: initialX + deltaX,
         positionY: initialY + deltaY,
       });
-    }
-
-    function stopDrag() {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    }
-
-    function handleMouseMove(event: MouseEvent) {
-      event.preventDefault();
-      updatePosition(event.clientX, event.clientY);
-    }
-
-    function handleMouseUp() {
-      stopDrag();
-    }
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
+    };
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/30 px-4 py-6">
-      <div className="w-full max-w-3xl rounded-lg border border-zinc-200 bg-white p-4 shadow-xl">
+      <div className="max-h-full w-full max-w-[980px] overflow-y-auto rounded-lg border border-zinc-200 bg-white p-4 shadow-xl">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-zinc-950">Adjust image</h2>
           <button
             type="button"
             onClick={onCancel}
+            disabled={busy}
             className="text-xs font-semibold text-zinc-500 transition hover:text-zinc-950"
           >
             Cancel
           </button>
         </div>
 
-        <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="rounded-md border border-zinc-200 bg-zinc-50 p-4">
+        <div className="mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 rounded-md border border-zinc-200 bg-zinc-50 p-4 lg:sticky lg:top-0">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase text-zinc-500">Preview</p>
-                <p className="text-xs text-zinc-500">Preview matches quotation image cell.</p>
+                <p className="text-xs text-zinc-500">Preview matches quotation image cell (enlarged).</p>
               </div>
               <div className="text-right text-[11px] text-zinc-500">
                 {frameWidth} x {frameHeight}
               </div>
             </div>
-            <div className="mt-4 flex min-h-[280px] items-center justify-center">
-              <div
-                ref={previewRef}
-                className="relative overflow-hidden border border-dashed border-zinc-300 bg-white shadow-sm"
-                style={{ width: `${frameWidth}px`, height: `${frameHeight}px` }}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  startDrag(event.clientX, event.clientY);
-                }}
-              >
-                <QuotationImageFrame
-                  alt="Image adjustment preview"
-                  className="h-full w-full cursor-move overflow-hidden"
-                  imageUrl={imageUrl}
-                  settings={settings}
-                />
+            <div ref={previewPanelRef} className="mt-4 flex justify-[safe_center] overflow-x-auto">
+              <div className="shrink-0" style={{ width: frameWidth * scale, height: frameHeight * scale }}>
+                <div
+                  className="origin-top-left touch-none overflow-hidden bg-white shadow-sm outline outline-1 -outline-offset-1 outline-zinc-300"
+                  style={{ width: frameWidth, height: frameHeight, transform: `scale(${scale})` }}
+                  onPointerDown={(event) => {
+                    if (busy || event.button !== 0 || !event.isPrimary) return;
+                    event.preventDefault();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    startDrag(event.currentTarget, event.clientX, event.clientY);
+                  }}
+                  onPointerMove={(event) => {
+                    if (!busy && event.currentTarget.hasPointerCapture(event.pointerId)) {
+                      dragUpdate.current?.(event.clientX, event.clientY);
+                    }
+                  }}
+                  onLostPointerCapture={() => { dragUpdate.current = null; }}
+                >
+                  <QuotationImageFrame
+                    alt="Image adjustment preview"
+                    className="h-full w-full cursor-move overflow-hidden"
+                    imageUrl={livePreview?.url ?? imageUrl}
+                    settings={settings}
+                  />
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="space-y-4">
+          <fieldset disabled={busy} className="min-w-0 space-y-4">
             <div>
               <span className="text-xs font-semibold uppercase text-zinc-500">Fit</span>
               <div className="mt-2 grid grid-cols-2 gap-2">
@@ -317,13 +426,69 @@ export function ImageAdjustmentDialog({
                 Reset position
               </button>
             </div>
-          </div>
+            {onSaveWithImage ? (
+              <details open className="space-y-3 rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                <summary className="cursor-pointer text-xs font-semibold uppercase text-zinc-500">Colour</summary>
+                <div className="grid grid-cols-3 gap-1">
+                  {colourModes.map(({ value, label }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={colour.mode === value}
+                      onClick={() => updateColour({ mode: value })}
+                      className="min-h-9 rounded-md border border-zinc-200 bg-white px-1 text-xs font-semibold text-zinc-700 aria-pressed:border-emerald-900 aria-pressed:bg-emerald-900 aria-pressed:text-white"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {colour.mode === "tint" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {tintPresets.map(({ value, label }) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-label={label}
+                        title={label}
+                        aria-pressed={colour.tint === value}
+                        onClick={() => updateColour({ tint: value })}
+                        style={{ backgroundColor: value }}
+                        className="size-6 rounded-full border border-zinc-300 aria-pressed:ring-2 aria-pressed:ring-zinc-700 aria-pressed:ring-offset-2"
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom tint"
+                      value={colour.tint}
+                      onChange={(event) => updateColour({ tint: event.target.value })}
+                      className="h-7 w-8 cursor-pointer"
+                    />
+                  </div>
+                ) : null}
+                {colour.mode !== "none" ? (
+                  <>
+                    <Slider label="Strength" min={0} max={100} value={colour.strength} onChange={(strength) => updateColour({ strength })} />
+                    <Slider label="Brightness" min={-50} max={50} value={colour.brightness} onChange={(brightness) => updateColour({ brightness })} />
+                    <Slider label="Contrast" min={-50} max={50} value={colour.contrast} onChange={(contrast) => updateColour({ contrast })} />
+                  </>
+                ) : null}
+                <p className="text-xs text-zinc-500">Colour changes create a new image for this item.</p>
+                {effectActive && !previewError && !livePreview ? (
+                  <p role="status" className="text-xs text-zinc-500">Loading colour preview…</p>
+                ) : null}
+              </details>
+            ) : null}
+          </fieldset>
         </div>
 
+        {saveError || (effectActive && previewError) ? (
+          <p role="alert" className="mt-4 text-xs text-red-700">{saveError || previewError}</p>
+        ) : null}
         <div className="mt-5 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={resetAll}
+            disabled={busy}
             className="text-xs font-semibold text-zinc-600 transition hover:text-zinc-950"
           >
             Reset
@@ -332,17 +497,18 @@ export function ImageAdjustmentDialog({
             <button
               type="button"
               onClick={onCancel}
+              disabled={busy}
               className="h-9 rounded-md border border-zinc-200 px-3 text-xs font-semibold text-zinc-600 transition hover:border-zinc-300"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={() => onSave(settings)}
-              disabled={saving}
+              onClick={() => void save()}
+              disabled={busy || (effectActive && (Boolean(previewError) || livePreview?.options !== colour))}
               className="h-9 rounded-md bg-emerald-900 px-3 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:bg-zinc-300"
             >
-              {saving ? "Saving..." : "Save"}
+              {busy ? "Saving..." : "Save"}
             </button>
           </div>
         </div>

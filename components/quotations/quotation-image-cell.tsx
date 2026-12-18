@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import {
   autosaveQuotationItemInline,
   updateQuotationItemImageSettings,
@@ -34,44 +34,39 @@ export function QuotationImageCell({
   const [uploadedValue, setUploadedValue] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [status, setStatus] = useState<"idle" | "uploading" | "failed">("idle");
-  const [, startTransition] = useTransition();
   const imageValue = uploadedValue || value || "";
 
-  function saveImagePath(path: string) {
+  async function saveImagePath(path: string) {
     const formData = new FormData();
     formData.set("id", itemId);
     formData.set("quotation_id", quotationId);
     formData.set(field, path);
 
-    startTransition(() => {
-      void autosaveQuotationItemInline(formData)
-        .then((result) => {
-          if (!result.ok) {
-            setErrorMessage(result.message || "Image path could not be saved.");
-            setStatus("failed");
-            return;
-          }
-
-          setUploadedValue(path);
-          setStatus("idle");
-        })
-        .catch((error: unknown) => {
-          setErrorMessage(error instanceof Error ? error.message : "Image path could not be saved.");
-          setStatus("failed");
-        });
-    });
+    const result = await autosaveQuotationItemInline(formData);
+    if (!result.ok) throw new Error(result.message || "Image path could not be saved.");
+    setUploadedValue(path);
   }
 
-  async function handleFileSelected(file: File) {
+  async function handleFileSelected(file: File, settings?: ImageDisplaySettings) {
     setStatus("uploading");
     setErrorMessage("");
 
+    let settingsSaved = false;
     try {
       const upload = await uploadQuotationItemImage({ file, itemId, quotationId });
-      saveImagePath(normalizeStoredImagePath(upload.bucket, upload.path));
+      if (settings) {
+        await handleAdjustSave(settings);
+        settingsSaved = true;
+      }
+      await saveImagePath(normalizeStoredImagePath(upload.bucket, upload.path));
+      setStatus("idle");
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Image upload failed.");
       setStatus("failed");
+      const message = error instanceof Error ? error.message : "Image upload failed.";
+      if (settings) {
+        throw new Error(settingsSaved ? `Crop settings were saved. The edited image could not be linked. ${message}` : message);
+      }
+      setErrorMessage(message);
     }
   }
 

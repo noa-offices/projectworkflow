@@ -102,7 +102,7 @@ export function getProductImageCompressionStep(
   throw new Error("Image is still larger than 3 MB after compression. Please choose a smaller image.");
 }
 
-function drawImageToCanvas(image: HTMLImageElement, width: number, height: number) {
+function drawImageToCanvas(image: CanvasImageSource, width: number, height: number) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -122,6 +122,33 @@ export async function compressProductImage(file: File): Promise<CompressProductI
   }
 
   const sourceImage = await loadImageFromFile(file);
+  const compressed = await compressToCandidate(sourceImage, file.size);
+  const compressedFile = compressed
+    ? new File([compressed], `${file.name.replace(/\.[^.]+$/, "") || "image"}.webp`, {
+        lastModified: file.lastModified,
+        type: outputType,
+      })
+    : file;
+
+  return {
+    compressedFile,
+    compressedSizeBytes: compressedFile.size,
+    compressionApplied: compressed !== null,
+    originalSizeBytes: file.size,
+  };
+}
+
+export async function compressProductImageCanvas(canvas: HTMLCanvasElement, name: string): Promise<File> {
+  // An edited canvas has no original file to fall back to.
+  const compressed = await compressToCandidate(canvas, Infinity);
+  if (!compressed) throw new Error("Edited image could not be compressed.");
+  return new File([compressed], name, { type: outputType });
+}
+
+async function compressToCandidate(
+  sourceImage: HTMLImageElement | HTMLCanvasElement,
+  originalSizeBytes: number,
+): Promise<Blob | null> {
   const candidates: Blob[] = [];
   let canvas: HTMLCanvasElement | undefined;
 
@@ -129,7 +156,7 @@ export async function compressProductImage(file: File): Promise<CompressProductI
     const step = getProductImageCompressionStep(
       sourceImage.width,
       sourceImage.height,
-      file.size,
+      originalSizeBytes,
       candidates.map((candidate) => candidate.size),
     );
     if (step.kind === "encode") {
@@ -140,20 +167,7 @@ export async function compressProductImage(file: File): Promise<CompressProductI
       continue;
     }
 
-    let compressedFile = file;
-    if (step.kind === "compressed") {
-      const baseName = file.name.replace(/\.[^.]+$/, "") || "image";
-      compressedFile = new File([candidates[step.candidateIndex]], `${baseName}.webp`, {
-        lastModified: file.lastModified,
-        type: outputType,
-      });
-    }
-    return {
-      compressedFile,
-      compressedSizeBytes: compressedFile.size,
-      compressionApplied: step.kind === "compressed",
-      originalSizeBytes: file.size,
-    };
+    return step.kind === "compressed" ? candidates[step.candidateIndex] : null;
   }
 }
 
