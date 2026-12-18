@@ -8,6 +8,7 @@ import { collectTemplatePictures, removeTemplatePictures } from "@/lib/products/
 import { pictureCleanupMessage, type PictureCleanup } from "@/lib/products/template-picture-cleanup";
 import { redirect } from "next/navigation";
 import { formatSafeActionError, logServerActionError } from "@/lib/action-errors";
+import { finiteOr } from "@/lib/image-display-settings";
 import { requireBrandPriceReviewer, requireProductLibraryManager } from "@/lib/auth";
 import { createAuditLog } from "@/lib/audit-log";
 import { defaultCurrency, normalizeCurrency } from "@/lib/currencies";
@@ -1131,8 +1132,8 @@ function templateImageMetadataValue(formData: FormData) {
         metadata[field] = {
           fit: parsed.fit === "cover" ? "cover" : "contain",
           zoom: Math.min(Math.max(Number(parsed.zoom) || 1, 1), 3),
-          positionX: Math.min(Math.max(Number(parsed.positionX) || 50, 0), 100),
-          positionY: Math.min(Math.max(Number(parsed.positionY) || 50, 0), 100),
+          positionX: Math.min(Math.max(finiteOr(parsed.positionX, 50), 0), 100),
+          positionY: Math.min(Math.max(finiteOr(parsed.positionY, 50), 0), 100),
         };
       } catch {
         // Ignore malformed client-side display metadata.

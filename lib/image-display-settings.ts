@@ -23,14 +23,20 @@ export function imageDisplayStyle(settings: ImageDisplaySettings): CSSProperties
   };
 }
 
+export function finiteOr(value: unknown, fallback: number): number {
+  const numeric = typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof numeric === "number" && Number.isFinite(numeric) ? numeric : fallback;
+}
+
 export function normalizeImageDisplaySettings(
-  settings?: Partial<ImageDisplaySettings> | null,
+  settings?: Partial<Record<keyof ImageDisplaySettings, unknown>> | null,
   minimumZoom = 1,
 ): ImageDisplaySettings {
+  const zoom = finiteOr(settings?.zoom, 1);
   return {
     fit: settings?.fit === "cover" ? "cover" : "contain",
-    zoom: Math.min(Math.max(Number(settings?.zoom) || 1, minimumZoom), 3),
-    positionX: Math.min(Math.max(Number(settings?.positionX) || 50, 0), 100),
-    positionY: Math.min(Math.max(Number(settings?.positionY) || 50, 0), 100),
+    zoom: Math.min(Math.max(zoom > 0 ? zoom : 1, minimumZoom), 3),
+    positionX: Math.min(Math.max(finiteOr(settings?.positionX, 50), 0), 100),
+    positionY: Math.min(Math.max(finiteOr(settings?.positionY, 50), 0), 100),
   };
 }

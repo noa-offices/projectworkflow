@@ -51,20 +51,21 @@ export function QuotationImageCell({
     setStatus("uploading");
     setErrorMessage("");
 
-    let settingsSaved = false;
+    let editedImageError: string | undefined;
     try {
       const upload = await uploadQuotationItemImage({ file, itemId, quotationId });
-      if (settings) {
-        await handleAdjustSave(settings);
-        settingsSaved = true;
-      }
+      editedImageError = "The edited image could not be linked. The previous image and crop are still in use.";
       await saveImagePath(normalizeStoredImagePath(upload.bucket, upload.path));
+      if (settings) {
+        editedImageError = "Image saved. Crop settings could not be saved. Close and reopen Adjust to save the crop again.";
+        await handleAdjustSave(settings);
+      }
       setStatus("idle");
     } catch (error) {
       setStatus("failed");
       const message = error instanceof Error ? error.message : "Image upload failed.";
       if (settings) {
-        throw new Error(settingsSaved ? `Crop settings were saved. The edited image could not be linked. ${message}` : message);
+        throw new Error(editedImageError ?? message);
       }
       setErrorMessage(message);
     }
