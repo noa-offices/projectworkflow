@@ -2,7 +2,9 @@
 
 import { createClient } from "@/lib/supabase/client";
 
-const resolvedImageUrlCache = new Map<string, string>();
+type SignedUrlEntry = { url: string; expiresAt: number };
+
+const resolvedImageUrlCache = new Map<string, SignedUrlEntry>();
 const failedImagePathCache = new Set<string>();
 // Same bucket + path being signed right now: callers share one request.
 const inFlightImageUrlRequests = new Map<string, Promise<string>>();
@@ -11,13 +13,18 @@ const inFlightImageUrlRequests = new Map<string, Promise<string>>();
 const SIGNED_URL_REUSE_MS = 3000 * 1000;
 const SIGNED_URL_STORAGE_PREFIX = "pw-signed-image:";
 
-function readStoredSignedUrl(key: string) {
+export function isResolvedUrlFresh(entry: SignedUrlEntry, now: number) {
+  return Number.isFinite(entry.expiresAt) && entry.expiresAt > now;
+}
+
+function readStoredSignedUrl(key: string): SignedUrlEntry | null {
   try {
     const raw = window.sessionStorage.getItem(SIGNED_URL_STORAGE_PREFIX + key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { url?: unknown; expiresAt?: unknown };
-    if (typeof parsed.url === "string" && typeof parsed.expiresAt === "number" && parsed.expiresAt > Date.now()) {
-      return parsed.url;
+    if (typeof parsed.url === "string" && typeof parsed.expiresAt === "number") {
+      const entry = { url: parsed.url, expiresAt: parsed.expiresAt };
+      if (isResolvedUrlFresh(entry, Date.now())) return entry;
     }
     window.sessionStorage.removeItem(SIGNED_URL_STORAGE_PREFIX + key);
   } catch {
@@ -26,9 +33,9 @@ function readStoredSignedUrl(key: string) {
   return null;
 }
 
-function writeStoredSignedUrl(key: string, url: string) {
+function writeStoredSignedUrl(key: string, entry: SignedUrlEntry) {
   try {
-    window.sessionStorage.setItem(SIGNED_URL_STORAGE_PREFIX + key, JSON.stringify({ url, expiresAt: Date.now() + SIGNED_URL_REUSE_MS }));
+    window.sessionStorage.setItem(SIGNED_URL_STORAGE_PREFIX + key, JSON.stringify(entry));
   } catch {
     // Storage blocked or full: work as before.
   }
@@ -74,6 +81,7 @@ export function markQuotationImagePathFailed(path: string) {
   // A link that failed to load must not be reused by the next page load.
   if (!isDirectImageUrl(path)) {
     const { key } = signingTarget(path);
+    resolvedImageUrlCache.delete(key);
     removeStoredSignedUrl(key);
   }
 }
@@ -96,28 +104,32 @@ function signingTarget(path: string) {
   return { bucket, storagePath, key: `${bucket}:${storagePath}` } as const;
 }
 
-export async function resolveQuotationImageUrl(path: string) {
-  if (failedImagePathCache.has(path)) {
+export async function resolveQuotationImageUrl(path: string, { fresh = false } = {}) {
+  if (!fresh && failedImagePathCache.has(path)) {
     throw new Error("Image could not be loaded.");
   }
-
-  const cached = resolvedImageUrlCache.get(path);
-  if (cached) return cached;
 
   if (isDirectImageUrl(path)) return path;
 
   const { bucket, storagePath, key } = signingTarget(path);
 
-  const stored = readStoredSignedUrl(key);
-  if (stored) {
-    resolvedImageUrlCache.set(path, stored);
-    return stored;
+  if (!fresh) {
+    const cached = resolvedImageUrlCache.get(key);
+    if (cached && isResolvedUrlFresh(cached, Date.now())) return cached.url;
+    if (cached) resolvedImageUrlCache.delete(key);
+
+    const stored = readStoredSignedUrl(key);
+    if (stored) {
+      resolvedImageUrlCache.set(key, stored);
+      return stored.url;
+    }
   }
 
   const pending = inFlightImageUrlRequests.get(key);
   if (pending) return pending;
 
   const request = (async () => {
+    const expiresAt = Date.now() + SIGNED_URL_REUSE_MS;
     const supabase = createClient();
     const { data, error } = await supabase.storage
       .from(bucket)
@@ -129,8 +141,9 @@ export async function resolveQuotationImageUrl(path: string) {
     }
 
     clearQuotationImagePathFailure(path);
-    resolvedImageUrlCache.set(path, data.signedUrl);
-    writeStoredSignedUrl(key, data.signedUrl);
+    const entry = { url: data.signedUrl, expiresAt };
+    resolvedImageUrlCache.set(key, entry);
+    writeStoredSignedUrl(key, entry);
     return data.signedUrl;
   })().finally(() => {
     inFlightImageUrlRequests.delete(key);
