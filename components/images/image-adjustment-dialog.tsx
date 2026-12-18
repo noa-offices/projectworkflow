@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { compressProductImageCanvas } from "@/lib/images/compress-product-image";
+import { isFullRect, type CropRect } from "@/lib/images/image-crop-rect";
 import { dragToPosition } from "@/lib/images/image-pan-zoom";
 import { previewScale } from "@/lib/images/image-preview-scale";
 import { hasRecolorEffect, type RecolorOptions } from "@/lib/images/image-recolor";
-import { drawRecoloredImage, loadRecolorSource } from "@/lib/images/recolor-image-canvas";
+import { drawCroppedRecoloredImage, loadRecolorSource } from "@/lib/images/recolor-image-canvas";
+import { resolveQuotationImageUrl } from "@/lib/quotation-image-path";
 import {
   defaultImageDisplaySettings,
   imageDisplayStyle,
@@ -13,6 +15,7 @@ import {
   type ImageDisplaySettings,
 } from "@/lib/image-display-settings";
 import { QuotationImageFrame } from "@/components/quotations/quotation-image-frame";
+import { ImageCropOverlay } from "./image-crop-overlay";
 
 export {
   defaultImageDisplaySettings,
@@ -81,6 +84,7 @@ function Slider({
 
 export function ImageAdjustmentDialog({
   imageUrl,
+  initialMode,
   initialSettings,
   onCancel,
   onSave,
@@ -88,8 +92,10 @@ export function ImageAdjustmentDialog({
   previewFrameHeight,
   previewFrameWidth,
   saving,
+  sourcePath,
 }: {
   imageUrl: string;
+  initialMode?: "crop";
   initialSettings?: Partial<ImageDisplaySettings> | null;
   onCancel: () => void;
   onSave: (settings: ImageDisplaySettings) => void;
@@ -97,16 +103,22 @@ export function ImageAdjustmentDialog({
   previewFrameHeight?: number;
   previewFrameWidth?: number;
   saving?: boolean;
+  sourcePath?: string;
 }) {
   const [settings, setSettings] = useState(() => normalizeImageDisplaySettings(initialSettings));
   const [colour, setColour] = useState(defaultColour);
-  const [source, setSource] = useState<{ url: string; bitmap: ImageBitmap }>();
-  const [processedPreview, setProcessedPreview] = useState<{ sourceUrl: string; url: string; options: RecolorOptions }>();
+  const [cropMode, setCropMode] = useState(Boolean(onSaveWithImage) && initialMode === "crop");
+  const [crop, setCrop] = useState<CropRect | null>(null);
+  const [sourceRequest, setSourceRequest] = useState(cropMode ? 1 : 0);
+  const [source, setSource] = useState<{ url: string } & ({ bitmap: ImageBitmap } | { error: string })>();
+  const [processedPreview, setProcessedPreview] = useState<{ source: ImageBitmap; url: string; options: RecolorOptions; crop: CropRect | null }>();
   const [previewError, setPreviewError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [baking, setBaking] = useState(false);
   const [availableWidth, setAvailableWidth] = useState(0);
   const previewPanelRef = useRef<HTMLDivElement | null>(null);
+  const cropButtonRef = useRef<HTMLButtonElement>(null);
+  const loadingCropRef = useRef<HTMLButtonElement>(null);
   const dragUpdate = useRef<((clientX: number, clientY: number) => void) | null>(null);
 
   const frameWidth = Math.max(Math.round(previewFrameWidth ?? 180), 1);
@@ -114,10 +126,14 @@ export function ImageAdjustmentDialog({
   const scale = previewScale(frameWidth, frameHeight, Math.min(availableWidth, 560), 440);
   const zoomPercent = Math.round(settings.zoom * 100);
   const busy = saving || baking;
-  const loadColourSource = Boolean(onSaveWithImage) && colour.mode !== "none";
-  const effectActive = Boolean(onSaveWithImage) && hasRecolorEffect(colour);
-  const bitmap = effectActive && source?.url === imageUrl ? source.bitmap : undefined;
-  const livePreview = effectActive && processedPreview?.sourceUrl === imageUrl ? processedPreview : undefined;
+  const effectActive = Boolean(onSaveWithImage) && (crop !== null || hasRecolorEffect(colour));
+  const loadedSource = source?.url === imageUrl ? source : undefined;
+  const bitmap = loadedSource && "bitmap" in loadedSource ? loadedSource.bitmap : undefined;
+  const sourceError = loadedSource && "error" in loadedSource ? loadedSource.error : "";
+  const livePreview = effectActive && bitmap && processedPreview?.source === bitmap && processedPreview.crop === crop
+    ? processedPreview
+    : undefined;
+  const canSaveImage = Boolean(bitmap && !previewError && livePreview?.options === colour);
 
   useEffect(() => {
     const panel = previewPanelRef.current;
@@ -128,10 +144,17 @@ export function ImageAdjustmentDialog({
   }, []);
 
   useEffect(() => {
-    if (!loadColourSource) return;
+    if (!sourceRequest) return;
     const controller = new AbortController();
     let loadedBitmap: ImageBitmap | undefined;
-    void loadRecolorSource(imageUrl, controller.signal)
+
+    async function loadSource() {
+      const url = sourcePath ? await resolveQuotationImageUrl(sourcePath, { fresh: true }) : imageUrl;
+      controller.signal.throwIfAborted();
+      return loadRecolorSource(url, controller.signal);
+    }
+
+    void loadSource()
       .then((nextBitmap) => {
         if (controller.signal.aborted) {
           nextBitmap.close();
@@ -142,50 +165,76 @@ export function ImageAdjustmentDialog({
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setPreviewError(error instanceof Error ? error.message : "Colour preview could not be loaded.");
+          setSource({ url: imageUrl, error: error instanceof Error ? error.message : "The source image could not be loaded." });
         }
       });
     return () => {
       controller.abort();
       loadedBitmap?.close();
     };
-  }, [imageUrl, loadColourSource]);
+  }, [imageUrl, sourcePath, sourceRequest]);
 
   useEffect(() => {
-    if (!bitmap) return;
+    if (!bitmap || !effectActive || cropMode) return;
     const request = requestAnimationFrame(() => {
       try {
-        const canvas = drawRecoloredImage(bitmap, colour, 800);
-        setProcessedPreview({ sourceUrl: imageUrl, url: canvas.toDataURL(), options: colour });
+        const canvas = drawCroppedRecoloredImage(bitmap, crop, colour, 800);
+        setProcessedPreview({ source: bitmap, url: canvas.toDataURL(), options: colour, crop });
         setPreviewError("");
       } catch {
-        setPreviewError("Colour preview could not be rendered.");
+        setPreviewError("Edited image preview could not be rendered.");
       }
     });
     return () => cancelAnimationFrame(request);
-  }, [bitmap, colour, imageUrl]);
+  }, [bitmap, colour, crop, cropMode, effectActive]);
+
+  useEffect(() => {
+    if (cropMode && !bitmap) loadingCropRef.current?.focus({ preventScroll: true });
+  }, [bitmap, cropMode]);
+
+  function requestSource() {
+    if (sourceError) setSource(undefined);
+    setSourceRequest((request) => !request || sourceError ? request + 1 : request);
+  }
 
   function updateColour(patch: Partial<RecolorOptions>) {
+    if (patch.mode && patch.mode !== "none") requestSource();
     setColour((current) => patch.mode === "none" ? defaultColour : { ...current, ...patch });
     setSaveError("");
-    if (patch.mode === "none") {
-      setSource(undefined);
-      setProcessedPreview(undefined);
-      setPreviewError("");
-    }
+    setPreviewError("");
+  }
+
+  function openCrop() {
+    requestSource();
+    setSaveError("");
+    setCropMode(true);
+  }
+
+  function closeCrop() {
+    setCropMode(false);
+    requestAnimationFrame(() => cropButtonRef.current?.focus({ preventScroll: true }));
+  }
+
+  function applyCrop(rect: CropRect) {
+    const nextCrop = isFullRect(rect) ? null : rect;
+    if (nextCrop || crop) setSettings(defaultImageDisplaySettings);
+    setCrop(nextCrop);
+    setPreviewError("");
+    closeCrop();
   }
 
   async function save() {
+    if (cropMode) return;
     if (!onSaveWithImage || !effectActive) {
       onSave(settings);
       return;
     }
-    if (!bitmap || previewError || livePreview?.options !== colour) return;
+    if (!bitmap || !canSaveImage) return;
 
     setBaking(true);
     setSaveError("");
     try {
-      const canvas = drawRecoloredImage(bitmap, colour, 2400);
+      const canvas = drawCroppedRecoloredImage(bitmap, crop, colour, 2400);
       const file = await compressProductImageCanvas(canvas, "adjusted-image.webp");
       await onSaveWithImage(settings, file);
     } catch (error) {
@@ -215,7 +264,8 @@ export function ImageAdjustmentDialog({
   }
 
   function resetAll() {
-    setSettings(defaultImageDisplaySettings);
+    setSettings(onSaveWithImage ? normalizeImageDisplaySettings(initialSettings) : defaultImageDisplaySettings);
+    setCrop(null);
     updateColour({ mode: "none" });
   }
 
@@ -245,7 +295,41 @@ export function ImageAdjustmentDialog({
           </button>
         </div>
 
-        <div className="mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        {onSaveWithImage ? (
+          <p className="mt-2 text-xs text-zinc-500">Crop and colour changes create a new image for this item.</p>
+        ) : null}
+
+        {cropMode ? (
+          bitmap ? (
+            <ImageCropOverlay
+              bitmap={bitmap}
+              cellAspect={frameWidth / frameHeight}
+              initialRect={crop}
+              onApply={applyCrop}
+              onCancel={closeCrop}
+            />
+          ) : (
+            <div className="mt-4 space-y-3">
+              {!sourceError ? <p role="status" className="text-xs text-zinc-500">Loading source image…</p> : null}
+              <button
+                ref={loadingCropRef}
+                type="button"
+                onClick={closeCrop}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeCrop();
+                }}
+                className="h-9 rounded-md border border-zinc-200 px-3 text-xs font-semibold text-zinc-600"
+              >
+                Cancel crop
+              </button>
+            </div>
+          )
+        ) : null}
+
+        <div className={cropMode ? "hidden" : "mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"}>
           <div className="min-w-0 rounded-md border border-zinc-200 bg-zinc-50 p-4 lg:sticky lg:top-0">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -424,6 +508,19 @@ export function ImageAdjustmentDialog({
               </button>
             </div>
             {onSaveWithImage ? (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                <span className="text-xs font-semibold uppercase text-zinc-500">Crop</span>
+                <button
+                  ref={cropButtonRef}
+                  type="button"
+                  onClick={openCrop}
+                  className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs font-semibold text-zinc-700 hover:border-zinc-300"
+                >
+                  {crop ? "Edit crop" : "Crop"}
+                </button>
+              </div>
+            ) : null}
+            {onSaveWithImage ? (
               <details open className="space-y-3 rounded-md border border-zinc-200 bg-zinc-50 p-3">
                 <summary className="cursor-pointer text-xs font-semibold uppercase text-zinc-500">Colour</summary>
                 <div className="grid grid-cols-3 gap-1">
@@ -469,19 +566,18 @@ export function ImageAdjustmentDialog({
                     <Slider label="Contrast" min={-50} max={50} value={colour.contrast} onChange={(contrast) => updateColour({ contrast })} />
                   </>
                 ) : null}
-                <p className="text-xs text-zinc-500">Colour changes create a new image for this item.</p>
-                {effectActive && !previewError && !livePreview ? (
-                  <p role="status" className="text-xs text-zinc-500">Loading colour preview…</p>
+                {effectActive && !sourceError && !previewError && !livePreview ? (
+                  <p role="status" className="text-xs text-zinc-500">Loading edited preview…</p>
                 ) : null}
               </details>
             ) : null}
           </fieldset>
         </div>
 
-        {saveError || (effectActive && previewError) ? (
-          <p role="alert" className="mt-4 text-xs text-red-700">{saveError || previewError}</p>
+        {saveError || ((cropMode || effectActive) && sourceError) || (effectActive && previewError) ? (
+          <p role="alert" className="mt-4 text-xs text-red-700">{saveError || sourceError || previewError}</p>
         ) : null}
-        <div className="mt-5 flex items-center justify-between gap-3">
+        <div className={cropMode ? "hidden" : "mt-5 flex items-center justify-between gap-3"}>
           <button
             type="button"
             onClick={resetAll}
@@ -502,7 +598,7 @@ export function ImageAdjustmentDialog({
             <button
               type="button"
               onClick={() => void save()}
-              disabled={busy || (effectActive && (Boolean(previewError) || livePreview?.options !== colour))}
+              disabled={busy || (effectActive && !canSaveImage)}
               className="h-9 rounded-md bg-emerald-900 px-3 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:bg-zinc-300"
             >
               {busy ? "Saving..." : "Save"}
