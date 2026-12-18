@@ -8,6 +8,7 @@ import {
   type ImageDisplaySettings,
 } from "@/components/images/image-adjustment-dialog";
 import { QuotationImageFrame } from "@/components/quotations/quotation-image-frame";
+import { QuotationImageCellEditor } from "@/components/quotations/quotation-image-cell-editor";
 import {
   markQuotationImagePathFailed,
   resolveQuotationImageUrl,
@@ -75,16 +76,24 @@ export function QuotationImageCellBase({
   const cellRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const openImageTimer = useRef<number | undefined>(undefined);
   const [previewUrl, setPreviewUrl] = useState("");
   const [currentImageSettings, setCurrentImageSettings] = useState<ImageDisplaySettings>(
     normalizeImageDisplaySettings(imageSettings),
   );
   const [frameSize, setFrameSize] = useState({ width: 180, height: 132 });
   const [isAdjusting, setIsAdjusting] = useState(false);
+  const [editingImageValue, setEditingImageValue] = useState<string | null>(null);
   const [isSelected, setIsSelected] = useState(false);
   const [localError, setLocalError] = useState("");
   const [settingsStatus, setSettingsStatus] = useState<UploadStatus>("idle");
   const imageValue = value || "";
+  const savingSettings = settingsStatus === "uploading";
+  const canMoveImage = canEdit && Boolean(previewUrl && imageValue && onAdjustSave);
+  const isEditingInCell = canMoveImage && editingImageValue === imageValue;
+  const moveDisabled = Boolean(uploading || isAdjusting || savingSettings || isEditingInCell);
+
+  useEffect(() => () => window.clearTimeout(openImageTimer.current), [previewUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,21 +142,53 @@ export function QuotationImageCellBase({
     observer.observe(frameElement);
 
     return () => observer.disconnect();
-  }, []);
+  }, [isEditingInCell, previewUrl]);
+
+  function startInCellEdit() {
+    window.clearTimeout(openImageTimer.current);
+    if (!canMoveImage || moveDisabled) return;
+    setLocalError("");
+    setEditingImageValue(imageValue);
+  }
+
+  function stopInCellEdit() {
+    window.clearTimeout(openImageTimer.current);
+    setEditingImageValue(null);
+    setLocalError("");
+  }
+
+  function focusCellAfterEdit() {
+    if (cellRef.current?.contains(document.activeElement)) {
+      cellRef.current.focus({ preventScroll: true });
+    }
+  }
+
+  function handleImageClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.detail === 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    // Wait for a possible second click before opening the editable image in a new tab.
+    event.preventDefault();
+    window.clearTimeout(openImageTimer.current);
+    if (event.detail === 1) {
+      openImageTimer.current = window.setTimeout(() => {
+        window.open(previewUrl, "_blank", "noopener,noreferrer");
+      }, 500);
+    }
+  }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || !onFileSelected) return;
 
-    setLocalError("");
+    stopInCellEdit();
     await onFileSelected(file);
   }
 
   async function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
-    if (!canEdit || uploading || isAdjusting || !onFileSelected) return;
+    if (!canEdit || uploading || savingSettings || isAdjusting || !onFileSelected) return;
 
     event.preventDefault();
+    stopInCellEdit();
     const file = clipboardImageFile(event);
 
     if (!file) {
@@ -155,7 +196,6 @@ export function QuotationImageCellBase({
       return;
     }
 
-    setLocalError("");
     await onFileSelected(file);
   }
 
@@ -172,6 +212,10 @@ export function QuotationImageCellBase({
         await onAdjustSave(settings);
       }
       setCurrentImageSettings(settings);
+      if (isEditingInCell) {
+        stopInCellEdit();
+        focusCellAfterEdit();
+      }
       setIsAdjusting(false);
       setSettingsStatus("idle");
     } catch (error) {
@@ -220,6 +264,7 @@ export function QuotationImageCellBase({
     if (!imageValue) return;
 
     markQuotationImagePathFailed(imageValue);
+    setEditingImageValue(null);
     setPreviewUrl("");
     setLocalError("Image could not be loaded.");
   }
@@ -236,11 +281,29 @@ export function QuotationImageCellBase({
       data-quotation-image-cell
       aria-label={fieldLabel ?? (canEdit ? "Quotation image cell. Paste image or upload." : "Quotation image cell")}
     >
-      {previewUrl ? (
+      {isEditingInCell ? (
+        <QuotationImageCellEditor
+          key={imageValue}
+          className={boxClassName}
+          error={effectiveError}
+          imageUrl={previewUrl}
+          initialSettings={currentImageSettings}
+          onCancel={() => {
+            stopInCellEdit();
+            focusCellAfterEdit();
+          }}
+          onImageError={handleImageError}
+          onSave={handleAdjustSave}
+          saving={savingSettings}
+          style={boxStyle}
+        />
+      ) : previewUrl ? (
         <a
           href={previewUrl}
           target="_blank"
           rel="noreferrer"
+          onClick={canMoveImage && !moveDisabled ? handleImageClick : undefined}
+          onDoubleClick={canMoveImage && !moveDisabled ? startInCellEdit : undefined}
           className={`${boxClassName} ${selectedClassName}`}
           style={boxStyle}
           data-quotation-image-box
@@ -278,16 +341,22 @@ export function QuotationImageCellBase({
           <div className={resolvedControlsClassName} data-quotation-image-controls>
             <button
               type="button"
-              onClick={() => inputRef.current?.click()}
-              disabled={uploading}
+              onClick={() => {
+                stopInCellEdit();
+                inputRef.current?.click();
+              }}
+              disabled={uploading || savingSettings}
               className="text-[10px] font-semibold text-emerald-900 transition hover:text-emerald-800 disabled:text-zinc-400"
             >
               {uploading ? "Uploading..." : imageValue ? "Replace" : "Upload"}
             </button>
             <button
               type="button"
-              onClick={() => cellRef.current?.focus()}
-              disabled={uploading}
+              onClick={() => {
+                stopInCellEdit();
+                cellRef.current?.focus();
+              }}
+              disabled={uploading || savingSettings}
               className="text-[10px] font-semibold text-zinc-600 transition hover:text-zinc-950 disabled:text-zinc-400"
             >
               Paste
@@ -295,18 +364,34 @@ export function QuotationImageCellBase({
             {previewUrl ? (
               <button
                 type="button"
-                onClick={() => setIsAdjusting(true)}
-                disabled={uploading || settingsStatus === "uploading"}
+                onClick={() => {
+                  stopInCellEdit();
+                  setIsAdjusting(true);
+                }}
+                disabled={uploading || savingSettings}
                 className="text-[10px] font-semibold text-zinc-600 transition hover:text-zinc-950 disabled:text-zinc-400"
               >
                 Adjust
               </button>
             ) : null}
+            {canMoveImage ? (
+              <button
+                type="button"
+                onClick={startInCellEdit}
+                disabled={moveDisabled}
+                className="text-[10px] font-semibold text-zinc-600 transition hover:text-zinc-950 disabled:text-zinc-400"
+              >
+                Move
+              </button>
+            ) : null}
             {imageValue && onClear ? (
               <button
                 type="button"
-                onClick={onClear}
-                disabled={uploading}
+                onClick={() => {
+                  stopInCellEdit();
+                  onClear();
+                }}
+                disabled={uploading || savingSettings}
                 className="text-[10px] font-semibold text-zinc-500 transition hover:text-red-700 disabled:text-zinc-400"
               >
                 Remove
@@ -316,7 +401,7 @@ export function QuotationImageCellBase({
         </>
       ) : null}
 
-      {effectiveError ? (
+      {effectiveError && !isEditingInCell ? (
         <span className="max-w-[180px] text-center text-[10px] leading-4 text-red-700">
           {effectiveError}
         </span>
