@@ -68,7 +68,7 @@ export function QuotationImageCellBase({
   imageSettings?: Partial<ImageDisplaySettings> | null;
   onAdjustSave?: (settings: ImageDisplaySettings) => Promise<void> | void;
   onClear?: () => void;
-  onFileSelected?: (file: File) => Promise<void> | void;
+  onFileSelected?: (file: File, settings?: ImageDisplaySettings) => Promise<void> | void;
   uploading?: boolean;
   value: string | null;
 }) {
@@ -145,7 +145,7 @@ export function QuotationImageCellBase({
   }
 
   async function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
-    if (!canEdit || uploading || !onFileSelected) return;
+    if (!canEdit || uploading || isAdjusting || !onFileSelected) return;
 
     event.preventDefault();
     const file = clipboardImageFile(event);
@@ -159,22 +159,27 @@ export function QuotationImageCellBase({
     await onFileSelected(file);
   }
 
-  async function handleAdjustSave(settings: ImageDisplaySettings) {
+  async function handleAdjustSave(settings: ImageDisplaySettings, editedFile?: File) {
     if (!onAdjustSave) return;
 
     setSettingsStatus("uploading");
     setLocalError("");
 
     try {
-      await onAdjustSave(settings);
+      if (editedFile && onFileSelected) {
+        await onFileSelected(editedFile, settings);
+      } else {
+        await onAdjustSave(settings);
+      }
       setCurrentImageSettings(settings);
       setIsAdjusting(false);
       setSettingsStatus("idle");
     } catch (error) {
+      setSettingsStatus("failed");
+      if (editedFile) throw error;
       setLocalError(
         error instanceof Error ? error.message : "Image settings could not be saved.",
       );
-      setSettingsStatus("failed");
     }
   }
 
@@ -189,6 +194,7 @@ export function QuotationImageCellBase({
   function handleCellMouseDown(event: MouseEvent<HTMLDivElement>) {
     if (
       !canEdit ||
+      isAdjusting ||
       event.target instanceof HTMLButtonElement ||
       event.target instanceof HTMLInputElement
     ) {
@@ -290,7 +296,7 @@ export function QuotationImageCellBase({
               <button
                 type="button"
                 onClick={() => setIsAdjusting(true)}
-                disabled={settingsStatus === "uploading"}
+                disabled={uploading || settingsStatus === "uploading"}
                 className="text-[10px] font-semibold text-zinc-600 transition hover:text-zinc-950 disabled:text-zinc-400"
               >
                 Adjust
@@ -322,6 +328,7 @@ export function QuotationImageCellBase({
           initialSettings={currentImageSettings}
           onCancel={() => setIsAdjusting(false)}
           onSave={handleAdjustSave}
+          onSaveWithImage={onAdjustSave && onFileSelected ? handleAdjustSave : undefined}
           previewFrameHeight={frameSize.height}
           previewFrameWidth={frameSize.width}
           saving={settingsStatus === "uploading"}

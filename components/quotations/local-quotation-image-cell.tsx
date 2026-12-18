@@ -61,19 +61,21 @@ export function LocalQuotationImageCell({
   );
   const value = item[field] ?? null;
 
-  async function handleFileSelected(file: File) {
+  async function handleFileSelected(file: File, settings?: ImageDisplaySettings) {
     setStatus("uploading");
     setErrorMessage("");
 
     try {
       const upload = await uploadQuotationItemImage({ file, itemId: item.id, quotationId });
       updateItem({
+        ...(settings ? updateItemImageSettings(item, field, settings) : {}),
         [field]: normalizeStoredImagePath(upload.bucket, upload.path),
       } as Partial<LocalQuotationItem>);
       setStatus("idle");
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Image upload failed.");
       setStatus("failed");
+      if (settings) throw error;
+      setErrorMessage(error instanceof Error ? error.message : "Image upload failed.");
     }
   }
 
@@ -158,13 +160,16 @@ export function LocalQuotationCustomPrintableImageCell({
   const [status, setStatus] = useState<"idle" | "uploading" | "failed">("idle");
   const value = customPrintableImageValue(item, columnId);
 
-  async function handleFileSelected(file: File) {
+  async function handleFileSelected(file: File, settings?: ImageDisplaySettings) {
     setStatus("uploading");
     setErrorMessage("");
 
     try {
       const upload = await uploadQuotationItemImage({ file, itemId: item.id, quotationId });
-      const cellLayout = (item.cell_layout as LocalCellLayout | null | undefined) ?? {};
+      const layout = settings
+        ? updateCustomPrintableImageSettings(item, columnId, settings).cell_layout
+        : item.cell_layout;
+      const cellLayout = (layout as LocalCellLayout | null | undefined) ?? {};
       const customPrintableColumnValues = cellLayout.customPrintableColumnValues ?? {};
       updateItem({
         cell_layout: {
@@ -177,8 +182,9 @@ export function LocalQuotationCustomPrintableImageCell({
       });
       setStatus("idle");
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Image upload failed.");
       setStatus("failed");
+      if (settings) throw error;
+      setErrorMessage(error instanceof Error ? error.message : "Image upload failed.");
     }
   }
 
