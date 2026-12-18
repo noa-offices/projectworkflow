@@ -10,6 +10,7 @@ import {
 import { QuotationImageFrame } from "@/components/quotations/quotation-image-frame";
 import { QuotationImageCellEditor } from "@/components/quotations/quotation-image-cell-editor";
 import {
+  isDirectImageUrl,
   markQuotationImagePathFailed,
   resolveQuotationImageUrl,
 } from "@/lib/quotation-image-path";
@@ -76,8 +77,8 @@ export function QuotationImageCellBase({
   const cellRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const openImageTimer = useRef<number | undefined>(undefined);
-  const [previewUrl, setPreviewUrl] = useState("");
+  const imageLoad = useRef<{ path: string; retried: boolean; refreshing: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ path: string; url: string } | null>(null);
   const [currentImageSettings, setCurrentImageSettings] = useState<ImageDisplaySettings>(
     normalizeImageDisplaySettings(imageSettings),
   );
@@ -88,39 +89,33 @@ export function QuotationImageCellBase({
   const [localError, setLocalError] = useState("");
   const [settingsStatus, setSettingsStatus] = useState<UploadStatus>("idle");
   const imageValue = value || "";
+  const previewUrl = preview?.path === imageValue ? preview.url : "";
   const savingSettings = settingsStatus === "uploading";
   const canMoveImage = canEdit && Boolean(previewUrl && imageValue && onAdjustSave);
   const isEditingInCell = canMoveImage && editingImageValue === imageValue;
   const moveDisabled = Boolean(uploading || isAdjusting || savingSettings || isEditingInCell);
 
-  useEffect(() => () => window.clearTimeout(openImageTimer.current), [previewUrl]);
-
   useEffect(() => {
-    let cancelled = false;
-
-    if (!imageValue) {
-      window.queueMicrotask(() => {
-        if (!cancelled) setPreviewUrl("");
-      });
-      return;
-    }
+    if (!imageValue) return;
+    const load = { path: imageValue, retried: false, refreshing: false };
+    imageLoad.current = load;
 
     void resolveQuotationImageUrl(imageValue)
       .then((url) => {
-        if (!cancelled) {
-          setPreviewUrl(url);
+        if (imageLoad.current === load) {
+          setPreview({ path: imageValue, url });
           setLocalError("");
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          setPreviewUrl("");
+        if (imageLoad.current === load) {
+          setPreview(null);
           setLocalError(error instanceof Error ? error.message : "Image could not be loaded.");
         }
       });
 
     return () => {
-      cancelled = true;
+      imageLoad.current = null;
     };
   }, [imageValue]);
 
@@ -142,17 +137,15 @@ export function QuotationImageCellBase({
     observer.observe(frameElement);
 
     return () => observer.disconnect();
-  }, [isEditingInCell, previewUrl]);
+  }, [canEdit, isEditingInCell, previewUrl]);
 
   function startInCellEdit() {
-    window.clearTimeout(openImageTimer.current);
     if (!canMoveImage || moveDisabled) return;
     setLocalError("");
     setEditingImageValue(imageValue);
   }
 
   function stopInCellEdit() {
-    window.clearTimeout(openImageTimer.current);
     setEditingImageValue(null);
     setLocalError("");
   }
@@ -163,16 +156,17 @@ export function QuotationImageCellBase({
     }
   }
 
-  function handleImageClick(event: MouseEvent<HTMLAnchorElement>) {
-    if (event.detail === 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    // Wait for a possible second click before opening the editable image in a new tab.
-    event.preventDefault();
-    window.clearTimeout(openImageTimer.current);
-    if (event.detail === 1) {
-      openImageTimer.current = window.setTimeout(() => {
-        window.open(previewUrl, "_blank", "noopener,noreferrer");
-      }, 500);
-    }
+  async function openReadOnlyImage() {
+    // Open during the click so a slow signing request does not lose popup permission.
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) return;
+    tab.opener = null;
+    const link = tab.document.createElement("a");
+    link.rel = "noreferrer";
+    const url = await resolveQuotationImageUrl(imageValue, { fresh: true }).catch(() => previewUrl);
+    if (tab.closed) return;
+    link.href = new URL(url, window.location.href).href;
+    link.click();
   }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -261,13 +255,39 @@ export function QuotationImageCellBase({
     controlsClassName ?? "flex flex-wrap items-center justify-center gap-2";
 
   function handleImageError() {
-    if (!imageValue) return;
+    const load = imageLoad.current;
+    if (load?.path !== imageValue || load.refreshing) return;
 
-    markQuotationImagePathFailed(imageValue);
-    setEditingImageValue(null);
-    setPreviewUrl("");
-    setLocalError("Image could not be loaded.");
+    function fail() {
+      if (imageLoad.current !== load) return;
+      markQuotationImagePathFailed(imageValue);
+      setEditingImageValue(null);
+      setPreview(null);
+      setLocalError("Image could not be loaded.");
+    }
+
+    if (load.retried || isDirectImageUrl(imageValue)) return fail();
+    load.retried = true;
+    load.refreshing = true;
+    void resolveQuotationImageUrl(imageValue, { fresh: true }).then((url) => {
+      if (imageLoad.current !== load) return;
+      load.refreshing = false;
+      if (url === previewUrl) return fail();
+      setPreview({ path: imageValue, url });
+    }, fail);
   }
+
+  const picture = (
+    <span ref={frameRef} className="absolute inset-0 h-full w-full overflow-hidden">
+      <QuotationImageFrame
+        alt="Quotation item"
+        className="h-full w-full overflow-hidden"
+        imageUrl={previewUrl}
+        onImageError={handleImageError}
+        settings={currentImageSettings}
+      />
+    </span>
+  );
 
   return (
     <div
@@ -298,26 +318,28 @@ export function QuotationImageCellBase({
           style={boxStyle}
         />
       ) : previewUrl ? (
-        <a
-          href={previewUrl}
-          target="_blank"
-          rel="noreferrer"
-          onClick={canMoveImage && !moveDisabled ? handleImageClick : undefined}
-          onDoubleClick={canMoveImage && !moveDisabled ? startInCellEdit : undefined}
-          className={`${boxClassName} ${selectedClassName}`}
-          style={boxStyle}
-          data-quotation-image-box
-        >
-          <span ref={frameRef} className="absolute inset-0 h-full w-full overflow-hidden">
-            <QuotationImageFrame
-              alt="Quotation item"
-              className="h-full w-full overflow-hidden"
-              imageUrl={previewUrl}
-              onImageError={handleImageError}
-              settings={currentImageSettings}
-            />
-          </span>
-        </a>
+        canEdit ? (
+          <div
+            onDoubleClick={canMoveImage && !moveDisabled ? startInCellEdit : undefined}
+            className={`${boxClassName} ${selectedClassName} cursor-default`}
+            style={boxStyle}
+            data-quotation-image-box
+          >
+            {picture}
+          </div>
+        ) : (
+          <button
+            type="button"
+            role="link"
+            aria-label="Open quotation image in a new tab"
+            onClick={() => void openReadOnlyImage()}
+            className={`${boxClassName} ${selectedClassName} cursor-pointer`}
+            style={boxStyle}
+            data-quotation-image-box
+          >
+            {picture}
+          </button>
+        )
       ) : (
         <span
           ref={frameRef}
