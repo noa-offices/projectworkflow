@@ -19,9 +19,9 @@ import { requireActiveUser } from "@/lib/auth";
 import { defaultCurrency, normalizeCurrency, supportedCurrencies } from "@/lib/currencies";
 import {
   formatQuotationDisplayNo,
-  quotationOptionLabel,
   quotationRootBaseNo,
 } from "@/lib/quotation-options";
+import { quotationBranchTokens, quotationOptionDisplayLabel, quotationOptionDisplayRoot } from "@/lib/quotations/option-display-label";
 import {
   quotationStatusBadgeClassName,
   quotationStatusLabel,
@@ -288,27 +288,10 @@ function StatusBadge({
   );
 }
 
-function quotationOptionDisplayLabel(quotationNo: string | null | undefined, optionNo: number | null | undefined) {
-  const lastOption = quotationBranchTokens(quotationNo).filter((token) => token.type === "OPT").at(-1);
-  if (lastOption) return `Option ${lastOption.sequence}`;
-
-  if ((optionNo ?? 1) > 1) {
-    return `Option ${Math.max((optionNo ?? 1) - 1, 1)}`;
-  }
-
-  return quotationOptionLabel(optionNo);
-}
-
-function OptionBadge({
-  optionNo,
-  quotationNo,
-}: {
-  optionNo: number;
-  quotationNo: string | null;
-}) {
+function OptionBadge({ label }: { label: string }) {
   return (
     <span className="inline-flex rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-semibold text-zinc-700">
-      {quotationOptionDisplayLabel(quotationNo, optionNo)}
+      {label}
     </span>
   );
 }
@@ -1030,7 +1013,7 @@ export default async function QuotationDetailPage({
     notFound();
   }
   const safeProjectId = validUuidOrNull(quotation.project_id);
-  const rootBaseNo = quotationRootBaseNo(quotation.quotation_no);
+  const rootBaseNo = quotationOptionDisplayRoot(quotation.quotation_no);
   const { data: folderQuotations, error: folderQuotationsError } = safeProjectId
     ? await supabase
         .from("quotations")
@@ -1092,15 +1075,6 @@ export default async function QuotationDetailPage({
         .single<Project>()
     : { data: null };
 
-  const { data: projectQuotations, error: projectQuotationsError } = safeProjectId
-    ? await supabase
-        .from("quotations")
-        .select("id,quotation_no,option_no")
-        .eq("project_id", safeProjectId)
-        .eq("is_active", true)
-        .returns<Array<{ id: string; quotation_no: string | null; option_no: number }>>()
-    : { data: [], error: null };
-
   const { data: copyDestinationQuotations, error: copyDestinationQuotationsError } = await supabase
     .from("quotations")
     .select("id,client_id,project_id,quotation_no,title,quotation_date,status,is_active")
@@ -1140,7 +1114,6 @@ export default async function QuotationDetailPage({
 
   if (clientsError) console.error("QUOTATION CLIENTS LIST ERROR", clientsError.message);
   if (itemsError) console.error("QUOTATION ITEMS LIST ERROR", itemsError.message);
-  if (projectQuotationsError) console.error("PROJECT QUOTATIONS OPTION LIST ERROR", projectQuotationsError.message);
   if (folderQuotationsError) console.error("QUOTATION FOLDER LIST ERROR", folderQuotationsError.message);
   if (copyDestinationQuotationsError) console.error("COPY DESTINATION QUOTATIONS LIST ERROR", copyDestinationQuotationsError.message);
   if (quotationEventsError) console.error("QUOTATION ACTIVITY LOG ERROR", quotationEventsError.message);
@@ -1151,27 +1124,8 @@ export default async function QuotationDetailPage({
     project,
     quotation,
   });
-  const optionCountCandidates = projectQuotations?.length
-    ? projectQuotations
-    : (folderQuotations ?? []).map((candidate) => ({
-        id: candidate.id,
-        option_no: candidate.option_no,
-        quotation_no: candidate.quotation_no,
-      }));
-  const optionCountForRootBase = rootBaseNo
-    ? Math.max(
-        1,
-        ...optionCountCandidates
-          .filter((candidate) => quotationRootBaseNo(candidate.quotation_no) === rootBaseNo)
-          .map((candidate) => candidate.option_no ?? 1),
-      )
-    : 1;
-  const showOptionNumber = optionCountForRootBase > 1;
-  const displayQuotationNo = formatQuotationDisplayNo({
-    optionNo: quotation.option_no,
-    quotationNo: quotation.quotation_no,
-    showOptionNumber,
-  });
+  const optionDisplay = quotationOptionDisplayLabel(quotation, folderQuotationList);
+  const displayQuotationNo = formatQuotationDisplayNo({ quotationNo: quotation.quotation_no });
   const quotationFolderNo = quotationFolderNumberFromQuotationNumber(quotation.quotation_no);
   const derivedOpportunityNo = opportunityNumberFromQuotationNumber(quotation.quotation_no);
   const folderDisplayNo = quotationFolderNo ?? "Not prepared";
@@ -1376,7 +1330,7 @@ export default async function QuotationDetailPage({
                   </h1>
                   {variationLink ? <p className="mt-1 text-sm font-medium text-violet-800">{variationLine(variationLink)}</p> : null}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {showOptionNumber ? <OptionBadge optionNo={quotation.option_no} quotationNo={quotation.quotation_no} /> : null}
+                    {optionDisplay.folderHasOptions ? <OptionBadge label={optionDisplay.label} /> : null}
                     <StatusBadge folderOrderNo={folderOrderNo} quotation={quotation} />
                     <LocalDraftLink quotationId={quotation.id} showLink={false} />
                   </div>
@@ -1411,6 +1365,7 @@ export default async function QuotationDetailPage({
                       <ExportExcelButton quotationId={quotation.id} />
                       <DocumentSetupDialog
                         clientId={quotation.client_id}
+                        displayLabel={optionDisplay.folderHasOptions ? optionDisplay.label : undefined}
                         hasProject={resolvedDocumentSetup.header.hasConfirmedProject}
                         projectId={safeProjectId}
                         quotationId={quotation.id}
@@ -1712,12 +1667,7 @@ export default async function QuotationDetailPage({
                 <div className="mt-4 grid gap-3">
                   {activeFolderQuotations.map((folderQuotation) => {
                     const isCurrentFolderQuotation = folderQuotation.id === quotation.id;
-                    const tokens = quotationBranchTokens(folderQuotation.quotation_no);
-                    const folderTypeLabel = tokens.length
-                      ? tokens.map((token) => token.type === "OPT" ? `Option ${token.sequence}` : token.type === "V" ? `Variation ${token.sequence}` : `Revision ${token.sequence}`).join(" / ")
-                      : (folderQuotation.option_no ?? 1) > 1
-                        ? `Option ${Math.max((folderQuotation.option_no ?? 1) - 1, 1)}`
-                        : "Original";
+                    const { label: folderTypeLabel } = quotationOptionDisplayLabel(folderQuotation, folderQuotationList);
                     const cardReturnTo = `/quotations/${folderQuotation.id}`;
                     const archiveDisabledReason = activeFolderQuotationCount <= 1
                       ? "Keep at least one active quotation in this folder."
@@ -1908,12 +1858,7 @@ export default async function QuotationDetailPage({
                     <div className="mt-4 grid gap-3">
                       {archivedFolderQuotations.map((folderQuotation) => {
                         const isCurrentFolderQuotation = folderQuotation.id === quotation.id;
-                        const tokens = quotationBranchTokens(folderQuotation.quotation_no);
-                        const folderTypeLabel = tokens.length
-                          ? tokens.map((token) => token.type === "OPT" ? `Option ${token.sequence}` : token.type === "V" ? `Variation ${token.sequence}` : `Revision ${token.sequence}`).join(" / ")
-                          : (folderQuotation.option_no ?? 1) > 1
-                            ? `Option ${Math.max((folderQuotation.option_no ?? 1) - 1, 1)}`
-                            : "Original";
+                        const { label: folderTypeLabel } = quotationOptionDisplayLabel(folderQuotation, folderQuotationList);
                         const cardReturnTo = `/quotations/${folderQuotation.id}`;
                         const deleteReturnTo = currentQuotationArchived ? cardReturnTo : `/quotations/${quotation.id}`;
                         return (
@@ -2223,12 +2168,6 @@ export default async function QuotationDetailPage({
         </div>
     </ErpAppShell>
   );
-}
-
-function quotationBranchTokens(quotationNo: string | null | undefined) {
-  return Array.from(quotationNo?.trim().matchAll(/-(R|OPT|V)(\d+)/gi) ?? [])
-    .map((match) => ({ type: match[1].toUpperCase() as "R" | "OPT" | "V", sequence: Number(match[2]) }))
-    .filter((token) => Number.isFinite(token.sequence));
 }
 
 function isArchivedFolderQuotation(quotation: Pick<FolderQuotation, "is_active" | "status">) {

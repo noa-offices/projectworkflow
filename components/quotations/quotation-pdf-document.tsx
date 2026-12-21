@@ -48,6 +48,7 @@ export type Quotation = {
   client_id: string;
   project_id: string | null;
   quotation_no: string | null;
+  option_no?: number | null;
   revision_no: number;
   title: string;
   quotation_date: string;
@@ -185,6 +186,7 @@ export type QuotationPdfDocumentData = {
   mainSectionTotals: Map<string, number>;
   specifiedImageUrlByItemId: Map<string, string | null>;
   metadataSettings: ReturnType<typeof specificationMetadataSettings>;
+  optionLabel?: string | null;
   visibleColumnKeys: Set<string>;
 };
 
@@ -940,9 +942,11 @@ function rowUnits(row: ItemPageRow, visibleColumnKeys: Set<string>, settings: Qu
   }
 }
 
-function pageCapacity(page: Extract<QuotationPdfPageModel, { type: "items" }>, settings: QuotationPdfSettings) {
+function pageCapacity(page: Extract<QuotationPdfPageModel, { type: "items" }>, settings: QuotationPdfSettings, optionLabel?: string | null) {
   const layout = quotationPdfLayoutMetrics(settings);
-  return page.showFullHeader ? layout.firstItemsPageCapacity : layout.continuationItemsPageCapacity;
+  const capacity = page.showFullHeader ? layout.firstItemsPageCapacity : layout.continuationItemsPageCapacity;
+  // Reserve room for the option line in either header, including a wrapped option/revision label.
+  return optionLabel ? capacity - 1 : capacity;
 }
 
 export function buildQuotationPdfPages(
@@ -983,7 +987,7 @@ export function buildQuotationPdfPages(
 
   const ensureSpace = (unitsNeeded: number, continuationRows: ItemPageRow[] = []) => {
     const page = ensureItemPage();
-    if (page.rows.length > 0 && page.rows.reduce((total, row) => total + rowUnits(row, data.visibleColumnKeys, settings), 0) + unitsNeeded > pageCapacity(page, settings)) {
+    if (page.rows.length > 0 && page.rows.reduce((total, row) => total + rowUnits(row, data.visibleColumnKeys, settings), 0) + unitsNeeded > pageCapacity(page, settings, data.optionLabel)) {
       currentPage = startItemsPage();
       continuationRows.forEach((row) => currentPage.type === "items" && currentPage.rows.push(row));
     }
@@ -1036,7 +1040,8 @@ export function buildQuotationPdfPages(
       : null;
     const activePage = ensureItemPage();
     const usedUnits = activePage.rows.reduce((total, row) => total + rowUnits(row, data.visibleColumnKeys, settings), 0);
-    const availableUnits = pageCapacity(activePage, settings) - usedUnits;
+    const sectionCapacity = pageCapacity(activePage, settings, data.optionLabel);
+    const availableUnits = sectionCapacity - usedUnits;
     const visibleIntroRowsForCurrentPage = (parentMainSection && !emittedMainSectionIds.has(parentMainSection.id))
       ? baseSectionIntroRows
       : baseSectionIntroRows.filter((row) => row.type !== "main_section_heading");
@@ -1052,7 +1057,7 @@ export function buildQuotationPdfPages(
     const introUnitTotal = visibleIntroRowsForCurrentPage.reduce((total, row) => total + rowUnits(row, data.visibleColumnKeys, settings), 0)
       + (firstItemRow ? rowUnits(firstItemRow, data.visibleColumnKeys, settings) : 0);
 
-    if (settings.keepSectionTogether && sectionUnitTotal <= pageCapacity(activePage, settings) && sectionUnitTotal > availableUnits && activePage.rows.length > 0) {
+    if (settings.keepSectionTogether && sectionUnitTotal <= sectionCapacity && sectionUnitTotal > availableUnits && activePage.rows.length > 0) {
       currentPage = startItemsPage();
     }
     if (sectionItems[0] && manualBreaks.has(sectionItems[0].id) && ensureItemPage().rows.length > 0) {
@@ -1192,6 +1197,7 @@ function QuotationFirstPageHeader({
   companyProfile,
   documentSetup,
   hasLogo,
+  optionLabel,
   project,
   quotation,
 }: {
@@ -1199,6 +1205,7 @@ function QuotationFirstPageHeader({
   companyProfile: CompanyProfile;
   documentSetup: ResolvedDocumentSetup;
   hasLogo: boolean;
+  optionLabel?: string | null;
   project: Project | null;
   quotation: Quotation;
 }) {
@@ -1229,6 +1236,7 @@ function QuotationFirstPageHeader({
           <div className="min-w-0 justify-self-end text-right">
             <dl className="grid w-full max-w-[230px] justify-self-end grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
               <MetaLine label="Ref No." value={quotation.quotation_no ?? "Draft"} />
+              {optionLabel ? <MetaLine label="Option" value={optionLabel} /> : null}
               <MetaLine label="Date" value={quotation.quotation_date} />
               {quotation.revision_no ? <MetaLine label="Revision" value={revisionLabel(quotation)} /> : null}
             </dl>
@@ -1262,11 +1270,13 @@ function QuotationFirstPageHeader({
 function QuotationContinuationHeader({
   companyProfile,
   documentSetup,
+  optionLabel,
   project,
   quotation,
 }: {
   companyProfile: CompanyProfile;
   documentSetup: ResolvedDocumentSetup;
+  optionLabel?: string | null;
   project: Project | null;
   quotation: Quotation;
 }) {
@@ -1281,6 +1291,7 @@ function QuotationContinuationHeader({
         </div>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-right">
           <MetaLine label="Ref No." value={quotation.quotation_no ?? "Draft"} />
+          {optionLabel ? <MetaLine label="Option" value={optionLabel} /> : null}
           <MetaLine label="Date" value={quotation.quotation_date} />
         </dl>
       </div>
@@ -1632,6 +1643,7 @@ export function QuotationPdfDocument({
                     companyProfile={data.companyProfile}
                     documentSetup={data.documentSetup}
                     hasLogo={data.hasLogo}
+                    optionLabel={data.optionLabel}
                     project={data.project}
                     quotation={data.quotation}
                   />
@@ -1639,6 +1651,7 @@ export function QuotationPdfDocument({
                   <QuotationContinuationHeader
                     companyProfile={data.companyProfile}
                     documentSetup={data.documentSetup}
+                    optionLabel={data.optionLabel}
                     project={data.project}
                     quotation={data.quotation}
                   />
@@ -1653,6 +1666,7 @@ export function QuotationPdfDocument({
                 <QuotationContinuationHeader
                   companyProfile={data.companyProfile}
                   documentSetup={data.documentSetup}
+                  optionLabel={data.optionLabel}
                   project={data.project}
                   quotation={data.quotation}
                 />

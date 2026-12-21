@@ -6,7 +6,8 @@ import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
 import { loadProjectQuotationDependencyCounts } from "@/lib/clients/project-dependencies";
 import { requireActiveUser } from "@/lib/auth";
-import { formatQuotationDisplayNo, quotationRootBaseNo } from "@/lib/quotation-options";
+import { formatQuotationDisplayNo } from "@/lib/quotation-options";
+import { quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import {
   quotationStatusBadgeClassName,
   quotationStatusLabel,
@@ -649,17 +650,6 @@ export default async function ClientsPage({ searchParams }: ClientsPageProps) {
     projectQuotations.push(quotation);
     quotationsByProject.set(quotation.project_id, projectQuotations);
   }
-  const optionCountByProjectRoot = new Map<string, number>();
-  for (const quotation of activeQuotationList) {
-    const rootBase = quotationRootBaseNo(quotation.quotation_no);
-    if (!rootBase) continue;
-
-    const projectRootKey = `${quotation.project_id}:${rootBase}`;
-    optionCountByProjectRoot.set(
-      projectRootKey,
-      Math.max(optionCountByProjectRoot.get(projectRootKey) ?? 0, quotation.option_no ?? 1),
-    );
-  }
   const projectYears = Array.from(
     new Set(
       activeProjectList
@@ -1208,19 +1198,9 @@ export default async function ClientsPage({ searchParams }: ClientsPageProps) {
                       </h3>
                       <div className="mt-2 grid gap-2">
                         {selectedProjectQuotations.map((quotation) => {
-                          const rootBase = quotationRootBaseNo(quotation.quotation_no);
-                          const showOptionNumber = Boolean(
-                            rootBase &&
-                              (optionCountByProjectRoot.get(
-                                `${quotation.project_id}:${rootBase}`,
-                              ) ?? 1) > 1,
-                          );
+                          const optionDisplay = quotationOptionDisplayLabel(quotation, selectedProjectQuotations);
                           const displayQuotationNo =
-                            formatQuotationDisplayNo({
-                              optionNo: quotation.option_no,
-                              quotationNo: quotation.quotation_no,
-                              showOptionNumber,
-                            }) ?? quoteNoLabel(quotation);
+                            formatQuotationDisplayNo({ quotationNo: quotation.quotation_no }) ?? quoteNoLabel(quotation);
 
                           return (
                             <Link
@@ -1234,6 +1214,9 @@ export default async function ClientsPage({ searchParams }: ClientsPageProps) {
                                     {displayQuotationNo}
                                   </span>
                                   <span className="ml-2">{quotation.title}</span>
+                                  {optionDisplay.folderHasOptions ? (
+                                    <span className="ml-2 text-xs font-semibold">{optionDisplay.label}</span>
+                                  ) : null}
                                 </div>
                                 <QuotationStatusBadge status={quotation.status} />
                               </div>

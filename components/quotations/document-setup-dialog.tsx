@@ -9,6 +9,7 @@ import { documentVisibilityFieldMarker } from "@/lib/quotations/document-visibil
 type DocumentSetupDialogProps = {
   blockSaveReason?: string;
   clientId: string;
+  displayLabel?: string;
   hasProject: boolean;
   projectId: string | null;
   quotationId: string;
@@ -28,6 +29,7 @@ const tabs = [
 export function DocumentSetupDialog({
   blockSaveReason,
   clientId,
+  displayLabel,
   hasProject,
   projectId,
   quotationId,
@@ -48,8 +50,8 @@ export function DocumentSetupDialog({
     ["Quotation Folder", setup.header.folderNo ?? "Legacy"],
     ["Opportunity No", setup.header.opportunityNo ?? "Legacy opportunity"],
     ["Client No", setup.header.clientNo ?? "-"],
-    ["Type", setup.revisionOption.sequenceLabel ? `${setup.revisionOption.type} ${setup.revisionOption.sequenceLabel}` : setup.revisionOption.type],
-  ], [setup]);
+    ["Type", displayLabel ?? (setup.revisionOption.sequenceLabel ? `${setup.revisionOption.type} ${setup.revisionOption.sequenceLabel}` : setup.revisionOption.type)],
+  ], [displayLabel, setup]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -206,10 +208,12 @@ export function DocumentSetupDialog({
 
                 <div hidden={activeTab !== "Revision / Option Info"} data-setup-tab="Revision / Option Info">
                   <section className="grid gap-4 md:grid-cols-2">
-                    <ReadOnly label="Type" value={setup.revisionOption.type} />
-                    <ReadOnly label="Revision / Option Number" value={setup.revisionOption.sequenceLabel ?? "Original"} />
+                    <ReadOnly label="Type" value={displayLabel ?? setup.revisionOption.type} />
+                    <ReadOnly label="Revision / Option Number" value={displayLabel ?? setup.revisionOption.sequenceLabel ?? "Original"} />
                     <Field name="revision_option_reason" label="Reason / Option Title" defaultValue={setup.revisionOption.reason} />
-                    <ReadOnly label="Default Text" value={setup.revisionOption.supersedesText} />
+                    <ReadOnly label="Default Text" value={displayLabel === "Option 1" && setup.revisionOption.type === "Original"
+                      ? `${displayLabel} quotation`
+                      : setup.revisionOption.supersedesText} />
                     <TextArea name="revision_option_client_note" label="Client-facing revision/option note" defaultValue={setup.revisionOption.clientFacingNote} />
                     <TextArea name="revision_option_internal_note" label="Internal revision/option note" defaultValue={setup.revisionOption.internalNote} />
                   </section>

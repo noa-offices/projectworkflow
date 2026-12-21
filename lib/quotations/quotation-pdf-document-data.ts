@@ -8,6 +8,7 @@ import {
 } from "@/lib/company-profile";
 import { DEFAULT_QUOTATION_NOTES } from "@/lib/quotations/quotation-pdf-settings";
 import { resolveDocumentSetup } from "@/lib/quotations/document-setup";
+import { loadQuotationOptionSiblings, quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import {
   columnWidthPercentages,
@@ -96,7 +97,7 @@ export async function loadQuotationPdfDocumentData(id: string): Promise<Quotatio
   }
 
   const projectId = validUuidOrNull(quotation.project_id);
-  const [{ data: client }, projectResult, { data: sections }, { data: items }, companySettingsRecord] =
+  const [{ data: client }, projectResult, { data: sections }, { data: items }, companySettingsRecord, optionSiblings] =
     await Promise.all([
       supabase
         .from("clients")
@@ -127,6 +128,7 @@ export async function loadQuotationPdfDocumentData(id: string): Promise<Quotatio
         .order("id", { ascending: true })
         .returns<QuotationItem[]>(),
       getCompanySettingsRecord(),
+      loadQuotationOptionSiblings(supabase, quotation),
     ]);
   const project = projectResult.data;
   const companyProfile = companyProfileFromRecord(companySettingsRecord);
@@ -136,6 +138,7 @@ export async function loadQuotationPdfDocumentData(id: string): Promise<Quotatio
     project: project ?? null,
     quotation,
   });
+  const optionDisplay = quotationOptionDisplayLabel(quotation, optionSiblings);
 
   const activeItems = (items ?? []).filter((item) => item.is_active);
   const specifiedImageEntries = await Promise.all(
@@ -249,6 +252,7 @@ export async function loadQuotationPdfDocumentData(id: string): Promise<Quotatio
     mainSectionIds,
     mainSectionTotals,
     metadataSettings: specificationMetadataSettings(quotation.layout_settings),
+    optionLabel: optionDisplay.folderHasOptions ? optionDisplay.label : null,
     pdfColumnWidths: columnWidthPercentages(pdfColumns),
     pdfColumns,
     printableSections,
