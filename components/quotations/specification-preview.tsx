@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { updateSpecificationSettings } from "@/app/quotations/actions";
 import type { SpecificationLayoutSettings } from "@/lib/quotations/document-setup";
+import { documentVisibilityFieldMarker } from "@/lib/quotations/document-visibility-form";
 import { uploadQuotationSpecificationImage } from "@/lib/quotation-image-upload";
 
 const MIN_SCALE = 0.2;
@@ -319,11 +320,16 @@ export function SpecificationPreview({
     settings.showMaterialDetails,
   ].filter(Boolean).length;
 
+  const SettingsContainer = canManage ? "form" : "div";
   const settingsPanel = (
-    <form action={updateSpecificationSettings}>
-      <input type="hidden" name="quotation_id" value={quotationId} />
-      <input type="hidden" name="return_to" value={`/quotations/${quotationId}/specification`} />
-      <input type="hidden" name="item_image_overrides" value={JSON.stringify(settings.itemImageOverrides)} />
+    <SettingsContainer action={canManage ? updateSpecificationSettings : undefined}>
+      {canManage ? (
+        <>
+          <input type="hidden" name="quotation_id" value={quotationId} />
+          <input type="hidden" name="return_to" value={`/quotations/${quotationId}/specification`} />
+          <input type="hidden" name="item_image_overrides" value={JSON.stringify(settings.itemImageOverrides)} />
+        </>
+      ) : null}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-900">
@@ -686,6 +692,23 @@ export function SpecificationPreview({
         </SettingsGroup>
       </div>
 
+      {enabledProductDetailCount === 0 && !settings.showFrontPage && !settings.showItemImages ? (
+        <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          All details are switched off, so this sheet will look empty.
+          {canManage ? (
+            <button
+              type="button"
+              className="ml-1 font-semibold underline"
+              onClick={() => setSettings(({ itemImageOverrides, productImageFit, productImageSize, textDensity }) => ({
+                ...defaultSettings, itemImageOverrides, productImageFit, productImageSize, textDensity,
+              }))}
+            >
+              Switch details back on
+            </button>
+          ) : null}
+        </p>
+      ) : null}
+
       <p className={`mt-4 text-xs ${isDirty ? "text-amber-700" : "text-zinc-500"}`}>
         {isDirty ? "Unsaved settings changes." : "Preview matches saved settings."}
       </p>
@@ -726,7 +749,7 @@ export function SpecificationPreview({
           </a>
         )}
       </div>
-    </form>
+    </SettingsContainer>
   );
 
   return (
@@ -888,6 +911,7 @@ function SettingToggle({
   return (
     <label className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-zinc-200 px-3 py-2 text-sm text-zinc-700">
       <span className="min-w-0 font-medium">{label}</span>
+      {!disabled ? <input type="hidden" name={documentVisibilityFieldMarker} value={name} /> : null}
       <input
         type="checkbox"
         checked={checked}

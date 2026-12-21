@@ -44,6 +44,7 @@ export const dynamic = "force-dynamic";
 
 type PageProps = {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ message?: string }>;
 };
 
 type Quotation = {
@@ -83,8 +84,9 @@ type Project = {
 type QuotationSection = Parameters<typeof createWorkspaceFromServerSnapshot>[0]["sections"][number];
 type QuotationItem = Parameters<typeof createWorkspaceFromServerSnapshot>[0]["items"][number];
 
-export default async function LocalQuotationBuilderPage({ params }: PageProps) {
+export default async function LocalQuotationBuilderPage({ params, searchParams }: PageProps) {
   const { id } = await params;
+  const message = (await searchParams)?.message;
   const { profile, user } = await requireActiveUser();
   const canManageProductLibrary = canUseProductLibrary(profile?.role);
   const supabase = await createSupabaseClient();
@@ -366,6 +368,11 @@ export default async function LocalQuotationBuilderPage({ params }: PageProps) {
   return (
     <>
       <OpportunityQuotationLinkSync />
+      {message ? (
+        <p role="status" className="mx-4 my-3 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm">
+          {message}
+        </p>
+      ) : null}
       <LocalQuotationBuilder
         canManageProductLibrary={canManageProductLibrary}
         canWriteQuotation={canReconfigureLocalQuotation(profile?.role)}
