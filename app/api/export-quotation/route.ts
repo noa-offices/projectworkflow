@@ -6,6 +6,7 @@ import ExcelJS from "exceljs";
 import sharp from "sharp";
 import { requireActiveUser } from "@/lib/auth";
 import { getCompanySettingsRecord } from "@/lib/company-profile";
+import { attachmentContentDisposition } from "@/lib/http/content-disposition";
 import { resolveDocumentSetup } from "@/lib/quotations/document-setup";
 import { DEFAULT_QUOTATION_NOTES, DEFAULT_QUOTATION_PDF_SETTINGS } from "@/lib/quotations/quotation-pdf-settings";
 import { loadQuotationPdfSettings } from "@/lib/quotations/quotation-pdf-settings-store";
@@ -646,7 +647,7 @@ export async function GET(request: NextRequest) {
     headers: {
       "Content-Type":
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Disposition": attachmentContentDisposition(filename),
       "X-Filename": filename,
     },
   });

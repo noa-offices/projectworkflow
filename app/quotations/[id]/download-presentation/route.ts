@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { requireActiveUser } from "@/lib/auth";
+import { attachmentContentDisposition } from "@/lib/http/content-disposition";
 import { generatePdfBuffer } from "@/lib/server/generate-pdf-buffer";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 
@@ -85,7 +86,7 @@ export async function GET(request: NextRequest, { params }: DownloadPresentation
     return new Response(pdfBody, {
       headers: {
         "Cache-Control": "no-store",
-        "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        "Content-Disposition": attachmentContentDisposition(filename),
         "Content-Type": "application/pdf",
       },
     });

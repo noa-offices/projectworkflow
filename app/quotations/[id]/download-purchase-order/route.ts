@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { requireActiveUser } from "@/lib/auth";
+import { attachmentContentDisposition } from "@/lib/http/content-disposition";
 import { buildEffectiveDocumentGroups } from "@/lib/quotations/document-grouping";
 import { loadPurchaseOrderSettings } from "@/lib/quotations/purchase-order-settings-store";
 import { loadQuotationDerivedDocumentData } from "@/lib/quotations/derived-document-data";
@@ -110,7 +111,7 @@ export async function GET(request: NextRequest, { params }: DownloadPurchaseOrde
     return new Response(pdfBody, {
       headers: {
         "Cache-Control": "no-store",
-        "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        "Content-Disposition": attachmentContentDisposition(filename),
         "Content-Type": "application/pdf",
       },
     });
