@@ -30,11 +30,13 @@ import {
 } from "@/components/quotations/specification-preview";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { planProductFinishes, type FinishCardSegment, type FinishGroup } from "@/lib/quotations/specification-finish-layout";
+import { isQuotationLocked } from "@/lib/quotations/quotation-lock";
 
 export const dynamic = "force-dynamic";
 
 type SpecificationPageProps = {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ message?: string }>;
 };
 
 type Client = {
@@ -1077,9 +1079,10 @@ function ProductSpecPage({
   );
 }
 
-export default async function SpecificationPage({ params }: SpecificationPageProps) {
+export default async function SpecificationPage({ params, searchParams }: SpecificationPageProps) {
   const { profile } = await requireActiveUser();
   const { id } = await params;
+  const message = (await searchParams)?.message;
   const supabase = await createSupabaseClient();
 
   const { data: quotation, error: quotationError } = await supabase
@@ -1479,9 +1482,15 @@ export default async function SpecificationPage({ params }: SpecificationPagePro
         </Link>
       </div>
 
+      {message ? (
+        <p role="status" className="no-print mb-4 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm">
+          {message}
+        </p>
+      ) : null}
+
       <SpecificationPreview
         backHref={`/quotations/${quotation.id}`}
-        canManage={canManageRecords}
+        canManage={canManageRecords && !isQuotationLocked(quotation)}
         downloadHref={`/quotations/${quotation.id}/download-specification`}
         initialSettings={specificationSettings}
         imageItems={specificationImageItems}

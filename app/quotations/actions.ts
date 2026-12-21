@@ -101,6 +101,11 @@ import {
   mergeDocumentSetupIntoLayoutSettings,
 } from "@/lib/quotations/document-setup";
 import {
+  allSpecificationVisibilityOffMessage,
+  mergeSubmittedDocumentVisibility,
+  specificationVisibilityFieldName,
+} from "@/lib/quotations/document-visibility-form";
+import {
   mergeProjectFileIntoLayoutSettings,
   projectFileFromLayoutSettings,
   type ProjectFileRecord,
@@ -5203,9 +5208,13 @@ function documentSetupText(formData: FormData, name: string) {
   return textValue(formData, name);
 }
 
-function documentSetupBooleanGroup(formData: FormData, prefix: string, defaults: Record<string, boolean>) {
-  return Object.fromEntries(
-    Object.keys(defaults).map((key) => [key, formData.get(`${prefix}.${key}`) === "on"]),
+function documentSetupBooleanGroup(formData: FormData, prefix: keyof typeof defaultDocumentVisibility, saved: unknown) {
+  return mergeSubmittedDocumentVisibility(
+    formData,
+    recordValue(saved) ?? {},
+    defaultDocumentVisibility[prefix],
+    (key) => `${prefix}.${key}`,
+    prefix === "specification",
   );
 }
 
@@ -5281,38 +5290,31 @@ export async function updateSpecificationSettings(formData: FormData) {
   const existingSetup = documentSetupRecord(quotation.layout_settings);
   const existingVisibility = recordValue(existingSetup.visibility) ?? {};
   const existingSpecification = recordValue(existingVisibility.specification) ?? {};
+  const specificationVisibility = mergeSubmittedDocumentVisibility(
+    formData,
+    existingSpecification,
+    defaultDocumentVisibility.specification,
+    specificationVisibilityFieldName,
+    true,
+  );
   const nextDocumentSetup = {
     ...existingSetup,
     visibility: {
       ...existingVisibility,
       specification: {
-        ...defaultDocumentVisibility.specification,
-        ...existingSpecification,
-        itemImageOverrides: specificationItemImageOverridesValue(formData, quotationId),
-        productImageFit: allowedText(formData, "product_image_fit", imageFits, "contain"),
-        productImageSize: allowedText(formData, "product_image_size", specificationImageSizes, "current"),
-        showBrand: formData.get("show_brand") === "on",
-        showCategory: formData.get("show_category") === "on",
-        showClientReferenceHeader: formData.get("show_client_reference_header") === "on",
-        showCode: formData.get("show_code") === "on",
-        showDescriptionSpecification: formData.get("show_description_specification") === "on",
-        showDimensions: formData.get("show_dimensions") === "on",
-        showFrontPage: formData.get("show_front_page") === "on",
-        showFrontPageAttentionContact: formData.get("show_front_page_attention_contact") === "on",
-        showFrontPageClient: formData.get("show_front_page_client") === "on",
-        showFrontPageCompanyFooter: formData.get("show_front_page_company_footer") === "on",
-        showFrontPageLocation: formData.get("show_front_page_location") === "on",
-        showFrontPagePageNumber: formData.get("show_front_page_page_number") === "on",
-        showFrontPagePoBox: formData.get("show_front_page_po_box") === "on",
-        showFrontPageProjectAddress: formData.get("show_front_page_project_address") === "on",
-        showFrontPageProjectReference: formData.get("show_front_page_project_reference") === "on",
-        showFrontPageProjectTitle: formData.get("show_front_page_project_title") === "on",
-        showFrontPageTelephone: formData.get("show_front_page_telephone") === "on",
-        showItemImages: formData.get("show_item_images") === "on",
-        showMaterialDetails: formData.get("show_material_details") === "on",
-        showModel: formData.get("show_model") === "on",
-        showOriginSupplier: formData.get("show_origin_supplier") === "on",
-        textDensity: allowedText(formData, "text_density", specificationTextDensities, "standard"),
+        ...specificationVisibility.values,
+        ...(formData.has("item_image_overrides") && {
+          itemImageOverrides: specificationItemImageOverridesValue(formData, quotationId),
+        }),
+        ...(formData.has("product_image_fit") && {
+          productImageFit: allowedText(formData, "product_image_fit", imageFits, "contain"),
+        }),
+        ...(formData.has("product_image_size") && {
+          productImageSize: allowedText(formData, "product_image_size", specificationImageSizes, "current"),
+        }),
+        ...(formData.has("text_density") && {
+          textDensity: allowedText(formData, "text_density", specificationTextDensities, "standard"),
+        }),
       },
     },
   };
@@ -5342,7 +5344,9 @@ export async function updateSpecificationSettings(formData: FormData) {
   });
 
   revalidatePath(`/quotations/${quotationId}/specification`);
-  redirectWithMessage(redirectPath, "Specification settings saved.");
+  redirectWithMessage(redirectPath, specificationVisibility.allOffRejected
+    ? allSpecificationVisibilityOffMessage
+    : "Specification settings saved.");
 }
 
 export async function updateQuotationDocumentSetup(formData: FormData) {
@@ -5388,6 +5392,8 @@ export async function updateQuotationDocumentSetup(formData: FormData) {
     warranty_terms: optionalTextValue(formData, "warranty_terms"),
   };
   const existingSetup = documentSetupRecord(quotation.layout_settings);
+  const existingVisibility = recordValue(existingSetup.visibility) ?? {};
+  const specificationVisibility = documentSetupBooleanGroup(formData, "specification", existingVisibility.specification);
   const nextDocumentSetup = {
     ...existingSetup,
     commercial: {
@@ -5428,9 +5434,10 @@ export async function updateQuotationDocumentSetup(formData: FormData) {
       reason: documentSetupText(formData, "revision_option_reason"),
     },
     visibility: {
-      quotation: documentSetupBooleanGroup(formData, "quotation", defaultDocumentVisibility.quotation),
-      specification: documentSetupBooleanGroup(formData, "specification", defaultDocumentVisibility.specification),
-      presentation: documentSetupBooleanGroup(formData, "presentation", defaultDocumentVisibility.presentation),
+      ...existingVisibility,
+      quotation: documentSetupBooleanGroup(formData, "quotation", existingVisibility.quotation).values,
+      specification: specificationVisibility.values,
+      presentation: documentSetupBooleanGroup(formData, "presentation", existingVisibility.presentation).values,
     },
   };
   const { error: quotationUpdateError } = await supabase
@@ -5487,7 +5494,9 @@ export async function updateQuotationDocumentSetup(formData: FormData) {
   revalidatePath(`/quotations/${quotationId}/pdf`);
   revalidatePath(`/quotations/${quotationId}/specification`);
   revalidatePath(`/quotations/${quotationId}/presentation`);
-  redirectWithMessage(redirectPath, "Document setup saved.");
+  redirectWithMessage(redirectPath, specificationVisibility.allOffRejected
+    ? allSpecificationVisibilityOffMessage
+    : "Document setup saved.");
 }
 
 export async function updateQuotationExtraDiscount(formData: FormData) {

@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition, type FormEvent } from "react";
 import { updateQuotationDocumentSetup } from "@/app/quotations/actions";
 import type { ResolvedDocumentSetup } from "@/lib/quotations/document-setup";
+import { documentVisibilityFieldMarker } from "@/lib/quotations/document-visibility-form";
 
 type DocumentSetupDialogProps = {
   clientId: string;
@@ -254,6 +255,7 @@ function VisibilityGroup({ prefix, title, values }: { prefix: string; title: str
       <div className="mt-3 grid gap-2">
         {Object.entries(values).map(([key, value]) => (
           <label key={key} className="flex items-center gap-2 text-sm text-zinc-700">
+            <input type="hidden" name={documentVisibilityFieldMarker} value={`${prefix}.${key}`} />
             <input type="checkbox" name={`${prefix}.${key}`} defaultChecked={value} className="h-4 w-4 rounded border-zinc-300 text-emerald-900" />
             <span>{labelFromKey(key)}</span>
           </label>
