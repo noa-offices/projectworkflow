@@ -42,7 +42,7 @@ test("number parsers place a variation in its folder, and still read plain, R an
   }
   assert.equal(quotationFolderNumberFromQuotationNumber("QN-0002-001-X1"), null);
   assert.equal(quotationRevisionBaseNo("QN-0002-001-R2"), "QN-0002-001");
-  assert.equal(quotationOptionNoFromQuotationNo("QN-0002-001-OPT1"), 2);
+  assert.equal(quotationOptionNoFromQuotationNo("QN-0002-001-OPT1"), 1);
   assert.equal(quotationOptionNoFromQuotationNo("QN-0002-001-V1"), 1);
   assert.equal(quotationRootBaseNo("123/0001-OPT-A-R01"), "123/0001"); // older numbers from the database trigger
 });

@@ -18,8 +18,8 @@ import { quotationOptionDisplayLabel } from "./option-display-label";
 import { DEFAULT_QUOTATION_PDF_SETTINGS, type QuotationPdfSettings } from "./quotation-pdf-settings";
 
 const original = { quotation_no: "QN-0007-001", option_no: 1, is_active: true };
-const first = { quotation_no: "QN-0007-001-OPT1", option_no: 2, is_active: true };
-const second = { quotation_no: "QN-0007-001-OPT2", option_no: 3, is_active: true };
+const first = { quotation_no: "QN-0007-001-OPT2", option_no: 2, is_active: true };
+const second = { quotation_no: "QN-0007-001-OPT3", option_no: 3, is_active: true };
 
 test("a folder without options keeps the Original label and hides the PDF option line", () => {
   assert.deepEqual(quotationOptionDisplayLabel(original, [original]), { label: "Original", folderHasOptions: false });
@@ -33,8 +33,8 @@ test("the original and added options display sequentially from Option 1", () => 
 });
 
 test("revisions retain the joined label and later OPT tokens take precedence", () => {
-  assert.equal(quotationOptionDisplayLabel({ ...first, quotation_no: "QN-0007-001-OPT1-R1" }).label, "Option 2 / Revision 1");
-  assert.equal(quotationOptionDisplayLabel({ ...first, quotation_no: "QN-0007-001-OPT1-R1-OPT3-R2" }).label, "Revision 1 / Option 4 / Revision 2");
+  assert.equal(quotationOptionDisplayLabel({ ...first, quotation_no: "QN-0007-001-OPT2-R1" }).label, "Option 2 / Revision 1");
+  assert.equal(quotationOptionDisplayLabel({ ...first, quotation_no: "QN-0007-001-OPT2-R1-OPT3-R2" }).label, "Revision 1 / Option 3 / Revision 2");
   const originalRevision = { ...original, quotation_no: "QN-0007-001-R1" };
   assert.equal(quotationOptionDisplayLabel(originalRevision, [first]).label, "Option 1 / Revision 1");
   assert.equal(quotationOptionDisplayLabel(originalRevision, [original]).label, "Revision 1");
@@ -42,7 +42,7 @@ test("revisions retain the joined label and later OPT tokens take precedence", (
 
 test("variation labels retain their format with or without an option token", () => {
   assert.equal(quotationOptionDisplayLabel({ ...original, quotation_no: "QN-0007-001-V2" }, [first]).label, "Variation 2");
-  assert.equal(quotationOptionDisplayLabel({ ...first, quotation_no: "QN-0007-001-OPT1-R1-V2" }).label, "Option 2 / Revision 1 / Variation 2");
+  assert.equal(quotationOptionDisplayLabel({ ...first, quotation_no: "QN-0007-001-OPT2-R1-V2" }).label, "Option 2 / Revision 1 / Variation 2");
 });
 
 test("a legacy option without a numeric suffix displays its stored option number", () => {
@@ -101,7 +101,7 @@ function pdfFixture(quotationNo: string, optionLabel: string | null, revisionNo:
 }
 
 export function renderOptionPdfFixture(
-  data: QuotationPdfDocumentData = pdfFixture("QN-0007-001-OPT1-R1", "Option 2 / Revision 1", 1),
+  data: QuotationPdfDocumentData = pdfFixture("QN-0007-001-OPT2-R1", "Option 2 / Revision 1", 1),
   settings: QuotationPdfSettings = DEFAULT_QUOTATION_PDF_SETTINGS,
   printMode = true,
 ) {

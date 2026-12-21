@@ -234,7 +234,8 @@ export function resolveDocumentSetup(input: DocumentSetupInput): ResolvedDocumen
   const quotationNo = text(input.quotation.quotation_no);
   const optionMatch = quotationNo?.match(/-OPT(\d+)$/i);
   const revisionNo = numberValue(input.quotation.revision_no, 0);
-  const optionNo = optionMatch ? Number(optionMatch[1]) : Math.max(numberValue(input.quotation.option_no, 1) - 1, 0);
+  const storedOptionNo = numberValue(input.quotation.option_no, 1);
+  const optionNo = optionMatch ? Number(optionMatch[1]) : storedOptionNo > 1 ? storedOptionNo : 0;
   const type = revisionNo > 0 ? "Revision" : optionNo > 0 ? "Option" : "Original";
   const sequenceLabel = type === "Revision" ? `R${revisionNo}` : type === "Option" ? `OPT${optionNo}` : null;
   const reference = stringValue(header.reference) ||

@@ -1,4 +1,7 @@
 import type { createClient } from "../supabase/server";
+import { quotationOptionFolderRoot as quotationOptionDisplayRoot } from "../quotation-options";
+
+export { quotationOptionDisplayRoot };
 
 type OptionQuotation = {
   quotation_no?: string | null;
@@ -12,13 +15,9 @@ export function quotationBranchTokens(quotationNo: string | null | undefined) {
     .filter((token) => Number.isSafeInteger(token.sequence));
 }
 
-export function quotationOptionDisplayRoot(quotationNo: string | null | undefined) {
-  return quotationNo?.trim().replace(/(?:-(?:R\d+|OPT\d+|V\d+|OPT-[A-Z]+))+$/i, "") || null;
-}
-
 function optionNumber(quotation: OptionQuotation, tokens = quotationBranchTokens(quotation.quotation_no)) {
   const option = tokens.findLast((token) => token.type === "OPT");
-  if (option) return option.sequence + 1;
+  if (option) return option.sequence;
   const stored = quotation.option_no ?? 1;
   return Number.isSafeInteger(stored) && stored > 1 ? stored : null;
 }
