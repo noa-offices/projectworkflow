@@ -7,6 +7,7 @@ import { keepChangedDocumentSetupFields } from "@/lib/quotations/document-setup-
 import { documentVisibilityFieldMarker } from "@/lib/quotations/document-visibility-form";
 
 type DocumentSetupDialogProps = {
+  blockSaveReason?: string;
   clientId: string;
   hasProject: boolean;
   projectId: string | null;
@@ -25,6 +26,7 @@ const tabs = [
 ] as const;
 
 export function DocumentSetupDialog({
+  blockSaveReason,
   clientId,
   hasProject,
   projectId,
@@ -51,7 +53,7 @@ export function DocumentSetupDialog({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSaving || !initialFormData.current) return;
+    if (isSaving || blockSaveReason || !initialFormData.current) return;
 
     const formData = new FormData(event.currentTarget);
     keepChangedDocumentSetupFields(formData, initialFormData.current);
@@ -215,6 +217,9 @@ export function DocumentSetupDialog({
               </div>
 
               <div className="flex items-center justify-end gap-2 border-t border-zinc-200 px-5 py-4">
+                {blockSaveReason ? (
+                  <p role="status" className="mr-auto text-sm text-amber-900">{blockSaveReason}</p>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
@@ -224,7 +229,7 @@ export function DocumentSetupDialog({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSaving}
+                  disabled={isSaving || Boolean(blockSaveReason)}
                   className="inline-flex h-10 items-center rounded-md bg-emerald-900 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
                 >
                   {isSaving ? "Saving setup..." : "Save Document Setup"}

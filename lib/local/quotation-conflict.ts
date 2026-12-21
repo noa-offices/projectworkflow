@@ -7,6 +7,14 @@ import type { LocalQuotationItem, LocalQuotationSection, LocalQuotationWorkspace
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const builderConflictCopy = {
+  banner: "Something in this quotation was saved after you opened it. It may be an item change or only a settings change (Document Setup, Specification or Presentation). Your local changes are safe and nothing has been replaced.",
+  loadConfirmation: "Your unsaved local changes will be discarded and replaced by the latest saved version.",
+  keepConfirmation: "Your local version will replace the server quotation fields and all item rows. Recent changes saved in Document Setup (title, date, VAT, extra discount, project contact) may be overwritten by the values in this browser. Continue only if your local version is the one you want.",
+  emptyReview: "This review found no differences in the fields it checks. Other quotation or document settings may have changed.",
+  reviewLimitations: "This review matches rows by section, code and name. It does not check quotation date, extra discount, project contact details, row order, pictures or layout.",
+};
+
 // Conflict recovery for the Local Builder. The atomic publication RPC stays the only authority:
 // nothing here writes to the server or relaxes the workspace_version comparison.
 
@@ -28,6 +36,15 @@ export function reconcileOpenedWorkspace(existing: LocalQuotationWorkspace, serv
     };
   }
   return { workspace: adoptServerWorkspace(existing, server), serverNewer: false };
+}
+
+export function shouldAdoptRefreshedServerWorkspace(active: LocalQuotationWorkspace, server: LocalQuotationWorkspace) {
+  const local = publicationMetadata(active);
+  const serverVersion = publicationMetadata(server).baseVersion;
+  return active.server_quotation_id === server.server_quotation_id &&
+    !active.has_unsaved_changes && !local.pending &&
+    typeof serverVersion === "string" && uuid.test(serverVersion) &&
+    serverVersion !== local.baseVersion;
 }
 
 /** A clean local workspace initialised from a server snapshot; no pending attempt survives. */
