@@ -38,6 +38,7 @@ import {
 import { createWorkspaceFromServerSnapshot } from "@/lib/local/quotation-workspace";
 import { withPublication } from "@/lib/local/quotation-publication";
 import { resolveDocumentSetup } from "@/lib/quotations/document-setup";
+import { loadQuotationOptionSiblings, quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -324,6 +325,8 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
 
 
 
+  const optionSiblings = await loadQuotationOptionSiblings(supabase, quotation);
+  const optionDisplay = quotationOptionDisplayLabel(quotation, optionSiblings);
   const resolvedDocumentSetup = resolveDocumentSetup({
     client,
     project,
@@ -381,6 +384,7 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
         documentSetupAction={
           <DocumentSetupDialog
             clientId={quotation.client_id}
+            displayLabel={optionDisplay.folderHasOptions ? optionDisplay.label : undefined}
             hasProject={resolvedDocumentSetup.header.hasConfirmedProject}
             projectId={projectId}
             quotationId={quotation.id}

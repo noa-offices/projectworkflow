@@ -82,11 +82,8 @@ import {
   formatBrandOriginSupplier,
   specificationWithoutDuplicateCode,
 } from "@/lib/quotations/format-quotation-row";
-import {
-  formatQuotationDisplayNo,
-  quotationOptionLabel,
-  quotationRootBaseNo,
-} from "@/lib/quotation-options";
+import { formatQuotationDisplayNo } from "@/lib/quotation-options";
+import { loadQuotationOptionSiblings, quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import { LEGACY_PRICING_RULE, formatRuleMoney, readPricingRule, ruleConvertedPrice, ruleExactAmount, ruleMoneyCell, type PricingRule } from "@/lib/quotation-pricing";
 import { displayedTotals, formatRoundingDifference, roundingAdjustmentFromLayout } from "@/lib/quotations/quotation-total-display";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
@@ -404,10 +401,6 @@ function money(currency: string, value: number, pricingRule: PricingRule = LEGAC
 
 function statusLabel(status: string) {
   return status.replaceAll("_", " ");
-}
-
-function optionBadgeLabel(optionNo: number) {
-  return quotationOptionLabel(optionNo);
 }
 
 function recentChangeTimeLabel(value: string) {
@@ -3241,11 +3234,7 @@ export default async function QuotationBuilderPage({
     .eq("id", quotation.project_id)
     .single<Project>();
 
-  const { data: projectQuotations, error: projectQuotationsError } = await supabase
-    .from("quotations")
-    .select("id,quotation_no,option_no")
-    .eq("project_id", quotation.project_id)
-    .returns<Array<{ id: string; quotation_no: string | null; option_no: number }>>();
+  const optionSiblings = await loadQuotationOptionSiblings(supabase, quotation);
 
   const { data: inactiveItems, error: inactiveItemsError } = showInternal && canManageRecords
     ? await supabase
@@ -3269,9 +3258,6 @@ export default async function QuotationBuilderPage({
         .returns<InactiveQuotationSection[]>()
     : { data: [], error: null };
 
-  if (projectQuotationsError) {
-    console.error("QUOTATION BUILDER PROJECT OPTIONS ERROR", projectQuotationsError.message);
-  }
   if (inactiveItemsError) {
     console.error("QUOTATION BUILDER INACTIVE ITEMS ERROR", inactiveItemsError.message);
   }
@@ -3279,21 +3265,8 @@ export default async function QuotationBuilderPage({
     console.error("QUOTATION BUILDER INACTIVE SECTIONS ERROR", inactiveSectionsError.message);
   }
 
-  const builderRootBaseNo = quotationRootBaseNo(quotation.quotation_no);
-  const builderOptionCount = builderRootBaseNo
-    ? Math.max(
-        1,
-        ...(projectQuotations ?? [])
-          .filter((candidate) => quotationRootBaseNo(candidate.quotation_no) === builderRootBaseNo)
-          .map((candidate) => candidate.option_no ?? 1),
-      )
-    : 1;
-  const showBuilderOptionNumber = builderOptionCount > 1;
-  const builderDisplayQuotationNo = formatQuotationDisplayNo({
-    optionNo: quotation.option_no,
-    quotationNo: quotation.quotation_no,
-    showOptionNumber: showBuilderOptionNumber,
-  });
+  const optionDisplay = quotationOptionDisplayLabel(quotation, optionSiblings);
+  const builderDisplayQuotationNo = formatQuotationDisplayNo({ quotationNo: quotation.quotation_no });
   const recentUndoActions = [
     ...(inactiveItems ?? []).map((item) => ({
       id: item.id,
@@ -3836,9 +3809,9 @@ export default async function QuotationBuilderPage({
               </p>
             </div>
             <StatusBadge status={quotation.status} />
-            {showBuilderOptionNumber ? (
+            {optionDisplay.folderHasOptions ? (
               <span className="border border-zinc-300 bg-zinc-50 px-2.5 py-1 text-xs font-semibold text-zinc-700">
-                {optionBadgeLabel(quotation.option_no)}
+                {optionDisplay.label}
               </span>
             ) : null}
             <span className="border border-zinc-300 bg-zinc-50 px-2.5 py-1 text-xs font-semibold text-zinc-700">

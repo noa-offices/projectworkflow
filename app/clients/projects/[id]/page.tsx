@@ -18,10 +18,10 @@ import { requireActiveUser } from "@/lib/auth";
 import { defaultCurrency, normalizeCurrency, supportedCurrencies } from "@/lib/currencies";
 import {
   formatQuotationDisplayNo,
-  quotationOptionLabel,
   quotationRevisionBaseNo,
   quotationRootBaseNo,
 } from "@/lib/quotation-options";
+import { quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import {
   quotationStatusBadgeClassName,
   quotationStatusLabel,
@@ -476,17 +476,6 @@ export default async function ProjectFolderPage({ params, searchParams }: Projec
   };
   const shouldOpenNewQuotation = query?.newQuotation === "1";
   const latestRevisionByBaseNo = new Map<string, Quotation>();
-  const optionCountByRootBase = new Map<string, number>();
-
-  for (const quotation of allQuotationList) {
-    const rootBase = quotationRootBaseNo(quotation.quotation_no);
-    if (!rootBase) continue;
-
-    optionCountByRootBase.set(
-      rootBase,
-      Math.max(optionCountByRootBase.get(rootBase) ?? 0, quotation.option_no ?? 1),
-    );
-  }
 
   for (const quotation of allQuotationList) {
     const baseNo = baseQuotationNo(quotation.quotation_no);
@@ -633,17 +622,10 @@ export default async function ProjectFolderPage({ params, searchParams }: Projec
                   {quotationList.map((quotation) => (
                     (() => {
                       const baseNo = baseQuotationNo(quotation.quotation_no);
-                      const rootBaseNo = quotationRootBaseNo(quotation.quotation_no);
                       const latestRevision = baseNo ? latestRevisionByBaseNo.get(baseNo) : null;
                       const isLatestRevision = latestRevision ? latestRevision.id === quotation.id : false;
-                      const showOptionNumber = Boolean(
-                        rootBaseNo && (optionCountByRootBase.get(rootBaseNo) ?? 1) > 1,
-                      );
-                      const displayQuotationNo = formatQuotationDisplayNo({
-                        optionNo: quotation.option_no,
-                        quotationNo: quotation.quotation_no,
-                        showOptionNumber,
-                      });
+                      const optionDisplay = quotationOptionDisplayLabel(quotation, quotationList);
+                      const displayQuotationNo = formatQuotationDisplayNo({ quotationNo: quotation.quotation_no });
 
                       return (
                     <tr key={quotation.id} className="border-b border-zinc-100 align-top">
@@ -653,12 +635,12 @@ export default async function ProjectFolderPage({ params, searchParams }: Projec
                           <span>{quotation.title}</span>
                           {baseNo ? (
                             <span className="text-xs font-medium text-zinc-500">
-                              {quotationRevisionLabel(quotation.revision_no)}
+                              {optionDisplay.folderHasOptions ? optionDisplay.label : quotationRevisionLabel(quotation.revision_no)}
                               {isLatestRevision ? " - Latest revision" : ` - Older revision${latestRevision ? `, latest is ${quotationRevisionLabel(latestRevision.revision_no)}` : ""}`}
                             </span>
                           ) : (
                             <span className="text-xs font-medium text-zinc-500">
-                              {quotationOptionLabel(quotation.option_no)}
+                              {optionDisplay.label}
                             </span>
                           )}
                         </div>
@@ -777,14 +759,9 @@ export default async function ProjectFolderPage({ params, searchParams }: Projec
                 </p>
                 <div className="mt-3 divide-y divide-zinc-200 rounded-md border border-zinc-200 bg-white">
                   {archivedQuotationList.map((quotation) => {
-                    const archivedRootBaseNo = quotationRootBaseNo(quotation.quotation_no);
+                    const optionDisplay = quotationOptionDisplayLabel(quotation, quotationList);
                     const archivedDisplayQuotationNo = formatQuotationDisplayNo({
-                      optionNo: quotation.option_no,
                       quotationNo: quotation.quotation_no,
-                      showOptionNumber: Boolean(
-                        archivedRootBaseNo &&
-                        (optionCountByRootBase.get(archivedRootBaseNo) ?? 1) > 1,
-                      ),
                     });
 
                     return (
@@ -798,6 +775,7 @@ export default async function ProjectFolderPage({ params, searchParams }: Projec
                           </p>
                           <p className="mt-1 text-sm text-zinc-500">
                             {quotation.quotation_date} / {quotationStatusLabel(quotation.status)}
+                            {optionDisplay.folderHasOptions ? ` / ${optionDisplay.label}` : null}
                           </p>
                         </div>
                         {canManageRecords ? (
