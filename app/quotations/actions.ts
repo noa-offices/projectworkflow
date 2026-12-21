@@ -53,6 +53,8 @@ import { resolvedMatrixModularPricingCategory } from "@/lib/quotations/modular-p
 import { accessoryApplicabilityTargetKey } from "@/lib/products/accessory-conditional-configuration";
 import { findWorkstationPricingRow, flattenWorkstationPricingRows, workstationPricingGroups } from "@/lib/products/workstation-pricing-groups";
 import {
+  nextQuotationOptionSequence,
+  quotationOptionFolderRoot,
   quotationOptionNoFromQuotationNo,
   quotationRootBaseNo,
 } from "@/lib/quotation-options";
@@ -3361,7 +3363,7 @@ async function copyQuotation(
       redirectWithMessage(redirectPath, "Choose an active destination folder before copying the quotation.");
     }
 
-    const destinationParentQuotationNo = quotationRootBaseNo(destination.quotation_no)
+    const destinationParentQuotationNo = quotationOptionFolderRoot(destination.quotation_no)
       ?? normalizedQuotationPath(destination.quotation_no);
     clientId = destination.client_id;
     projectId = validUuidOrNull(destination.project_id);
@@ -3381,9 +3383,8 @@ async function copyQuotation(
         redirectWithMessage(redirectPath, "Could not copy quotation to the selected folder.");
       }
 
-      const nextOptionSequence = nextDirectChildSequence(siblingQuotations ?? [], destinationParentQuotationNo, "option");
-      quotationNo = `${destinationParentQuotationNo}-OPT${nextOptionSequence}`;
-      optionNo = nextOptionSequence + 1;
+      optionNo = nextQuotationOptionSequence(siblingQuotations ?? [], destinationParentQuotationNo);
+      quotationNo = `${destinationParentQuotationNo}-OPT${optionNo}`;
     } else if (projectId) {
       const { data: projectFolderQuotations, error: projectFolderQuotationsError } = await supabase
         .from("quotations")
@@ -3404,6 +3405,7 @@ async function copyQuotation(
       quotationNo = null;
     }
 
+    title = `${baseOptionTitle(source.title)} - Option ${optionNo}`;
     successRedirectPath = `/quotations/${destination.id}`;
     successMessage = "Quotation copied to selected folder.";
   }
@@ -3452,16 +3454,15 @@ async function copyQuotation(
 
   if (mode === "option") {
     if (!parentQuotationNo) {
-      const nextOptionSequence = Math.max(source.option_no || 1, 1);
-      optionNo = nextOptionSequence + 1;
+      optionNo = Math.max(source.option_no ?? 1, 1) + 1;
       quotationNo = null;
-      title = `${baseOptionTitle(source.title)} - Option ${nextOptionSequence}`;
+      title = `${baseOptionTitle(source.title)} - Option ${optionNo}`;
       parentBranchMetadata = {
         parentQuotationId: source.id,
         parentQuotationNo: source.quotation_no,
         quotationType: "option",
         branchPath: null,
-        sequence: nextOptionSequence,
+        sequence: optionNo,
       };
     } else {
       const { data: siblingQuotations, error: siblingQuotationsError } = await supabase
@@ -3476,17 +3477,15 @@ async function copyQuotation(
         redirectWithMessage(redirectPath, "Could not create option. The parent quotation was not changed.");
       }
 
-      const nextOptionSequence = nextDirectChildSequence(siblingQuotations ?? [], parentQuotationNo, "option");
-
-      optionNo = nextOptionSequence + 1;
-      quotationNo = `${parentQuotationNo}-OPT${nextOptionSequence}`;
-      title = `${baseOptionTitle(source.title)} - Option ${nextOptionSequence}`;
+      optionNo = nextQuotationOptionSequence(siblingQuotations ?? [], parentQuotationNo);
+      quotationNo = `${parentQuotationNo}-OPT${optionNo}`;
+      title = `${baseOptionTitle(source.title)} - Option ${optionNo}`;
       parentBranchMetadata = {
         parentQuotationId: source.id,
         parentQuotationNo,
         quotationType: "option",
         branchPath: quotationNo,
-        sequence: nextOptionSequence,
+        sequence: optionNo,
       };
     }
   }

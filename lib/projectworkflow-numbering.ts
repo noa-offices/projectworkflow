@@ -33,7 +33,7 @@ export function formatQuotationNumber(
   }
 
   if (variant.type === "option") {
-    return `${base}-OPT${sequence}`;
+    return `${base}-OPT${Math.max(2, sequence)}`;
   }
 
   return base;
