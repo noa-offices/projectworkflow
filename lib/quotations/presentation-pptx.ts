@@ -3,6 +3,7 @@ import { extname, join } from "node:path";
 import PptxGenJS from "pptxgenjs";
 import sharp from "sharp";
 import { FALLBACK_COMPANY_PROFILE } from "@/lib/company-profile";
+import { formatQuotationReferenceWithOption } from "@/lib/quotations/option-display-label";
 import { formatBrandOriginSupplier, specificationWithoutDuplicateCode } from "@/lib/quotations/format-quotation-row";
 import type {
   LoadedQuotationPresentationData,
@@ -1160,6 +1161,7 @@ async function addAreaSlide(slide: PptxSlide, v: {
 }
 
 export async function exportQuotationPresentationPptx(data: LoadedQuotationPresentationData) {
+  const quotationReference = formatQuotationReferenceWithOption(data.quotation.quotation_no, data.quotation.optionLabel);
   const settings = data.initialSettings;
   const activeItems = data.items.filter((item) => item.is_active !== false);
   const hiddenItemIds = new Set(settings.hiddenItemIds);
@@ -1279,7 +1281,7 @@ export async function exportQuotationPresentationPptx(data: LoadedQuotationPrese
         companyDisplayName: data.companyProfile.displayName,
         date: formatDesignDate(data.quotation.quotation_date),
         logoUrl: data.companyProfile.logoUrl,
-        quotationNo: data.quotation.quotation_no,
+        quotationNo: quotationReference,
       };
       if (slideDef.type === "cover") {
         await addCoverSlide(slide, {
@@ -1321,7 +1323,7 @@ export async function exportQuotationPresentationPptx(data: LoadedQuotationPrese
         chipText: data.project?.project_name ?? data.quotation.title,
         companyDisplayName: data.companyProfile.displayName,
         note,
-        quotationNo: data.quotation.quotation_no,
+        quotationNo: quotationReference,
         title,
       };
       if (main) {
@@ -1371,7 +1373,7 @@ export async function exportQuotationPresentationPptx(data: LoadedQuotationPrese
           positionY: override?.imagePositionY ?? 50,
           preparedBy: data.companyProfile.displayName,
           product,
-          quotationNo: data.quotation.quotation_no,
+          quotationNo: quotationReference,
           sectionTitle: titledSectionsById.get(section.id) ?? section.section_title,
           showSpecification: settings.contentVisibility.specification,
           summary: visibleBrandOrigin || item.category_name_snapshot?.trim() || data.project?.project_name || null,

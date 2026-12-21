@@ -1,4 +1,5 @@
 import { documentFinishRows } from "@/lib/quotations/linked-finish-snapshot";
+import { loadQuotationOptionSiblings, quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getCompanyProfile, isRemoteOrAppLogo, type CompanyProfile } from "@/lib/company-profile";
@@ -22,6 +23,8 @@ export type PresentationQuotation = {
   client_id: string;
   project_id: string;
   quotation_no: string | null;
+  option_no?: number | null;
+  optionLabel?: string | null;
   title: string;
   quotation_date: string;
 };
@@ -221,7 +224,7 @@ export async function loadQuotationPresentationData(
 
   const { data: quotation, error: quotationError } = await supabase
     .from("quotations")
-    .select("id,client_id,project_id,quotation_no,title,quotation_date")
+    .select("id,client_id,project_id,quotation_no,option_no,title,quotation_date")
     .eq("id", quotationId)
     .single<PresentationQuotation>();
 
@@ -229,7 +232,7 @@ export async function loadQuotationPresentationData(
     return null;
   }
 
-  const [{ data: client }, { data: project }, { data: sections }, { data: items }, { data: presentationSettings }, companyProfile] =
+  const [{ data: client }, { data: project }, { data: sections }, { data: items }, { data: presentationSettings }, companyProfile, optionSiblings] =
     await Promise.all([
       supabase
         .from("clients")
@@ -262,7 +265,9 @@ export async function loadQuotationPresentationData(
         .eq("quotation_id", quotationId)
         .maybeSingle<PresentationSettingsRecord>(),
       getCompanyProfile(),
+      loadQuotationOptionSiblings(supabase, quotation),
     ]);
+  const optionDisplay = quotationOptionDisplayLabel(quotation, optionSiblings);
 
   const documentItems = (items ?? []).map(({ linked_finish_snapshot, ...item }) => ({
     ...item,
@@ -331,7 +336,7 @@ export async function loadQuotationPresentationData(
     mainLayoutImageUrlById: Object.fromEntries(mainLayoutImageEntries),
     presentationOverrideImageUrlByItemId: Object.fromEntries(presentationOverrideImageEntries),
     project: project ?? null,
-    quotation,
+    quotation: { ...quotation, optionLabel: optionDisplay.folderHasOptions ? optionDisplay.label : null },
     sectionOverrideImageUrlBySectionAndField: Object.fromEntries(sectionOverrideImageEntries),
     sections: sections ?? [],
   };

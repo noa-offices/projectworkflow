@@ -1,4 +1,5 @@
 import { documentFinishRows } from "@/lib/quotations/linked-finish-snapshot";
+import { formatQuotationReferenceWithOption, loadQuotationOptionSiblings, quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -74,6 +75,7 @@ type Quotation = {
   payment_terms?: string | null;
   project_id: string | null;
   quotation_no: string | null;
+  optionLabel?: string | null;
   revision_no: number;
   title: string;
   quotation_date: string;
@@ -617,7 +619,7 @@ function ProductPageHeader({
         <p className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">Specification Sheet</p>
       </div>
       <dl className="spec-client-reference grid min-w-[190px] grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-right">
-        <MetaLine label="Ref No." value={quotation.quotation_no ?? "Draft"} />
+        <MetaLine label="Ref No." value={formatQuotationReferenceWithOption(quotation.quotation_no ?? "Draft", quotation.optionLabel)} />
         <MetaLine label="Date" value={quotation.quotation_date} />
         <MetaLine label="Project" value={projectReferenceDisplay} />
         <MetaLine label="Page" value={`${pageNumber} / ${totalPages}`} />
@@ -638,7 +640,7 @@ function SpecSheetHeader({
   totalPages,
 }: Parameters<typeof ProductPageHeader>[0]) {
   const columns = [
-    ["Ref No.", quotation.quotation_no ?? "Draft"],
+    ["Ref No.", formatQuotationReferenceWithOption(quotation.quotation_no ?? "Draft", quotation.optionLabel)],
     ["Date", quotation.quotation_date],
     ["Project", projectReferenceDisplay],
     ["Page", `${pageNumber} / ${totalPages}`],
@@ -736,7 +738,7 @@ function DividerPage({
     <section className="spec-page flex min-h-[277mm] flex-col bg-white p-12 shadow-sm ring-1 ring-zinc-200">
       <div className="flex items-start justify-between text-xs text-zinc-500">
         <span className="font-bold uppercase tracking-[0.2em]">Specification Sheet</span>
-        <span>{quotation.quotation_no ?? "Draft"}</span>
+        <span>{formatQuotationReferenceWithOption(quotation.quotation_no ?? "Draft", quotation.optionLabel)}</span>
       </div>
       <div className="flex flex-1 items-center justify-center py-16 text-center">
         <div>
@@ -1085,29 +1087,30 @@ export default async function SpecificationPage({ params, searchParams }: Specif
   const message = (await searchParams)?.message;
   const supabase = await createSupabaseClient();
 
-  const { data: quotation, error: quotationError } = await supabase
+  const { data: savedQuotation, error: quotationError } = await supabase
     .from("quotations")
     .select("id,client_id,project_id,quotation_no,revision_no,title,quotation_date,legacy_reference,option_no,layout_settings,currency,vat_percent,overall_discount_type,overall_discount_value,payment_terms,validity,delivery_terms,warranty_terms,notes")
     .eq("id", id)
     .single<Quotation>();
 
-  if (quotationError || !quotation) {
+  if (quotationError || !savedQuotation) {
     notFound();
   }
 
-  const projectId = validUuidOrNull(quotation.project_id);
+  const projectId = validUuidOrNull(savedQuotation.project_id);
   const [
     { data: client },
     projectResult,
     { data: sections },
     { data: items },
     { data: materialGroupOrders, error: materialGroupOrdersError },
+    optionSiblings,
   ] =
     await Promise.all([
       supabase
         .from("clients")
         .select("id,client_number,company_name")
-        .eq("id", quotation.client_id)
+        .eq("id", savedQuotation.client_id)
         .single<Client>(),
       projectId
         ? supabase
@@ -1137,7 +1140,10 @@ export default async function SpecificationPage({ params, searchParams }: Specif
         .select("id,sort_order")
         .eq("is_active", true)
         .returns<ProductTemplateMaterialGroupOrder[]>(),
+      loadQuotationOptionSiblings(supabase, savedQuotation),
     ]);
+  const optionDisplay = quotationOptionDisplayLabel(savedQuotation, optionSiblings);
+  const quotation = { ...savedQuotation, optionLabel: optionDisplay.folderHasOptions ? optionDisplay.label : null };
   const project = projectResult.data;
   const resolvedDocumentSetup = resolveDocumentSetup({
     client: client ?? null,
@@ -1496,7 +1502,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
         imageItems={specificationImageItems}
         pageCount={totalPages}
         quotationId={quotation.id}
-        quotationNo={quotation.quotation_no ?? "Draft"}
+        quotationNo={formatQuotationReferenceWithOption(quotation.quotation_no ?? "Draft", quotation.optionLabel) ?? "Draft"}
       >
         <div className="spec-sheet mx-auto box-border w-[210mm] max-w-full">
         {specificationVisibility.showFrontPage ? (
@@ -1526,7 +1532,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
               </div>
               <div className="flex justify-end pt-1 text-right">
                 <dl className="spec-client-reference grid w-full max-w-[230px] grid-cols-[70px_minmax(0,1fr)] gap-x-4 gap-y-2 border-l border-zinc-200 pl-5">
-                  <MetaLine label="Ref No." value={quotation.quotation_no ?? "Draft"} />
+                  <MetaLine label="Ref No." value={formatQuotationReferenceWithOption(quotation.quotation_no ?? "Draft", quotation.optionLabel)} />
                   <MetaLine label="Date" value={quotation.quotation_date} />
                 </dl>
               </div>

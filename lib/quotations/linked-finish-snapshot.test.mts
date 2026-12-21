@@ -100,6 +100,8 @@ test("specification page and preview render separate screen headings, codes and 
           return this;
         },
         eq() { return this; }, order() { return this; },
+        ilike() { return this; },
+        then(resolve: (result: { data: never[] }) => void) { resolve({ data: [] }); },
         single() { return { data: tables[table] }; }, returns() { return { data: tables[table] }; },
       };
     },

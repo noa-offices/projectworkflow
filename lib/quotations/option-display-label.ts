@@ -3,6 +3,10 @@ import { quotationOptionFolderRoot as quotationOptionDisplayRoot } from "../quot
 
 export { quotationOptionDisplayRoot };
 
+export function formatQuotationReferenceWithOption(quotationNo: string | null, optionLabel?: string | null) {
+  return optionLabel ? [quotationNo, optionLabel].filter(Boolean).join(" · ") : quotationNo;
+}
+
 type OptionQuotation = {
   quotation_no?: string | null;
   option_no?: number | null;
