@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { requireActiveUser } from "@/lib/auth";
+import { attachmentContentDisposition } from "@/lib/http/content-disposition";
 import { loadDeliveryNoteSettings } from "@/lib/quotations/delivery-note-settings-store";
 import { loadQuotationDerivedDocumentData } from "@/lib/quotations/derived-document-data";
 import { generatePdfBuffer } from "@/lib/server/generate-pdf-buffer";
@@ -92,7 +93,7 @@ export async function GET(request: NextRequest, { params }: DownloadDeliveryNote
     return new Response(pdfBody, {
       headers: {
         "Cache-Control": "no-store",
-        "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        "Content-Disposition": attachmentContentDisposition(filename),
         "Content-Type": "application/pdf",
       },
     });

@@ -1,4 +1,5 @@
 import { requireActiveUser } from "@/lib/auth";
+import { attachmentContentDisposition } from "@/lib/http/content-disposition";
 import { loadQuotationPresentationData } from "@/lib/quotations/presentation-document";
 import { exportQuotationPresentationPptx } from "@/lib/quotations/presentation-pptx";
 
@@ -45,7 +46,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Content-Disposition": attachmentContentDisposition(fileName),
         "Cache-Control": "no-store",
       },
     });
