@@ -1,4 +1,11 @@
 import { documentFinishRows } from "@/lib/quotations/linked-finish-snapshot";
+import {
+  applySpecificationSectionPages,
+  readHiddenSpecificationSectionPages,
+  specificationSectionPageKey,
+  specificationSectionPageKeyCounts,
+  visibleSummaryFields,
+} from "@/lib/quotations/specification-section-pages";
 import { formatQuotationReferenceWithOption, loadQuotationOptionSiblings, quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -284,14 +291,14 @@ async function signedImageUrl(value: string | null, supabase: Awaited<ReturnType
 }
 
 function projectContactLine(project?: Project | null) {
-  return [
-    project?.attention_to ? `Attn: ${project.attention_to}` : null,
-    project?.attention_mobile ? `Mob: ${project.attention_mobile}` : null,
-    project?.attention_landline ? `Tel: ${project.attention_landline}` : null,
-    project?.attention_email ? `Email: ${project.attention_email}` : null,
-    project?.po_box ? `PO Box: ${project.po_box}` : null,
-  ]
-    .filter(Boolean)
+  return visibleSummaryFields([
+    ["Attn", project?.attention_to],
+    ["Mob", project?.attention_mobile],
+    ["Tel", project?.attention_landline],
+    ["Email", project?.attention_email],
+    ["PO Box", project?.po_box],
+  ])
+    .map(([label, value]) => `${label}: ${value}`)
     .join(" / ");
 }
 
@@ -1302,13 +1309,13 @@ export default async function SpecificationPage({ params, searchParams }: Specif
   }
 
   const sectionById = new Map(activeSections.map((section) => [section.id, section]));
-  const documentPages: SpecDocumentPage[] = [];
+  const plannedPages: SpecDocumentPage[] = [];
   let nextPageNumber = specificationVisibility.showFrontPage ? 2 : 1;
   let productSerial = 0;
 
   for (const section of printableSections) {
     if (section.renderAsMainOnly) {
-      documentPages.push({ type: "divider", section, pageNumber: nextPageNumber });
+      plannedPages.push({ type: "divider", section, pageNumber: nextPageNumber });
       nextPageNumber += 1;
       continue;
     }
@@ -1320,7 +1327,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
       if (isBlankRow(item)) continue;
 
       if (isHeadingRow(item) || isNoteRow(item)) {
-        documentPages.push({
+        plannedPages.push({
           type: "text",
           item,
           mainSection,
@@ -1348,7 +1355,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
           : [],
         { allowContinuation: item.allow_material_continuation_page, descriptionContinues },
       );
-      documentPages.push({
+      plannedPages.push({
         type: "product",
         description: chunks[0] ?? null,
         descriptionContinues,
@@ -1363,7 +1370,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
       nextPageNumber += 1;
 
       for (const [chunkIndex, description] of chunks.slice(1).entries()) {
-        documentPages.push({
+        plannedPages.push({
           type: "description_continuation",
           description,
           descriptionContinues: chunkIndex < chunks.length - 2,
@@ -1377,7 +1384,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
       }
 
       for (const segments of finishPlan.continuationPages) {
-        documentPages.push({
+        plannedPages.push({
           type: "materials_continuation",
           item,
           mainSection,
@@ -1391,7 +1398,14 @@ export default async function SpecificationPage({ params, searchParams }: Specif
     }
   }
 
-  const totalPages = Math.max(nextPageNumber - 1, specificationVisibility.showFrontPage ? 1 : 0);
+  const hiddenSectionPages = readHiddenSpecificationSectionPages(savedSpecification.hiddenSectionPages);
+  const { pages: documentPages, totalPages } = applySpecificationSectionPages(plannedPages, hiddenSectionPages, specificationVisibility.showFrontPage);
+  const dividerSections = printableSections.filter((section) => section.renderAsMainOnly);
+  const dividerKeyCounts = specificationSectionPageKeyCounts(dividerSections);
+  const sectionPages = dividerSections.map((section) => {
+    const key = specificationSectionPageKey(section);
+    return { id: section.id, key, title: section.section_title?.trim() || "SECTION", ambiguous: dividerKeyCounts.get(key) !== 1 };
+  });
   const COMPANY_PROFILE = await getCompanyProfile();
   const hasLogo = hasUsableCompanyLogo(COMPANY_PROFILE.logoPath);
   const canManageRecords =
@@ -1402,6 +1416,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
     profile?.role === "sales_coordinator" ||
     profile?.role === "designer";
   const specificationSettings: SpecificationSettings = {
+    hiddenSectionPages,
     itemImageOverrides,
     productImageFit: specificationLayout.productImageFit,
     productImageSize: specificationLayout.productImageSize,
@@ -1437,15 +1452,25 @@ export default async function SpecificationPage({ params, searchParams }: Specif
       name: page.item.item_name_snapshot || page.item.model_snapshot || page.item.item_code_snapshot || `Item ${page.serial}`,
       thumbnailUrl: proposedImageUrlByItemId.get(page.item.id) ?? null,
     }));
-  const showFrontPageLeftColumn =
-    specificationVisibility.showFrontPageClient ||
-    specificationVisibility.showFrontPageLocation ||
-    specificationVisibility.showFrontPageAttentionContact;
-  const showFrontPageRightColumn =
-    specificationVisibility.showFrontPageProjectReference ||
-    specificationVisibility.showFrontPageTelephone ||
-    specificationVisibility.showFrontPagePoBox ||
-    specificationVisibility.showFrontPageProjectAddress;
+  const savedHeader = isRecord(savedDocumentSetup.header) ? savedDocumentSetup.header : {};
+  const summaryReference = [
+    savedHeader.reference, project?.project_name, quotation.legacy_reference, quotation.title,
+  ].find((value): value is string => typeof value === "string" && Boolean(value.trim()) && value.trim() !== "-");
+  const summaryClient = [savedHeader.clientDisplayName, client?.company_name]
+    .find((value): value is string => typeof value === "string" && Boolean(value.trim()) && value.trim() !== "-");
+  const frontPageColumns = [
+    visibleSummaryFields([
+      ["Client", specificationVisibility.showFrontPageClient ? summaryClient : null],
+      ["Location", specificationVisibility.showFrontPageLocation ? resolvedDocumentSetup.header.location || project?.location : null],
+      ["Attention / Contact", specificationVisibility.showFrontPageAttentionContact ? resolvedDocumentSetup.header.contactName || projectContactLine(project) : null],
+    ]),
+    visibleSummaryFields([
+      ["Project / Reference", specificationVisibility.showFrontPageProjectReference ? summaryReference : null],
+      ["Telephone", specificationVisibility.showFrontPageTelephone ? resolvedDocumentSetup.header.telephone || project?.attention_landline : null],
+      ["PO Box", specificationVisibility.showFrontPagePoBox ? resolvedDocumentSetup.header.poBox || project?.po_box : null],
+      ["Project Address", specificationVisibility.showFrontPageProjectAddress ? resolvedDocumentSetup.header.projectAddress || project?.project_address : null],
+    ]),
+  ].filter((column) => column.length > 0);
 
   return (
     <main className="min-h-screen overflow-x-hidden bg-zinc-100 px-4 py-5 font-sans text-zinc-950 xl:overflow-x-visible print:bg-white print:p-0">
@@ -1497,6 +1522,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
       <SpecificationPreview
         backHref={`/quotations/${quotation.id}`}
         canManage={canManageRecords && !isQuotationLocked(quotation)}
+        sectionPages={sectionPages}
         downloadHref={`/quotations/${quotation.id}/download-specification`}
         initialSettings={specificationSettings}
         imageItems={specificationImageItems}
@@ -1542,29 +1568,19 @@ export default async function SpecificationPage({ params, searchParams }: Specif
           <section className="flex flex-1 items-center justify-center py-10">
             <div className="w-full max-w-[680px]">
               <p className="text-xs font-bold uppercase tracking-[0.26em] text-zinc-400">Project Summary</p>
-              {specificationVisibility.showFrontPageProjectTitle ? (
+              {specificationVisibility.showFrontPageProjectTitle && summaryReference ? (
                 <h1 className="mt-4 text-[46px] font-bold leading-[1.05] tracking-tight text-zinc-950">
-                  {projectReferenceDisplay}
+                  {summaryReference.trim()}
                 </h1>
               ) : null}
               <div className="mt-8 h-px w-28 bg-zinc-300" />
-              {showFrontPageLeftColumn || showFrontPageRightColumn ? (
-                <div className={`mt-10 grid gap-x-14 gap-y-8 ${showFrontPageLeftColumn && showFrontPageRightColumn ? "md:grid-cols-2" : "grid-cols-1"}`}>
-                  {showFrontPageLeftColumn ? (
-                    <dl className="grid content-start gap-7">
-                      {specificationVisibility.showFrontPageClient ? <InfoLine label="Client" value={resolvedDocumentSetup.header.clientDisplayName || client?.company_name || "Client"} /> : null}
-                      {specificationVisibility.showFrontPageLocation ? <InfoLine label="Location" value={resolvedDocumentSetup.header.location || project?.location} /> : null}
-                      {specificationVisibility.showFrontPageAttentionContact ? <InfoLine label="Attention / Contact" value={resolvedDocumentSetup.header.contactName || projectContactLine(project)} /> : null}
+              {frontPageColumns.length > 0 ? (
+                <div className={`mt-10 grid gap-x-14 gap-y-8 ${frontPageColumns.length === 2 ? "md:grid-cols-2" : "grid-cols-1"}`}>
+                  {frontPageColumns.map((column) => (
+                    <dl key={column[0]?.[0]} className="grid content-start gap-7">
+                      {column.map(([label, value]) => <InfoLine key={label} label={label} value={value} />)}
                     </dl>
-                  ) : null}
-                  {showFrontPageRightColumn ? (
-                    <dl className="grid content-start gap-7">
-                      {specificationVisibility.showFrontPageProjectReference ? <InfoLine label="Project / Reference" value={projectReferenceDisplay} /> : null}
-                      {specificationVisibility.showFrontPageTelephone ? <InfoLine label="Telephone" value={resolvedDocumentSetup.header.telephone || project?.attention_landline} /> : null}
-                      {specificationVisibility.showFrontPagePoBox ? <InfoLine label="PO Box" value={resolvedDocumentSetup.header.poBox || project?.po_box} /> : null}
-                      {specificationVisibility.showFrontPageProjectAddress ? <InfoLine label="Project Address" value={resolvedDocumentSetup.header.projectAddress || project?.project_address} /> : null}
-                    </dl>
-                  ) : null}
+                  ))}
                 </div>
               ) : null}
             </div>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { updateSpecificationSettings } from "@/app/quotations/actions";
+import { specificationSectionPageField } from "@/lib/quotations/specification-section-pages";
 import type { SpecificationLayoutSettings } from "@/lib/quotations/document-setup";
 import { documentVisibilityFieldMarker } from "@/lib/quotations/document-visibility-form";
 import { uploadQuotationSpecificationImage } from "@/lib/quotation-image-upload";
@@ -19,6 +20,7 @@ type PreviewMetrics = {
 };
 
 export type SpecificationSettings = SpecificationLayoutSettings & {
+  hiddenSectionPages?: string[];
   itemImageOverrides: Record<string, SpecificationItemImageOverride>;
   showBrand: boolean;
   showCategory: boolean;
@@ -103,6 +105,7 @@ export function SpecificationPreview({
   pageCount,
   quotationId,
   quotationNo,
+  sectionPages = [],
 }: {
   backHref: string;
   canManage: boolean;
@@ -113,6 +116,7 @@ export function SpecificationPreview({
   pageCount: number;
   quotationId: string;
   quotationNo: string;
+  sectionPages?: { id: string; key: string; title: string; ambiguous: boolean }[];
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -604,6 +608,27 @@ export function SpecificationPreview({
           />
         </SettingsGroup>
 
+        {canManage && sectionPages.length > 0 ? (
+          <SettingsGroup title="Section Pages">
+            {sectionPages.map(({ id, key, title, ambiguous }) => (
+              <SettingToggle
+                key={id}
+                label={`Show section page · ${title}`}
+                name={specificationSectionPageField(key)}
+                checked={ambiguous || !settings.hiddenSectionPages?.includes(key)}
+                disabled={ambiguous}
+                onChange={(checked) => {
+                  const hidden = settings.hiddenSectionPages ?? [];
+                  updateSetting("hiddenSectionPages", checked ? hidden.filter((entry) => entry !== key) : [...hidden, key]);
+                }}
+              />
+            ))}
+            {sectionPages.some((section) => section.ambiguous) ? (
+              <p className="text-xs text-zinc-500">Sections with the same name and order stay visible.</p>
+            ) : null}
+          </SettingsGroup>
+        ) : null}
+
         <SettingsGroup title="Front Page">
           <SettingToggle
             checked={settings.showFrontPage}
@@ -699,8 +724,8 @@ export function SpecificationPreview({
             <button
               type="button"
               className="ml-1 font-semibold underline"
-              onClick={() => setSettings(({ itemImageOverrides, productImageFit, productImageSize, textDensity }) => ({
-                ...defaultSettings, itemImageOverrides, productImageFit, productImageSize, textDensity,
+              onClick={() => setSettings(({ itemImageOverrides, productImageFit, productImageSize, textDensity, hiddenSectionPages }) => ({
+                ...defaultSettings, itemImageOverrides, productImageFit, productImageSize, textDensity, hiddenSectionPages,
               }))}
             >
               Switch details back on
@@ -718,7 +743,7 @@ export function SpecificationPreview({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setSettings((current) => ({ ...defaultSettings, itemImageOverrides: current.itemImageOverrides }))}
+              onClick={() => setSettings((current) => ({ ...defaultSettings, itemImageOverrides: current.itemImageOverrides, hiddenSectionPages: current.hiddenSectionPages }))}
               className="min-h-10 rounded-lg border border-zinc-300 px-3 text-sm font-semibold text-zinc-700"
             >
               Reset document defaults
