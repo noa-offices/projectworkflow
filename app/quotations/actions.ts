@@ -100,8 +100,10 @@ import {
   documentSetupRecord,
   mergeDocumentSetupIntoLayoutSettings,
 } from "@/lib/quotations/document-setup";
+import { documentSetupFormChanges, type DocumentSetupQuotationFields } from "@/lib/quotations/document-setup-form";
 import {
   allSpecificationVisibilityOffMessage,
+  documentVisibilityFieldMarker,
   mergeSubmittedDocumentVisibility,
   specificationVisibilityFieldName,
 } from "@/lib/quotations/document-visibility-form";
@@ -5204,10 +5206,6 @@ export async function updateQuotationEnquiryDetails(formData: FormData) {
   redirectWithMessage(`/quotations/${id}`, "Enquiry details updated.");
 }
 
-function documentSetupText(formData: FormData, name: string) {
-  return textValue(formData, name);
-}
-
 function documentSetupBooleanGroup(formData: FormData, prefix: keyof typeof defaultDocumentVisibility, saved: unknown) {
   return mergeSubmittedDocumentVisibility(
     formData,
@@ -5364,81 +5362,48 @@ export async function updateQuotationDocumentSetup(formData: FormData) {
   const supabase = await createSupabaseClient();
   const { data: quotation, error: quotationError } = await supabase
     .from("quotations")
-    .select("id,title,quotation_no,layout_settings")
+    .select("id,title,quotation_no,layout_settings,delivery_terms,notes,overall_discount_type,overall_discount_value,payment_terms,quotation_date,validity,vat_percent,warranty_terms,legacy_reference")
     .eq("id", quotationId)
     .eq("client_id", clientId)
-    .maybeSingle<{ id: string; title: string; quotation_no: string | null; layout_settings: Record<string, unknown> | null }>();
+    .maybeSingle<DocumentSetupQuotationFields & { id: string; quotation_no: string | null; layout_settings: unknown }>();
 
   if (quotationError || !quotation) {
     console.error("QUOTATION DOCUMENT SETUP READ ERROR", quotationError?.message);
     redirectWithMessage(redirectPath, "Document setup could not be saved. Quotation items were not changed.");
   }
 
-  const reference = documentSetupText(formData, "reference");
+  const existingSetup = documentSetupRecord(quotation.layout_settings);
+  const changes = documentSetupFormChanges(formData, quotation, existingSetup, {
+    discountTypes,
+    today: new Date().toISOString().slice(0, 10),
+  });
+  const hasVisibilityFields = formData.has(documentVisibilityFieldMarker);
+  if (!hasVisibilityFields && !Object.keys(changes.setup).length && !Object.keys(changes.quotation).length) {
+    redirectWithMessage(redirectPath, "Document setup saved.");
+  }
+
   const quotationPayload = {
     // Quotation OUTPUT currency is fixed at AED (business rule) - submitted currency is
     // never trusted here. Source/product pricing currencies are untouched elsewhere.
     currency: defaultCurrency,
-    delivery_terms: optionalTextValue(formData, "delivery_terms"),
-    legacy_reference: reference || null,
-    notes: optionalTextValue(formData, "client_intro_note"),
-    overall_discount_type: allowedText(formData, "overall_discount_type", discountTypes, "amount"),
-    overall_discount_value: Math.max(numberValue(formData, "overall_discount_value", 0), 0),
-    payment_terms: optionalTextValue(formData, "payment_terms"),
-    quotation_date: documentSetupText(formData, "quotation_date") || new Date().toISOString().slice(0, 10),
-    title: reference || quotation.title,
-    validity: optionalTextValue(formData, "validity"),
-    vat_percent: numberValue(formData, "vat_percent", 5),
-    warranty_terms: optionalTextValue(formData, "warranty_terms"),
+    ...changes.quotation,
   };
-  const existingSetup = documentSetupRecord(quotation.layout_settings);
   const existingVisibility = recordValue(existingSetup.visibility) ?? {};
   const specificationVisibility = documentSetupBooleanGroup(formData, "specification", existingVisibility.specification);
   const nextDocumentSetup = {
     ...existingSetup,
-    commercial: {
-      currency: quotationPayload.currency,
-      deliveryTerms: quotationPayload.delivery_terms ?? "",
-      overallDiscountType: quotationPayload.overall_discount_type,
-      overallDiscountValue: quotationPayload.overall_discount_value,
-      paymentTerms: quotationPayload.payment_terms ?? "",
-      termsNote: documentSetupText(formData, "terms_note"),
-      validity: quotationPayload.validity ?? "",
-      vatPercent: quotationPayload.vat_percent,
-      warrantyTerms: quotationPayload.warranty_terms ?? "",
-    },
-    header: {
-      clientDisplayName: documentSetupText(formData, "client_display_name"),
-      contactEmail: documentSetupText(formData, "contact_email"),
-      contactName: documentSetupText(formData, "contact_name"),
-      contactPhone: documentSetupText(formData, "contact_phone"),
-      location: documentSetupText(formData, "location"),
-      poBox: documentSetupText(formData, "po_box"),
-      projectAddress: documentSetupText(formData, "project_address"),
-      quotationDate: quotationPayload.quotation_date,
-      reference,
-      telephone: documentSetupText(formData, "telephone"),
-    },
-    notes: {
-      clientClosingNote: documentSetupText(formData, "client_closing_note"),
-      clientIntroNote: documentSetupText(formData, "client_intro_note"),
-      deliveryInstallNote: documentSetupText(formData, "delivery_install_note"),
-      exclusionNote: documentSetupText(formData, "exclusion_note"),
-      footerNote: documentSetupText(formData, "footer_note"),
-      internalNote: documentSetupText(formData, "internal_note"),
-      termsNote: documentSetupText(formData, "terms_note"),
-    },
-    revisionOption: {
-      clientFacingNote: documentSetupText(formData, "revision_option_client_note"),
-      internalNote: documentSetupText(formData, "revision_option_internal_note"),
-      reason: documentSetupText(formData, "revision_option_reason"),
-    },
-    visibility: {
-      ...existingVisibility,
-      quotation: documentSetupBooleanGroup(formData, "quotation", existingVisibility.quotation).values,
-      specification: specificationVisibility.values,
-      presentation: documentSetupBooleanGroup(formData, "presentation", existingVisibility.presentation).values,
-    },
+    ...changes.setup,
+    ...(changes.setup.commercial && {
+      commercial: { ...changes.setup.commercial, currency: quotationPayload.currency },
+    }),
+    ...(hasVisibilityFields && {
+      visibility: {
+        ...existingVisibility,
+        quotation: documentSetupBooleanGroup(formData, "quotation", existingVisibility.quotation).values,
+        specification: specificationVisibility.values,
+        presentation: documentSetupBooleanGroup(formData, "presentation", existingVisibility.presentation).values,
+      },
+    }),
   };
   const { error: quotationUpdateError } = await supabase
     .from("quotations")
@@ -5453,19 +5418,10 @@ export async function updateQuotationDocumentSetup(formData: FormData) {
     redirectWithMessage(redirectPath, "Document setup could not be saved. Quotation items were not changed.");
   }
 
-  if (projectId) {
+  if (projectId && Object.keys(changes.project).length) {
     const { error: projectUpdateError } = await supabase
       .from("projects")
-      .update({
-        attention_email: documentSetupText(formData, "contact_email") || null,
-        attention_landline: documentSetupText(formData, "telephone") || null,
-        attention_mobile: documentSetupText(formData, "contact_phone") || null,
-        attention_to: documentSetupText(formData, "contact_name") || null,
-        location: documentSetupText(formData, "location") || null,
-        po_box: documentSetupText(formData, "po_box") || null,
-        project_address: documentSetupText(formData, "project_address") || null,
-        project_name: reference || quotation.title,
-      })
+      .update(changes.project)
       .eq("id", projectId);
 
     if (projectUpdateError) {
@@ -5479,9 +5435,9 @@ export async function updateQuotationDocumentSetup(formData: FormData) {
     entityId: quotation.id,
     action: "document_setup_updated",
     title: "Document setup updated",
-    description: quotationLabel(quotationPayload.title, quotation.quotation_no),
+    description: quotationLabel(quotationPayload.title ?? quotation.title, quotation.quotation_no),
     metadata: {
-      quotationLabel: quotationLabel(quotationPayload.title, quotation.quotation_no),
+      quotationLabel: quotationLabel(quotationPayload.title ?? quotation.title, quotation.quotation_no),
     },
     actorName: displayName,
     createdBy: user.id,

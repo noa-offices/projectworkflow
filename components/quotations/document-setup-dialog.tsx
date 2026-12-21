@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
 import { updateQuotationDocumentSetup } from "@/app/quotations/actions";
 import type { ResolvedDocumentSetup } from "@/lib/quotations/document-setup";
+import { keepChangedDocumentSetupFields } from "@/lib/quotations/document-setup-form";
 import { documentVisibilityFieldMarker } from "@/lib/quotations/document-visibility-form";
 
 type DocumentSetupDialogProps = {
@@ -36,6 +37,10 @@ export function DocumentSetupDialog({
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]>("Header Details");
   const [isSaving, setIsSaving] = useState(false);
   const [, startTransition] = useTransition();
+  const initialFormData = useRef<FormData | null>(null);
+  const captureInitialForm = useCallback((form: HTMLFormElement | null) => {
+    initialFormData.current = form ? new FormData(form) : null;
+  }, []);
   const systemFields = useMemo(() => [
     ["Quotation No", setup.header.quotationNo ?? "Draft"],
     ["Quotation Folder", setup.header.folderNo ?? "Legacy"],
@@ -46,9 +51,21 @@ export function DocumentSetupDialog({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSaving) return;
+    if (isSaving || !initialFormData.current) return;
 
     const formData = new FormData(event.currentTarget);
+    keepChangedDocumentSetupFields(formData, initialFormData.current);
+    const invalidInput = Array.from(event.currentTarget.elements).find(
+      (field) => field instanceof HTMLInputElement && formData.has(field.name) && !field.validity.valid,
+    );
+    if (invalidInput instanceof HTMLInputElement) {
+      const panel = invalidInput.closest("[data-setup-tab]");
+      const tab = tabs.find((tab) => panel?.getAttribute("data-setup-tab") === tab);
+      if (tab) setActiveTab(tab);
+      requestAnimationFrame(() => invalidInput.reportValidity());
+      return;
+    }
+
     setIsSaving(true);
     startTransition(() => {
       void updateQuotationDocumentSetup(formData).finally(() => {
@@ -84,7 +101,7 @@ export function DocumentSetupDialog({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+            <form ref={captureInitialForm} onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
               <input type="hidden" name="quotation_id" value={quotationId} />
               <input type="hidden" name="client_id" value={clientId} />
               <input type="hidden" name="project_id" value={projectId ?? ""} />
@@ -109,7 +126,7 @@ export function DocumentSetupDialog({
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-                {activeTab === "Header Details" ? (
+                <div hidden={activeTab !== "Header Details"} data-setup-tab="Header Details">
                   <div className="grid gap-5 lg:grid-cols-[280px_1fr]">
                     <section className="rounded-md border border-zinc-200 bg-zinc-50 p-4">
                       <h3 className="text-sm font-semibold text-zinc-950">System Numbers</h3>
@@ -140,9 +157,9 @@ export function DocumentSetupDialog({
                       <TextArea name="project_address" label="Project Address" defaultValue={setup.header.projectAddress} />
                     </section>
                   </div>
-                ) : null}
+                </div>
 
-                {activeTab === "Commercial Terms" ? (
+                <div hidden={activeTab !== "Commercial Terms"} data-setup-tab="Commercial Terms">
                   <section className="grid gap-4 md:grid-cols-2">
                     <Field name="payment_terms" label="Payment Terms" defaultValue={setup.commercial.paymentTerms} />
                     <Field name="validity" label="Validity" defaultValue={setup.commercial.validity} />
@@ -160,9 +177,9 @@ export function DocumentSetupDialog({
                     <Field name="overall_discount_value" label="Extra Discount Value" defaultValue={setup.commercial.overallDiscountValue} type="number" />
                     <TextArea name="terms_note" label="Special Commercial Notes" defaultValue={setup.notes.termsNote} className="md:col-span-2" />
                   </section>
-                ) : null}
+                </div>
 
-                {activeTab === "Document Visibility" ? (
+                <div hidden={activeTab !== "Document Visibility"} data-setup-tab="Document Visibility">
                   <div className="grid gap-4 lg:grid-cols-3">
                     <VisibilityGroup title="Quotation PDF" prefix="quotation" values={setup.visibility.quotation} />
                     <VisibilityGroup title="Specification Sheet" prefix="specification" values={setup.visibility.specification} />
@@ -172,9 +189,9 @@ export function DocumentSetupDialog({
                       <p className="mt-1 text-sm text-zinc-500">RFQ, PO, and Order Confirmation visibility settings are prepared for later workflow phases.</p>
                     </section>
                   </div>
-                ) : null}
+                </div>
 
-                {activeTab === "Notes & Footer" ? (
+                <div hidden={activeTab !== "Notes & Footer"} data-setup-tab="Notes & Footer">
                   <section className="grid gap-4 md:grid-cols-2">
                     <TextArea name="client_intro_note" label="Client-facing introduction note" defaultValue={setup.notes.clientIntroNote} />
                     <TextArea name="client_closing_note" label="Client-facing closing note" defaultValue={setup.notes.clientClosingNote} />
@@ -183,9 +200,9 @@ export function DocumentSetupDialog({
                     <TextArea name="delivery_install_note" label="Delivery/install note" defaultValue={setup.notes.deliveryInstallNote} />
                     <TextArea name="internal_note" label="Internal note" defaultValue={setup.notes.internalNote} />
                   </section>
-                ) : null}
+                </div>
 
-                {activeTab === "Revision / Option Info" ? (
+                <div hidden={activeTab !== "Revision / Option Info"} data-setup-tab="Revision / Option Info">
                   <section className="grid gap-4 md:grid-cols-2">
                     <ReadOnly label="Type" value={setup.revisionOption.type} />
                     <ReadOnly label="Revision / Option Number" value={setup.revisionOption.sequenceLabel ?? "Original"} />
@@ -194,7 +211,7 @@ export function DocumentSetupDialog({
                     <TextArea name="revision_option_client_note" label="Client-facing revision/option note" defaultValue={setup.revisionOption.clientFacingNote} />
                     <TextArea name="revision_option_internal_note" label="Internal revision/option note" defaultValue={setup.revisionOption.internalNote} />
                   </section>
-                ) : null}
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 border-t border-zinc-200 px-5 py-4">
