@@ -5294,12 +5294,17 @@ export async function updateSpecificationSettings(formData: FormData) {
     specificationVisibilityFieldName,
     true,
   );
+  const { mergeHiddenSpecificationSectionPages } = await import("@/lib/quotations/specification-section-pages");
+  const hiddenSectionPages = mergeHiddenSpecificationSectionPages(formData, existingSpecification.hiddenSectionPages);
   const nextDocumentSetup = {
     ...existingSetup,
     visibility: {
       ...existingVisibility,
       specification: {
         ...specificationVisibility.values,
+        ...(hiddenSectionPages.length || "hiddenSectionPages" in existingSpecification
+          ? { hiddenSectionPages }
+          : {}),
         ...(formData.has("item_image_overrides") && {
           itemImageOverrides: specificationItemImageOverridesValue(formData, quotationId),
         }),
