@@ -16,7 +16,7 @@ import { formatRoundingDifference, lineRoundingAdjustment } from "@/lib/quotatio
 import Link from "next/link";
 import { prepareQuotationSharedImages } from "@/app/quotations/shared-image-actions";
 import { useRouter } from "next/navigation";
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, Fragment, type ReactElement, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ProductLibrarySelector,
   type ProductLibraryBrand,
@@ -50,11 +50,14 @@ import { fetchServerVersion, requestPublication } from "@/lib/local/quotation-pu
 import { exportQuotationToExcel } from "@/lib/quotations/export-to-excel";
 import { exportPresentationToPptx } from "@/components/quotations/presentation-pptx-export-button";
 import {
+  adoptServerWorkspace,
   beginReplacementPublication,
+  builderConflictCopy,
   discardRejectedAttempt,
   hasDifferences,
   loadLatestWorkspace,
   reconcileOpenedWorkspace,
+  shouldAdoptRefreshedServerWorkspace,
   summarizeDifferences,
   type DifferenceSummary,
 } from "@/lib/local/quotation-conflict";
@@ -1781,7 +1784,7 @@ export function LocalQuotationBuilder({
   canWriteQuotation?: boolean;
   clientName: string;
   defaultCurrencyRates?: Record<string, string>;
-  documentSetupAction?: ReactNode;
+  documentSetupAction?: ReactElement<{ blockSaveReason?: string }>;
   /** Document setup facts for the read-only pre-send checks (omit to skip those checks). */
   preSendFacts?: PreSendDocument | null;
   initialWorkspace: LocalQuotationWorkspace;
@@ -1878,6 +1881,7 @@ export function LocalQuotationBuilder({
   const persistenceChainRef = useRef<Promise<void>>(Promise.resolve());
   const importRef = useRef<HTMLInputElement | null>(null);
   const lastPersistedSignatureRef = useRef<string | null>(null);
+  const cleanRefreshSignatureRef = useRef<string | null>(null);
   const historyGroupRef = useRef<{ key: string; timestamp: number } | null>(null);
   const historyBatchRef = useRef<string | null>(null);
   const clientSnapshot = (workspace.client_snapshot ?? {}) as Record<string, unknown>;
@@ -1967,18 +1971,49 @@ export function LocalQuotationBuilder({
     };
   }, [initialWorkspace, hydrationRetry]);
 
-  useEffect(() => {
+  const adoptRefreshedWorkspace = useEffectEvent((server: LocalQuotationWorkspace) => {
+    if (!hydrated || publicationBusyRef.current || !shouldAdoptRefreshedServerWorkspace(workspace, server)) return;
+    const refreshed = adoptServerWorkspace(workspace, server);
+    // A clean server snapshot can be fetched again. Avoid overwriting another tab's local draft.
+    cleanRefreshSignatureRef.current = stableSerialize(refreshed);
+    setWorkspace(refreshed);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    historyGroupRef.current = null;
+    setConflictStep(null);
+    setConflictDiff(null);
+    setSaveState("idle");
+    setSaveMessage("");
+  });
+
+  useLayoutEffect(() => {
+    const previousServerWorkspace = serverWorkspaceRef.current;
+    if (previousServerWorkspace === initialWorkspace) return;
     serverWorkspaceRef.current = initialWorkspace;
     const waiter = serverRefreshWaiterRef.current;
     if (waiter && waiter.previous !== initialWorkspace) {
       serverRefreshWaiterRef.current = null;
       waiter.resolve(initialWorkspace);
+      return;
     }
+    // A new prop object may contain the same server version from before our own publish.
+    if (publicationMetadata(previousServerWorkspace).baseVersion === publicationMetadata(initialWorkspace).baseVersion) return;
+    adoptRefreshedWorkspace(initialWorkspace);
   }, [initialWorkspace]);
+
+  useEffect(() => {
+    if (!hydrated || workspace.has_unsaved_changes || publicationMetadata(workspace).pending) return;
+    function refreshCleanWorkspace() {
+      if (navigator.onLine && !publicationBusyRef.current) router.refresh();
+    }
+    window.addEventListener("focus", refreshCleanWorkspace);
+    return () => window.removeEventListener("focus", refreshCleanWorkspace);
+  }, [hydrated, router, workspace]);
 
   useEffect(() => {
     if (!hydrated) return;
     if (workspaceSignature === lastPersistedSignatureRef.current) return;
+    if (workspaceSignature === cleanRefreshSignatureRef.current) return;
 
     const timeout = window.setTimeout(() => {
       void persistWorkspace(workspace).then(() => {
@@ -3233,6 +3268,10 @@ export function LocalQuotationBuilder({
       return;
     }
     if (publicationBusyRef.current || !hydrated) return;
+    if (!replace && !workspace.has_unsaved_changes && !publicationMetadata(workspace).pending) {
+      router.refresh();
+      return;
+    }
     publicationBusyRef.current = true;
     setIsPublishing(true);
     let sent = false;
@@ -5050,11 +5089,11 @@ export function LocalQuotationBuilder({
         {saveState === "conflict" ? (
           <div role="alert" data-testid="local-builder-conflict" className="mb-4 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             <p className="font-semibold">A newer quotation version is available.</p>
-            <p className="mt-1">This quotation was changed in the software after you opened it. Your local changes are safe and nothing has been replaced. Choose how to continue.</p>
+            <p className="mt-1">{builderConflictCopy.banner}</p>
             {conflictStep === "load" ? (
               <div className="mt-3 border border-amber-400 bg-white p-3">
                 <p className="font-semibold">Discard your local draft and load the latest software version?</p>
-                <p className="mt-1">Your unsaved local changes will be lost. Export a JSON backup first if you may need them.</p>
+                <p className="mt-1">{builderConflictCopy.loadConfirmation}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" disabled={isPending} onClick={() => void confirmLoadLatest()} className="h-8 bg-emerald-900 px-3 text-xs font-semibold text-white disabled:bg-zinc-400">Yes, discard my draft and load latest</button>
                   <button type="button" disabled={isPending} onClick={() => setConflictStep(null)} className="h-8 border border-zinc-300 bg-white px-3 text-xs font-semibold">Cancel</button>
@@ -5063,7 +5102,7 @@ export function LocalQuotationBuilder({
             ) : conflictStep === "keep" ? (
               <div className="mt-3 border border-amber-400 bg-white p-3">
                 <p className="font-semibold">Replace the newer software version with my current Local Builder version?</p>
-                <p className="mt-1">The newer sections, items, prices and header details in the software will be overwritten by your version. If the software changes again while saving, nothing is overwritten and you will be asked again.</p>
+                <p className="mt-1">{builderConflictCopy.keepConfirmation}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" disabled={isPending} onClick={() => void confirmKeepMine()} className="h-8 bg-red-800 px-3 text-xs font-semibold text-white disabled:bg-zinc-400">Yes, replace the software version</button>
                   <button type="button" disabled={isPending} onClick={() => setConflictStep(null)} className="h-8 border border-zinc-300 bg-white px-3 text-xs font-semibold">Cancel</button>
@@ -5089,8 +5128,8 @@ export function LocalQuotationBuilder({
                     {conflictDiff.itemsRemoved.map((title, index) => <li key={`ir-${index}`}>Item only in the software: {title}</li>)}
                     {conflictDiff.itemChanges.map((change, index) => <li key={`ic-${index}`}>{change.item} — {change.changes.join("; ")}</li>)}
                   </ul>
-                ) : <p className="mt-1">No differences found in the quotation header, sections or items.</p>}
-                <p className="mt-2 text-xs text-zinc-600">Approximate review only; rows are matched by section and name. Presentation settings are kept on the server and are not compared. Nothing is merged automatically.</p>
+                ) : <p className="mt-1">{builderConflictCopy.emptyReview}</p>}
+                <p className="mt-2 text-xs text-zinc-600">{builderConflictCopy.reviewLimitations}</p>
               </div>
             ) : null}
           </div>
@@ -5119,7 +5158,11 @@ export function LocalQuotationBuilder({
               <p className="text-sm font-semibold text-zinc-950">Document Setup</p>
               <p className="text-xs text-zinc-500">Edit header, contact, reference, terms, and document notes in the shared setup form.</p>
             </div>
-            {documentSetupAction ?? (
+            {documentSetupAction ? cloneElement(documentSetupAction, {
+              blockSaveReason: workspace.has_unsaved_changes || publicationMetadata(workspace).pending
+                ? "You have unsaved changes in this quotation. Please click Save to Software first, then save Document Setup."
+                : undefined,
+            }) : (
               <button
                 type="button"
                 onClick={() => setQuoteDetailsOpen(true)}
