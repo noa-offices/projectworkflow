@@ -13,6 +13,7 @@ import { ProductImageEditBox } from "@/components/quotations/presentation-image-
 import { PresentationPptxExportButton } from "@/components/quotations/presentation-pptx-export-button";
 import { PrintActions } from "@/components/quotations/print-actions";
 import type { CompanyProfile } from "@/lib/company-profile";
+import { formatQuotationReferenceWithOption } from "@/lib/quotations/option-display-label";
 import type { ImageDisplaySettings } from "@/lib/image-display-settings";
 import { resolveQuotationImageUrl, normalizeStoredImagePath } from "@/lib/quotation-image-path";
 import {
@@ -53,6 +54,7 @@ import {
 type PresentationQuotation = {
   id: string;
   quotation_no: string | null;
+  optionLabel?: string | null;
   title: string;
   quotation_date: string;
 };
@@ -2087,6 +2089,7 @@ export function QuotationPresentation({
   };
   printMode?: boolean;
 }) {
+  const quotationReference = formatQuotationReferenceWithOption(quotation.quotation_no, quotation.optionLabel);
   const [settings, setSettings] = useState(initialSettings);
   const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionKey>("items");
   const [expandedFlowGroupIds, setExpandedFlowGroupIds] = useState<string[] | null>(null);
@@ -2911,7 +2914,7 @@ export function QuotationPresentation({
           </Link>
           <div className="min-w-0 flex-1">
             <p className="truncate text-lg font-bold text-[#151A24]">{[quotation.quotation_no, project?.project_name ?? quotation.title].filter(Boolean).join(" - ")}</p>
-            <p className="truncate text-xs text-[#6B7380]">{[client?.company_name, project?.project_name, quotation.quotation_no].filter(Boolean).join(" / ")}</p>
+            <p className="truncate text-xs text-[#6B7380]">{[client?.company_name, project?.project_name, quotationReference].filter(Boolean).join(" / ")}</p>
           </div>
           <PrintActions showHint={false}>
             <PresentationPptxExportButton />
@@ -3972,7 +3975,7 @@ export function QuotationPresentation({
 
                   <div className="flex items-start justify-between" style={{ gap: u(48), borderTop: `1px solid ${presentationTheme.hairline}`, paddingTop: u(36) }}>
                     <ThemeInfoCell label="Project" value={coverProjectDisplayName} />
-                    <ThemeInfoCell label="Quote no." value={quotation.quotation_no} />
+                    <ThemeInfoCell label="Quote no." value={quotationReference} />
                     <ThemeInfoCell label="Prepared for" value={coverClientDisplayName} />
                     <ThemeInfoCell label="Prepared by" value={coverPreparedBy} />
                     <ThemeInfoCell label="Date" value={formatPresentationDate(quotation.quotation_date)} />
@@ -4058,7 +4061,7 @@ export function QuotationPresentation({
                     </div>
                   ) : null}
                 </div>
-                <ThemeSlideFooter companyName={companyProfile.displayName} quotationNo={quotation.quotation_no} />
+                <ThemeSlideFooter companyName={companyProfile.displayName} quotationNo={quotationReference} />
               </PresentationPage>
             );
           }
@@ -4129,7 +4132,7 @@ export function QuotationPresentation({
                     <EmptySectionVisualState />
                   )}
                 </div>
-                <ThemeSlideFooter companyName={companyProfile.displayName} quotationNo={quotation.quotation_no} />
+                <ThemeSlideFooter companyName={companyProfile.displayName} quotationNo={quotationReference} />
               </PresentationPage>
             );
           }
@@ -4160,7 +4163,7 @@ export function QuotationPresentation({
                       itemNumber={visibleSlideItemNumberById.get(data.item.id) ?? null}
                       left={cardIndex * 964}
                       preparedBy={companyProfile.displayName}
-                      quotationNo={quotation.quotation_no}
+                      quotationNo={quotationReference}
                       sectionTitle={sectionTitle}
                       showDescription={settings.contentVisibility.specification}
                     />
@@ -4234,7 +4237,7 @@ export function QuotationPresentation({
                     <ProductDetailCell key={row.label} label={row.label} value={row.value} />
                   ))}
                   <ProductDetailCell label="Area" value={item.room_name_snapshot} />
-                  <ProductDetailCell label="Quote no." value={quotation.quotation_no} />
+                  <ProductDetailCell label="Quote no." value={quotationReference} />
                   <ProductDetailCell label="Prepared by" value={companyProfile.displayName} />
                 </div>
 
@@ -4316,7 +4319,7 @@ export function QuotationPresentation({
                 </div>
 
                 <div className="flex items-start" style={{ gap: u(96), borderTop: `1px solid ${presentationTheme.hairline}`, paddingTop: u(36) }}>
-                  <ThemeInfoCell label="Quote no." value={quotation.quotation_no} />
+                  <ThemeInfoCell label="Quote no." value={quotationReference} />
                   <ThemeInfoCell label="Date" value={quotation.quotation_date ? formatPresentationDate(quotation.quotation_date) : null} />
                 </div>
               </div>
