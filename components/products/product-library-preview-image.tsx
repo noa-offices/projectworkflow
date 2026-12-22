@@ -52,6 +52,8 @@ export function ProductLibraryPreviewImage({
         <img
           src={previewUrl}
           alt={alt}
+          loading="lazy"
+          decoding="async"
           onError={() => {
             if (path) {
               markQuotationImagePathFailed(normalizeProductImageSnapshotPath(path) ?? path);

@@ -47,6 +47,8 @@ import { mergeMaterialGroupLinks, type SavedMaterialGroupLink } from "@/componen
 import { getWorkspaceDocument, saveWorkspaceDocument } from "@/lib/local/quotation-db";
 import { acknowledgePublication, beginPublication, publicationMetadata, validateWorkspace, withPublication, type PublicationAttempt } from "@/lib/local/quotation-publication";
 import { fetchServerVersion, requestPublication } from "@/lib/local/quotation-publication-request";
+import { canCheckWorkspaceOnFocus, shouldRefreshWorkspaceForVersion } from "@/lib/local/quotation-focus-refresh";
+import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
 import { exportQuotationToExcel } from "@/lib/quotations/export-to-excel";
 import { exportPresentationToPptx } from "@/components/quotations/presentation-pptx-export-button";
 import {
@@ -1877,6 +1879,7 @@ export function LocalQuotationBuilder({
   const serverWorkspaceRef = useRef(initialWorkspace);
   const serverRefreshWaiterRef = useRef<{ previous: LocalQuotationWorkspace; resolve: (value: LocalQuotationWorkspace) => void } | null>(null);
   const publicationBusyRef = useRef(false);
+  const lastFocusVersionCheckRef = useRef<number | null>(null);
   const hydratedQuotationRef = useRef<string | null>(null);
   const persistenceChainRef = useRef<Promise<void>>(Promise.resolve());
   const importRef = useRef<HTMLInputElement | null>(null);
@@ -2002,12 +2005,35 @@ export function LocalQuotationBuilder({
   }, [initialWorkspace]);
 
   useEffect(() => {
-    if (!hydrated || workspace.has_unsaved_changes || publicationMetadata(workspace).pending) return;
-    function refreshCleanWorkspace() {
-      if (navigator.onLine && !publicationBusyRef.current) router.refresh();
+    const { baseVersion, pending } = publicationMetadata(workspace);
+    if (!hydrated || workspace.has_unsaved_changes || pending) return;
+    const controller = new AbortController();
+
+    async function refreshCleanWorkspace() {
+      const now = performance.now();
+      if (!navigator.onLine || publicationBusyRef.current || !canCheckWorkspaceOnFocus(now, lastFocusVersionCheckRef.current)) return;
+      lastFocusVersionCheckRef.current = now;
+      try {
+        // Use the same RLS-scoped version read as the server page, including when the quotation was locked.
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+        const { data, error } = await createBrowserSupabase()
+          .from("quotations")
+          .select("workspace_version")
+          .eq("id", workspace.server_quotation_id)
+          .abortSignal(signal)
+          .maybeSingle();
+        if (!signal.aborted && !error && !publicationBusyRef.current && shouldRefreshWorkspaceForVersion(baseVersion, data?.workspace_version)) {
+          router.refresh();
+        }
+      } catch {
+        // A failed background check leaves the open workspace as it is.
+      }
     }
     window.addEventListener("focus", refreshCleanWorkspace);
-    return () => window.removeEventListener("focus", refreshCleanWorkspace);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refreshCleanWorkspace);
+    };
   }, [hydrated, router, workspace]);
 
   useEffect(() => {
