@@ -37,6 +37,7 @@ import {
   type SpecificationSettings,
 } from "@/components/quotations/specification-preview";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+import { signDocumentImages } from "@/lib/quotations/document-image-signing";
 import { planProductFinishes, type FinishCardSegment, type FinishGroup } from "@/lib/quotations/specification-finish-layout";
 import { isQuotationLocked } from "@/lib/quotations/quotation-lock";
 
@@ -262,32 +263,6 @@ export async function generateMetadata({ params }: SpecificationPageProps): Prom
   return {
     title: specificationDocumentTitle(quotation),
   };
-}
-
-function isDirectImageUrl(value: string) {
-  return /^(https?:|data:|\/)/i.test(value);
-}
-
-async function signedImageUrl(value: string | null, supabase: Awaited<ReturnType<typeof createSupabaseClient>>) {
-  if (!value) return null;
-  if (isDirectImageUrl(value)) return value;
-
-  const bucket = value.startsWith("product-images:") ? "product-images" : "quote-images";
-  const storagePath = value.startsWith("product-images:")
-    ? value.slice("product-images:".length)
-    : value.startsWith("quote-images:")
-      ? value.slice("quote-images:".length)
-      : value;
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(storagePath, 60 * 60);
-
-  if (error) {
-    console.error("SPECIFICATION IMAGE SIGN ERROR", error.message);
-    return null;
-  }
-
-  return data.signedUrl;
 }
 
 function projectContactLine(project?: Project | null) {
@@ -1190,53 +1165,35 @@ export default async function SpecificationPage({ params, searchParams }: Specif
     const override = savedOverride ?? legacyOverride;
     if (override) itemImageOverrides[item.id] = override;
   }
-  const replacementImageEntries = await Promise.all(
-    Object.entries(itemImageOverrides).map(async ([itemId, override]) => [
-      itemId,
-      override.replacementImageUrl
-        ? await signedImageUrl(override.replacementImageUrl, supabase)
-        : null,
-    ] as const),
+  const replacementImages = Object.entries(itemImageOverrides).map(([itemId, override]) => [
+    itemId, override.replacementImageUrl ?? null,
+  ] as const);
+  const proposedImages = activeItems.map((item) => [item.id, item.proposed_image_url_snapshot] as const);
+  const specifiedImages = activeItems.map((item) => [item.id, item.specified_image_url_snapshot] as const);
+  const finishImages = activeItems.flatMap((item) =>
+    materialEntries(item).flatMap((finish, index) => {
+      const finishId = stringFromRecord(finish, ["id"]) || `finish-${index + 1}`;
+
+      if (stringFromRecord(finish, ["type"]) === "material_group_chart") {
+        return swatchRecords(finish).map((swatch, swatchIndex) => [
+          `${item.id}:${finishId}:${swatchIndex}`,
+          stringFromRecord(swatch, ["image_url"]),
+        ] as const);
+      }
+
+      return [[`${item.id}:${finishId}`, stringFromRecord(finish, ["finish_image_url"])] as const];
+    }),
   );
-  for (const [itemId, replacementPreviewUrl] of replacementImageEntries) {
+  const resolveImages = await signDocumentImages(supabase.storage, [
+    ...replacementImages, ...proposedImages, ...specifiedImages, ...finishImages,
+  ], "SPECIFICATION IMAGE SIGN ERROR");
+
+  for (const [itemId, replacementPreviewUrl] of resolveImages(replacementImages)) {
     if (replacementPreviewUrl) itemImageOverrides[itemId].replacementPreviewUrl = replacementPreviewUrl;
   }
-  const proposedImageEntries = await Promise.all(
-    activeItems.map(async (item) => [
-      item.id,
-      await signedImageUrl(item.proposed_image_url_snapshot, supabase),
-    ] as const),
-  );
-  const specifiedImageEntries = await Promise.all(
-    activeItems.map(async (item) => [
-      item.id,
-      await signedImageUrl(item.specified_image_url_snapshot, supabase),
-    ] as const),
-  );
-  const finishImageEntries = await Promise.all(
-    activeItems.flatMap((item) =>
-      materialEntries(item).flatMap((finish, index) => {
-        const finishId = stringFromRecord(finish, ["id"]) || `finish-${index + 1}`;
-
-        if (stringFromRecord(finish, ["type"]) === "material_group_chart") {
-          return swatchRecords(finish).map(async (swatch, swatchIndex) => [
-            `${item.id}:${finishId}:${swatchIndex}`,
-            await signedImageUrl(stringFromRecord(swatch, ["image_url"]), supabase),
-          ] as const);
-        }
-
-        return [
-          (async () => [
-            `${item.id}:${finishId}`,
-            await signedImageUrl(stringFromRecord(finish, ["finish_image_url"]), supabase),
-          ] as const)(),
-        ];
-      }),
-    ),
-  );
-  const proposedImageUrlByItemId = new Map(proposedImageEntries);
-  const specifiedImageUrlByItemId = new Map(specifiedImageEntries);
-  const finishImageUrlByItemAndFinishId = new Map(finishImageEntries);
+  const proposedImageUrlByItemId = new Map(resolveImages(proposedImages));
+  const specifiedImageUrlByItemId = new Map(resolveImages(specifiedImages));
+  const finishImageUrlByItemAndFinishId = new Map(resolveImages(finishImages));
   const materialGroupSortOrderByLinkId = new Map(
     (materialGroupOrders ?? []).map((row) => [row.id, row.sort_order] as const),
   );
