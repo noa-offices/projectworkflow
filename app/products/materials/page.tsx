@@ -16,6 +16,7 @@ import {
   materialPriceCategoryLabel,
   UNCATEGORIZED_MATERIAL_LABEL,
 } from "@/lib/products/material-classification";
+import { isDirectMaterialImageUrl as isDirectImageUrl, signMaterialImages } from "@/lib/products/material-image-signing";
 import { readProductPages } from "@/lib/products/supplier-price-repository";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -103,29 +104,6 @@ function materialsHref(
 
   const query = next.toString();
   return `/products/materials${query ? `?${query}` : ""}`;
-}
-
-function isDirectImageUrl(value: string) {
-  return /^(https?:|blob:|data:|\/)/i.test(value);
-}
-
-async function signedProductImageUrl(value: string | null, supabase: Awaited<ReturnType<typeof createClient>>) {
-  if (!value) return null;
-  if (isDirectImageUrl(value)) return value;
-
-  const storagePath = value.startsWith("product-images:")
-    ? value.slice("product-images:".length)
-    : value;
-  const { data, error } = await supabase.storage
-    .from("product-images")
-    .createSignedUrl(storagePath, 60 * 60);
-
-  if (error) {
-    console.error("BRAND MATERIAL IMAGE SIGN ERROR", error.message);
-    return null;
-  }
-
-  return data.signedUrl;
 }
 
 type LibraryMaterialRow = {
@@ -886,12 +864,7 @@ async function BrandMaterialsContent({ searchParams }: MaterialsPageProps) {
       }),
     sortMode,
   );
-  const materialList = await Promise.all(
-    filteredMaterials.map(async (material) => ({
-      ...material,
-      signed_image_url: await signedProductImageUrl(material.image_url, supabase),
-    })),
-  );
+  const materialList = await signMaterialImages(supabase.storage, filteredMaterials);
   const materialsByGroup = new Map<string, Material[]>();
   const allMaterialsByGroup = new Map<string, Material[]>();
 

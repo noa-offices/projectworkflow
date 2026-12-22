@@ -60,6 +60,7 @@ export function SetupThumbnail({ path, alt, size = 48, fill = false }: { path: s
           src={url}
           alt={alt}
           loading="lazy"
+          decoding="async"
           width={size}
           height={size}
           onError={() => {

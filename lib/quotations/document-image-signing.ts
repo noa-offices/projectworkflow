@@ -29,6 +29,10 @@ function pathKey({ bucket, path }: ImagePath) {
   return `${bucket}/${path}`;
 }
 
+export function normalizedImageSigningKey(path: ImagePath) {
+  return pathKey(normalizePath(path));
+}
+
 export async function signImagePaths(storage: SigningStorage, paths: ImagePath[], errorLabel: string) {
   const unique = new Map<string, ImagePath>();
   for (const path of paths) {
