@@ -10,6 +10,7 @@ import { DEFAULT_QUOTATION_NOTES } from "@/lib/quotations/quotation-pdf-settings
 import { resolveDocumentSetup } from "@/lib/quotations/document-setup";
 import { loadQuotationOptionSiblings, quotationOptionDisplayLabel } from "@/lib/quotations/option-display-label";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+import { signDocumentImages } from "@/lib/quotations/document-image-signing";
 import {
   columnWidthPercentages,
   customPrintableColumnValue,
@@ -24,10 +25,6 @@ import {
   type QuotationPdfDocumentData,
   type QuotationSection,
 } from "@/components/quotations/quotation-pdf-document";
-
-function isDirectImageUrl(value: string) {
-  return /^(https?:|data:|\/)/i.test(value);
-}
 
 function hasUsableCompanyLogo(logoUrl: string | null) {
   if (!logoUrl) return false;
@@ -50,28 +47,6 @@ function sectionSubtotal(items: QuotationItem[]) {
       item.item_type !== "subtotal"
     ))
     .reduce((total, item) => total + item.net_total, 0);
-}
-
-async function signedImageUrl(value: string | null, supabase: Awaited<ReturnType<typeof createSupabaseClient>>) {
-  if (!value) return null;
-  if (isDirectImageUrl(value)) return value;
-
-  const bucket = value.startsWith("product-images:") ? "product-images" : "quote-images";
-  const storagePath = value.startsWith("product-images:")
-    ? value.slice("product-images:".length)
-    : value.startsWith("quote-images:")
-      ? value.slice("quote-images:".length)
-      : value;
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(storagePath, 60 * 60);
-
-  if (error) {
-    console.error("QUOTATION PDF IMAGE SIGN ERROR", error.message);
-    return null;
-  }
-
-  return data.signedUrl;
 }
 
 function stringFromRecord(record: Record<string, unknown>, keys: string[]) {
@@ -141,41 +116,36 @@ export async function loadQuotationPdfDocumentData(id: string): Promise<Quotatio
   const optionDisplay = quotationOptionDisplayLabel(quotation, optionSiblings);
 
   const activeItems = (items ?? []).filter((item) => item.is_active);
-  const specifiedImageEntries = await Promise.all(
-    activeItems.map(async (item) => [
-      item.id,
-      await signedImageUrl(item.specified_image_url_snapshot, supabase),
-    ] as const),
-  );
-  const proposedImageEntries = await Promise.all(
-    activeItems.map(async (item) => [
-      item.id,
-      await signedImageUrl(item.proposed_image_url_snapshot, supabase),
-    ] as const),
-  );
-  const finishImageEntries = await Promise.all(
-    activeItems.flatMap((item) =>
-      quotationVisibleFinishes(item).map(async (finish, index) => {
-        const finishId = stringFromRecord(finish, ["id"]) || `finish-${index + 1}`;
-        const finishImageUrl = stringFromRecord(finish, ["finish_image_url"]);
+  const specifiedImages = activeItems.map((item) => [
+    item.id,
+    item.specified_image_url_snapshot,
+  ] as const);
+  const proposedImages = activeItems.map((item) => [
+    item.id,
+    item.proposed_image_url_snapshot,
+  ] as const);
+  const finishImages = activeItems.flatMap((item) =>
+    quotationVisibleFinishes(item).map((finish, index) => {
+      const finishId = stringFromRecord(finish, ["id"]) || `finish-${index + 1}`;
+      const finishImageUrl = stringFromRecord(finish, ["finish_image_url"]);
 
-        return [
-          `${item.id}:${finishId}`,
-          await signedImageUrl(finishImageUrl, supabase),
-        ] as const;
-      }),
-    ),
+      return [
+        `${item.id}:${finishId}`,
+        finishImageUrl,
+      ] as const;
+    }),
   );
-  const customPrintableImageEntries = await Promise.all(
-    activeItems.flatMap((item) =>
-      customPrintablePdfColumns(quotation.layout_settings)
-        .filter((column) => column.customPrintableColumnType === "image" && column.customPrintableColumnId)
-        .map(async (column) => [
-          `${item.id}:${column.customPrintableColumnId}`,
-          await signedImageUrl(customPrintableColumnValue(item, column.customPrintableColumnId!), supabase),
-        ] as const),
-    ),
+  const customPrintableImages = activeItems.flatMap((item) =>
+    customPrintablePdfColumns(quotation.layout_settings)
+      .filter((column) => column.customPrintableColumnType === "image" && column.customPrintableColumnId)
+      .map((column) => [
+        `${item.id}:${column.customPrintableColumnId}`,
+        customPrintableColumnValue(item, column.customPrintableColumnId!),
+      ] as const),
   );
+  const resolveImages = await signDocumentImages(supabase.storage, [
+    ...specifiedImages, ...proposedImages, ...finishImages, ...customPrintableImages,
+  ], "QUOTATION PDF IMAGE SIGN ERROR");
   const itemsBySection = new Map<string, QuotationItem[]>();
 
   for (const item of activeItems) {
@@ -245,8 +215,8 @@ export async function loadQuotationPdfDocumentData(id: string): Promise<Quotatio
   return {
     client: client ?? null,
     companyProfile,
-    customPrintableImageUrlByItemAndColumnId: new Map(customPrintableImageEntries),
-    finishImageUrlByItemAndFinishId: new Map(finishImageEntries),
+    customPrintableImageUrlByItemAndColumnId: new Map(resolveImages(customPrintableImages)),
+    finishImageUrlByItemAndFinishId: new Map(resolveImages(finishImages)),
     hasLogo: hasUsableCompanyLogo(companyProfile.logoPath),
     itemsBySection,
     mainSectionIds,
@@ -257,11 +227,11 @@ export async function loadQuotationPdfDocumentData(id: string): Promise<Quotatio
     pdfColumns,
     printableSections,
     project: project ?? null,
-    proposedImageUrlByItemId: new Map(proposedImageEntries),
+    proposedImageUrlByItemId: new Map(resolveImages(proposedImages)),
     quotation,
     sectionById,
     sectionTotals,
-    specifiedImageUrlByItemId: new Map(specifiedImageEntries),
+    specifiedImageUrlByItemId: new Map(resolveImages(specifiedImages)),
     visibleColumnKeys: new Set(pdfColumns.map((column) => column.key)),
     defaultQuotationNotes,
     documentSetup,

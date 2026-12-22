@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { getCompanyProfile, isRemoteOrAppLogo, type CompanyProfile } from "@/lib/company-profile";
 import { normalizePresentationSettings, type QuotationPresentationSettings } from "@/lib/quotations/presentation-settings";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+import { signDocumentImages } from "@/lib/quotations/document-image-signing";
 
 export type PresentationClient = {
   id: string;
@@ -135,37 +136,11 @@ export function presentationDocumentTitle(
   return `${quotationNo} - ${title} Presentation`.replace(/[\\/:*?"<>|]/g, "-");
 }
 
-function isDirectImageUrl(value: string) {
-  return /^(https?:|data:|\/)/i.test(value);
-}
-
 function hasUsableCompanyLogo(logoUrl: string | null) {
   if (!logoUrl) return false;
   if (!isRemoteOrAppLogo(logoUrl)) return false;
   if (!logoUrl.startsWith("/")) return true;
   return existsSync(join(process.cwd(), "public", logoUrl.replace(/^\//, "")));
-}
-
-async function signedImageUrl(value: string | null, supabase: Awaited<ReturnType<typeof createSupabaseClient>>) {
-  if (!value) return null;
-  if (isDirectImageUrl(value)) return value;
-
-  const bucket = value.startsWith("product-images:") ? "product-images" : "quote-images";
-  const storagePath = value.startsWith("product-images:")
-    ? value.slice("product-images:".length)
-    : value.startsWith("quote-images:")
-      ? value.slice("quote-images:".length)
-      : value;
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(storagePath, 60 * 60);
-
-  if (error) {
-    console.error("PRESENTATION IMAGE SIGN ERROR", error.message);
-    return null;
-  }
-
-  return data.signedUrl;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -277,49 +252,40 @@ export async function loadQuotationPresentationData(
   const initialSettings = migratedMainSectionOverridesFromLegacy(normalizePresentationSettings(presentationSettings?.settings_json, {
     updatedAt: presentationSettings?.updated_at ?? null,
   }), sections ?? []);
-  const imageEntries = await Promise.all(
-    activeItems.map(async (item) => [
-      item.id,
-      await signedImageUrl(item.proposed_image_url_snapshot ?? item.specified_image_url_snapshot, supabase),
-    ] as const),
-  );
-  const presentationOverrideImageEntries = await Promise.all(
-    activeItems.map(async (item) => [
-      item.id,
-      await signedImageUrl(initialSettings.itemOverrides[item.id]?.imageUrl ?? null, supabase),
-    ] as const),
-  );
-  const mainLayoutImageEntries = await Promise.all(
-    Object.entries(initialSettings.mainSectionOverrides).map(async ([sectionId, override]) => [
-      sectionId,
-      await signedImageUrl(override.layoutImageUrl ?? null, supabase),
-    ] as const),
-  );
-  const sectionOverrideImageEntries = await Promise.all(
-    (sections ?? []).flatMap((section) => {
-      const override = initialSettings.sectionOverrides[section.id];
-      return ([
-        ["areaImageUrl", override?.areaImageUrl ?? null],
-        ["sectionLayoutImageUrl", override?.sectionLayoutImageUrl ?? null],
-      ] as const).map(async ([field, value]) => [
-        `${section.id}:${field}`,
-        await signedImageUrl(value, supabase),
-      ] as const);
+  const images = activeItems.map((item) => [
+    item.id,
+    item.proposed_image_url_snapshot ?? item.specified_image_url_snapshot,
+  ] as const);
+  const overrideImages = activeItems.map((item) => [
+    item.id,
+    initialSettings.itemOverrides[item.id]?.imageUrl ?? null,
+  ] as const);
+  const mainLayoutImages = Object.entries(initialSettings.mainSectionOverrides).map(([sectionId, override]) => [
+    sectionId,
+    override.layoutImageUrl ?? null,
+  ] as const);
+  const sectionOverrideImages = (sections ?? []).flatMap((section) => {
+    const override = initialSettings.sectionOverrides[section.id];
+    return [
+      [`${section.id}:areaImageUrl`, override?.areaImageUrl ?? null],
+      [`${section.id}:sectionLayoutImageUrl`, override?.sectionLayoutImageUrl ?? null],
+    ] as const;
+  });
+  const finishImages = activeItems.flatMap((item) =>
+    selectedFinishEntries(item).map((finish, index) => {
+      const finishId = stringFromRecord(finish, ["id"]) || `finish-${index + 1}`;
+      const finishImageUrl = stringFromRecord(finish, ["finish_image_url"]);
+
+      return [
+        `${item.id}:${finishId}`,
+        finishImageUrl,
+      ] as const;
     }),
   );
-  const finishImageEntries = await Promise.all(
-    activeItems.flatMap((item) =>
-      selectedFinishEntries(item).map(async (finish, index) => {
-        const finishId = stringFromRecord(finish, ["id"]) || `finish-${index + 1}`;
-        const finishImageUrl = stringFromRecord(finish, ["finish_image_url"]);
 
-        return [
-          `${item.id}:${finishId}`,
-          await signedImageUrl(finishImageUrl, supabase),
-        ] as const;
-      }),
-    ),
-  );
+  const resolveImages = await signDocumentImages(supabase.storage, [
+    ...images, ...overrideImages, ...mainLayoutImages, ...sectionOverrideImages, ...finishImages,
+  ], "PRESENTATION IMAGE SIGN ERROR");
 
   const normalizedCompanyProfile = {
     ...companyProfile,
@@ -329,15 +295,15 @@ export async function loadQuotationPresentationData(
   return {
     client: client ?? null,
     companyProfile: normalizedCompanyProfile,
-    finishImageUrlByItemAndFinishId: Object.fromEntries(finishImageEntries),
-    imageUrlByItemId: Object.fromEntries(imageEntries),
+    finishImageUrlByItemAndFinishId: Object.fromEntries(resolveImages(finishImages)),
+    imageUrlByItemId: Object.fromEntries(resolveImages(images)),
     initialSettings,
     items: documentItems,
-    mainLayoutImageUrlById: Object.fromEntries(mainLayoutImageEntries),
-    presentationOverrideImageUrlByItemId: Object.fromEntries(presentationOverrideImageEntries),
+    mainLayoutImageUrlById: Object.fromEntries(resolveImages(mainLayoutImages)),
+    presentationOverrideImageUrlByItemId: Object.fromEntries(resolveImages(overrideImages)),
     project: project ?? null,
     quotation: { ...quotation, optionLabel: optionDisplay.folderHasOptions ? optionDisplay.label : null },
-    sectionOverrideImageUrlBySectionAndField: Object.fromEntries(sectionOverrideImageEntries),
+    sectionOverrideImageUrlBySectionAndField: Object.fromEntries(resolveImages(sectionOverrideImages)),
     sections: sections ?? [],
   };
 }

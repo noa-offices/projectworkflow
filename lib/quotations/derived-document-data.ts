@@ -2,6 +2,7 @@ import { getCompanyProfile, type CompanyProfile } from "@/lib/company-profile";
 import { resolveDocumentSetup } from "@/lib/quotations/document-setup";
 import { loadProjectScope } from "@/lib/projects/project-scope";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+import { signDocumentImages } from "@/lib/quotations/document-image-signing";
 
 export type DerivedDocumentClient = {
   id: string;
@@ -116,32 +117,6 @@ export function stringFromRecord(record: Record<string, unknown>, keys: string[]
   }
 
   return null;
-}
-
-function isDirectImageUrl(value: string) {
-  return /^(https?:|data:|\/)/i.test(value);
-}
-
-async function signedImageUrl(value: string | null, supabase: Awaited<ReturnType<typeof createSupabaseClient>>) {
-  if (!value) return null;
-  if (isDirectImageUrl(value)) return value;
-
-  const bucket = value.startsWith("product-images:") ? "product-images" : "quote-images";
-  const storagePath = value.startsWith("product-images:")
-    ? value.slice("product-images:".length)
-    : value.startsWith("quote-images:")
-      ? value.slice("quote-images:".length)
-      : value;
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(storagePath, 60 * 60);
-
-  if (error) {
-    console.error("DERIVED DOCUMENT IMAGE SIGN ERROR", error.message);
-    return null;
-  }
-
-  return data.signedUrl;
 }
 
 function finishSelections(value: unknown) {
@@ -581,13 +556,12 @@ export async function loadQuotationDerivedDocumentData(id: string, options: { pr
         project_name: resolvedDocumentSetup.header.reference,
         project_year: null,
       };
-  const imageEntries = await Promise.all(
-    activeItems.map(async (item) => [
-      item.id,
-      await signedImageUrl(item.proposed_image_url_snapshot ?? item.specified_image_url_snapshot, supabase),
-    ] as const),
-  );
-  const imageUrlByItemId = new Map(imageEntries);
+  const images = activeItems.map((item) => [
+    item.id, item.proposed_image_url_snapshot ?? item.specified_image_url_snapshot,
+  ] as const);
+  const resolveImages = await signDocumentImages(supabase.storage, images, "DERIVED DOCUMENT IMAGE SIGN ERROR");
+  const imageUrlByItemId = new Map(resolveImages(images));
+
   const itemsBySection = new Map<string, DerivedDocumentItem[]>();
 
   for (const item of activeItems) {
