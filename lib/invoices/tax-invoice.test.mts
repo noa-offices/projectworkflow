@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { amountInWords, eInvoiceWarnings, formatInvoiceDate, stageLineDescription, withLpoReference } from "./tax-invoice";
+import { amountInWords, applyLpoToStageLines, eInvoiceWarnings, formatInvoiceDate, stageLineDescription, withLpoReference } from "./tax-invoice";
 
 test("stage description follows the NOA wording", () => {
   assert.equal(
@@ -43,4 +43,21 @@ test("amount in words for the invoice total", () => {
   assert.equal(amountInWords("100"), "ONE HUNDRED DIRHAMS 00/100 ONLY");
   assert.equal(amountInWords("115250"), "ONE HUNDRED AND FIFTEEN THOUSAND TWO HUNDRED AND FIFTY DIRHAMS 00/100 ONLY");
   assert.equal(amountInWords("0.50"), "ZERO DIRHAMS 50/100 ONLY");
+});
+
+test("LPO reference is applied to stage lines only", () => {
+  const lines = [
+    { description: "05% Handover", vat_rate: 5 as const, gross_amount: "100" },
+    { description: "Extra chair", vat_rate: 5 as const, qty: "1", unit_price: "10" },
+  ];
+  const first = applyLpoToStageLines(lines, "PO,1 (A)", "2026-12-01");
+  assert.equal(first[0].description, "05% Handover, PO#PO,1 (A), dtd 01/12/2026");
+  assert.equal(first[1].description, "Extra chair");
+  // Saving again adds nothing; a new number or date replaces the old one; clearing removes it.
+  assert.deepEqual(applyLpoToStageLines(first, "PO,1 (A)", "2026-12-01", "PO,1 (A)"), first);
+  assert.equal(applyLpoToStageLines(first, "77", "", "PO,1 (A)")[0].description, "05% Handover, PO#77");
+  assert.equal(applyLpoToStageLines(first, "", "", "PO,1 (A)")[0].description, "05% Handover");
+  const typedAfter = [{ ...lines[0], description: "05% Handover, PO#12, dtd 01/12/2026, second floor" }];
+  assert.equal(applyLpoToStageLines(typedAfter, "12", "2026-12-02", "12")[0].description, "05% Handover, second floor, PO#12, dtd 02/12/2026");
+  assert.equal(applyLpoToStageLines(lines, "", ""), lines);
 });

@@ -5,7 +5,15 @@ import { redirect } from "next/navigation";
 import { canViewClientPayments, requireActiveUser } from "@/lib/auth";
 import { formatSafeActionError, logServerActionError } from "@/lib/action-errors";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
-import { amountInWords, INVOICE_SETTINGS_FIELDS, stageLineDescription, type TaxInvoiceLineInput } from "@/lib/invoices/tax-invoice";
+import {
+  amountInWords,
+  applyLpoToStageLines,
+  INVOICE_SETTINGS_FIELDS,
+  stageLineDescription,
+  type TaxInvoiceLineInput,
+  type TaxInvoiceLineRow,
+  type TaxInvoiceRow,
+} from "@/lib/invoices/tax-invoice";
 
 type CreateResult = { ok: true; invoiceId: string } | { ok: false; error: string };
 type SaveResult = { ok: true } | { ok: false; error: string };
@@ -64,13 +72,20 @@ export async function updateTaxInvoiceDraft(input: {
 }): Promise<SaveResult> {
   const supabase = await invoiceClient();
   if (!supabase) return { ok: false, error: "Forbidden." };
+  // The saved LPO number, so its old reference can be replaced or removed.
+  const { data: saved, error: readError } = await supabase
+    .from("tax_invoices")
+    .select("lpo_number")
+    .eq("id", input.invoiceId)
+    .maybeSingle<{ lpo_number: string | null }>();
+  if (readError || !saved) return { ok: false, error: "Could not load the invoice. Reload and try again." };
   const { error } = await supabase.rpc("update_tax_invoice_draft", {
     p_invoice_id: input.invoiceId,
     p_invoice_date: input.invoiceDate || null,
     p_do_number: input.doNumber,
     p_lpo_number: input.lpoNumber,
     p_lpo_date: input.lpoDate || null,
-    p_lines: input.lines,
+    p_lines: applyLpoToStageLines(input.lines, input.lpoNumber, input.lpoDate, saved.lpo_number ?? ""),
   });
   if (error) {
     logServerActionError("UPDATE TAX INVOICE DRAFT ERROR", error, { action: "update_tax_invoice_draft", recordId: input.invoiceId });
@@ -86,10 +101,46 @@ function revalidateInvoice(invoiceId: string, orderNo: string) {
   revalidatePath(`/projects/orders/${encodeURIComponent(orderNo)}`);
 }
 
+// A draft saved before the LPO reference was automatic may not have it yet.
+async function addMissingLpoReference(supabase: Awaited<ReturnType<typeof createSupabaseClient>>, invoiceId: string) {
+  const [invoiceResult, linesResult] = await Promise.all([
+    supabase.from("tax_invoices").select("*").eq("id", invoiceId).maybeSingle<TaxInvoiceRow>(),
+    supabase.from("tax_invoice_lines").select("*").eq("invoice_id", invoiceId).order("line_no").returns<TaxInvoiceLineRow[]>(),
+  ]);
+  if (invoiceResult.error || linesResult.error) return invoiceResult.error ?? linesResult.error;
+  const invoice = invoiceResult.data;
+  const lines = linesResult.data ?? [];
+  if (invoice?.status !== "draft" || !invoice.lpo_number) return null;
+
+  const current = lines.map((line): TaxInvoiceLineInput => {
+    const base = { description: line.description, vat_rate: Number(line.vat_rate) === 0 ? (0 as const) : (5 as const) };
+    return line.price_includes_vat
+      ? { ...base, gross_amount: String(line.net_total) }
+      : { ...base, qty: String(line.qty), unit_price: String(line.unit_price) };
+  });
+  const updated = applyLpoToStageLines(current, invoice.lpo_number, invoice.lpo_date ?? "");
+  if (updated.every((line, index) => line.description === current[index].description)) return null;
+
+  const { error } = await supabase.rpc("update_tax_invoice_draft", {
+    p_invoice_id: invoiceId,
+    p_invoice_date: invoice.invoice_date,
+    p_do_number: invoice.do_number,
+    p_lpo_number: invoice.lpo_number,
+    p_lpo_date: invoice.lpo_date,
+    p_lines: updated,
+  });
+  return error;
+}
+
 // shownTotal is the total on the user's screen; the database refuses if the invoice has changed since.
 export async function finaliseTaxInvoice(input: { invoiceId: string; orderNo: string; shownTotal: string }): Promise<SaveResult> {
   const supabase = await invoiceClient();
   if (!supabase) return { ok: false, error: "Forbidden." };
+  const lpoError = await addMissingLpoReference(supabase, input.invoiceId);
+  if (lpoError) {
+    logServerActionError("FINALISE TAX INVOICE LPO ERROR", lpoError, { action: "finalise_tax_invoice", recordId: input.invoiceId });
+    return { ok: false, error: formatSafeActionError("Could not finalise invoice", lpoError) };
+  }
   const { error } = await supabase.rpc("finalise_tax_invoice", {
     p_invoice_id: input.invoiceId,
     p_expected_total: input.shownTotal,

@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { finaliseTaxInvoice, updateTaxInvoiceDraft } from "@/lib/invoices/tax-invoice-actions";
-import { formatInvoiceMoney, withLpoReference, type TaxInvoiceLineRow, type TaxInvoiceRow } from "@/lib/invoices/tax-invoice";
+import { formatInvoiceMoney, type TaxInvoiceLineRow, type TaxInvoiceRow } from "@/lib/invoices/tax-invoice";
 
 type LineState = { description: string; qty: string; price: string; vatRate: "5" | "0"; includesVat: boolean };
 
@@ -92,6 +92,8 @@ function DraftForm({ invoice, lines, message, setMessage }: Props & { message: M
         <label className={LABEL}>LPO date<input type="date" value={lpoDate} onChange={(e) => setLpoDate(e.target.value)} className={INPUT} /></label>
       </div>
 
+      <p className="mt-2 text-xs text-zinc-500">The LPO number and date are added to the payment stage line when you save.</p>
+
       <div className="mt-4 space-y-3">
         {rows.map((row, index) => (
           <fieldset key={index} className="rounded-md border border-zinc-200 p-3">
@@ -109,7 +111,6 @@ function DraftForm({ invoice, lines, message, setMessage }: Props & { message: M
               <label className={LABEL}>VAT<select value={row.vatRate} onChange={(e) => change(index, { vatRate: e.target.value as "5" | "0" })} className={`${INPUT} bg-white`}><option value="5">5%</option><option value="0">0%</option></select></label>
             </div>
             <div className="mt-2 flex flex-wrap gap-3 text-xs font-semibold">
-              {index === 0 ? <button type="button" onClick={() => change(index, { description: withLpoReference(row.description, lpoNumber, lpoDate) })} className="text-emerald-800 underline">Add LPO to description</button> : null}
               {rows.length > 1 ? <button type="button" onClick={() => setRows(rows.filter((_, i) => i !== index))} className="text-red-700 underline">Remove line</button> : null}
             </div>
           </fieldset>

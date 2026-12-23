@@ -99,11 +99,28 @@ export function stageLineDescription(stage: { title: string; percentage: number 
   return `${prefix}${title}${stage.quotationNo ? `, Ref Quote No. ${stage.quotationNo}` : ""}`;
 }
 
-export function withLpoReference(description: string, lpoNumber: string, lpoDate: string) {
-  const base = description.replace(/, PO#[^,]*(, dtd \d{2}\/\d{2}\/\d{4})?$/, "");
+export function withLpoReference(description: string, lpoNumber: string, lpoDate: string, previousNumber = "") {
+  let base = description.trim();
+  // The saved and the new number are matched exactly, so a number with a comma or text typed after it is still found.
+  for (const number of [previousNumber.trim(), lpoNumber.trim()]) {
+    if (!number) continue;
+    const exact = number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    base = base.replace(new RegExp(`, PO#${exact}(, dtd \\d{2}/\\d{2}/\\d{4})?(?=,|$)`, "g"), "");
+  }
+  base = base.replace(/, PO#[^,]*(, dtd \d{2}\/\d{2}\/\d{4})?$/, "");
   if (!lpoNumber.trim()) return base;
   const date = formatInvoiceDate(lpoDate);
   return `${base}, PO#${lpoNumber.trim()}${date ? `, dtd ${date}` : ""}`;
+}
+
+/** Puts the LPO reference on stage lines (VAT-inclusive). Lines the user added are left as typed. */
+export function applyLpoToStageLines(lines: TaxInvoiceLineInput[], lpoNumber: string, lpoDate: string, previousNumber = "") {
+  if (!lpoNumber.trim() && !previousNumber.trim()) return lines;
+  return lines.map((line) =>
+    "gross_amount" in line
+      ? { ...line, description: withLpoReference(line.description, lpoNumber, lpoDate, previousNumber) }
+      : line,
+  );
 }
 
 type EInvoiceClientFields = Pick<
