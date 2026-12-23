@@ -36,9 +36,11 @@ test("dates show as DD/MM/YYYY", () => {
 });
 
 test("amount in words for the invoice total", () => {
-  assert.equal(amountInWords(6834.75), "SIX THOUSAND EIGHT HUNDRED THIRTY FOUR DIRHAMS 75/100 ONLY");
+  assert.equal(amountInWords(6834.75), "SIX THOUSAND EIGHT HUNDRED AND THIRTY FOUR DIRHAMS 75/100 ONLY");
   assert.equal(amountInWords("6000.00"), "SIX THOUSAND DIRHAMS 00/100 ONLY");
-  assert.equal(amountInWords("1000015.05"), "ONE MILLION FIFTEEN DIRHAMS 05/100 ONLY");
-  assert.equal(amountInWords("12019.99"), "TWELVE THOUSAND NINETEEN DIRHAMS 99/100 ONLY");
+  assert.equal(amountInWords("1000015.05"), "ONE MILLION AND FIFTEEN DIRHAMS 05/100 ONLY");
+  assert.equal(amountInWords("12019.99"), "TWELVE THOUSAND AND NINETEEN DIRHAMS 99/100 ONLY");
+  assert.equal(amountInWords("100"), "ONE HUNDRED DIRHAMS 00/100 ONLY");
+  assert.equal(amountInWords("115250"), "ONE HUNDRED AND FIFTEEN THOUSAND TWO HUNDRED AND FIFTY DIRHAMS 00/100 ONLY");
   assert.equal(amountInWords("0.50"), "ZERO DIRHAMS 50/100 ONLY");
 });

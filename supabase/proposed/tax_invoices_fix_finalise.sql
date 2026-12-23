@@ -1,4 +1,4 @@
--- PROPOSED - NOT APPLIED. Fixes "21000 - UPDATE requires a WHERE clause" on Finalise.
+-- APPLIED to live DB on 23 Dec 2026. Fixes "21000 - UPDATE requires a WHERE clause" on Finalise.
 -- Replaces one function only: the counter update now has "where id = true".
 -- Existing grants on the function are kept. No table or row is changed.
 

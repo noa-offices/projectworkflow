@@ -33,6 +33,13 @@ export type TaxInvoiceSummary = {
   total: number | string;
 };
 
+/** NOA's details as printed. Copied onto the invoice when it is finalised. */
+export type TaxInvoiceSeller = Partial<Record<
+  | "company_name" | "trn" | "cheque_payee" | "bank_account_name" | "bank_account_number"
+  | "bank_iban" | "bank_swift" | "bank_name" | "bank_branch" | "footer_text",
+  string | null
+>>;
+
 export type TaxInvoiceRow = TaxInvoiceSummary & {
   order_no: string;
   quotation_no: string | null;
@@ -43,6 +50,7 @@ export type TaxInvoiceRow = TaxInvoiceSummary & {
   finalised_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
+  seller_snapshot: TaxInvoiceSeller | null;
   client_company_name: string;
   client_trn: string | null;
   client_contact_name: string | null;
@@ -126,10 +134,13 @@ const ONES = ["", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT"
 const TENS = ["", "", "TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGHTY", "NINETY"];
 const SCALES: Array<[number, string]> = [[1_000_000_000, "BILLION"], [1_000_000, "MILLION"], [1_000, "THOUSAND"], [100, "HUNDRED"]];
 
+// British style: "AND" after hundred, and before a last part under one hundred ("ONE THOUSAND AND FIFTY").
 function numberWords(value: number): string {
   for (const [size, name] of SCALES) {
     if (value >= size) {
-      return [numberWords(Math.floor(value / size)), name, numberWords(value % size)].filter(Boolean).join(" ");
+      const rest = value % size;
+      const and = rest > 0 && (size === 100 || rest < 100) ? "AND" : "";
+      return [numberWords(Math.floor(value / size)), name, and, numberWords(rest)].filter(Boolean).join(" ");
     }
   }
   return value < 20 ? ONES[value] : [TENS[Math.floor(value / 10)], ONES[value % 10]].filter(Boolean).join(" ");

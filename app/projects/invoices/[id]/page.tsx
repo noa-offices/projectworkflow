@@ -60,6 +60,11 @@ export default async function TaxInvoicePage({ params }: { params: Promise<{ id:
         <Link href={`/projects/orders/${encodeURIComponent(invoice.order_no)}`} className="text-sm font-semibold text-emerald-800 underline">
           ← Back to Project File
         </Link>
+        {/* A plain link: the route answers with a file, or shows the printable page if PDF creation fails. */}
+        <a href={`/projects/invoices/${invoice.id}/download-pdf`} data-no-global-loading className="float-right inline-flex min-h-10 items-center rounded-md bg-emerald-900 px-4 text-sm font-semibold text-white">
+          Download PDF
+        </a>
+        <div className="clear-both" />
 
         {warnings.length > 0 ? (
           <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
