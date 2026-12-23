@@ -20,6 +20,10 @@ export type ClientRow = {
   city: string | null;
   country: string;
   trn: string | null;
+  emirate_code: string | null;
+  legal_registration_type: string | null;
+  legal_registration_number: string | null;
+  legal_registration_authority: string | null;
   notes: string | null;
   is_active: boolean;
   created_at: string;
@@ -60,7 +64,7 @@ async function ClientsContent({ auth }: { auth: AuthenticatedUser }) {
     admin
       .from("clients")
       .select(
-        "id,company_name,client_number,client_code,contact_person,email,phone,website,address,city,country,trn,notes,is_active,created_at",
+        "id,company_name,client_number,client_code,contact_person,email,phone,website,address,city,country,trn,emirate_code,legal_registration_type,legal_registration_number,legal_registration_authority,notes,is_active,created_at",
       )
       .order("company_name", { ascending: true })
       .returns<ClientRow[]>(),

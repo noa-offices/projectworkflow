@@ -1,6 +1,8 @@
 "use server";
 
 import { requireActiveUser } from "@/lib/auth";
+import { formatSafeActionError, logServerActionError } from "@/lib/action-errors";
+import { nextClientNumber } from "@/lib/clients/client-numbering";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
@@ -27,6 +29,37 @@ async function requireManager(): Promise<{ ok: false; error: string } | null> {
   return null;
 }
 
+export async function createSalesClient(fields: Parameters<typeof updateClient>[1]): Promise<Result> {
+  const denied = await requireManager();
+  if (denied) return denied;
+  if (!fields.company_name.trim()) return { ok: false, error: "Company name is required." };
+
+  // The user's own session, so row level security applies.
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Sign in again." };
+  let clientNumber: string | null = null;
+  try {
+    clientNumber = await nextClientNumber(supabase);
+  } catch (error) {
+    logServerActionError("SALES CLIENT NUMBER ASSIGN ERROR", error, { action: "createSalesClient", table: "clients" });
+  }
+  const { error } = await supabase.from("clients").insert({
+    ...fields,
+    is_active: true,
+    created_by: user.id,
+    ...(clientNumber ? { client_number: clientNumber } : {}),
+  });
+  if (error) {
+    logServerActionError("SALES CLIENT CREATE ERROR", error, { action: "createSalesClient", table: "clients" });
+    return { ok: false, error: formatSafeActionError("Client could not be created", error) };
+  }
+
+  revalidatePath("/sales/clients");
+  revalidatePath("/clients");
+  return { ok: true };
+}
+
 export async function updateClient(
   id: string,
   fields: {
@@ -39,6 +72,10 @@ export async function updateClient(
     city?: string | null;
     country?: string;
     trn?: string | null;
+    emirate_code?: string | null;
+    legal_registration_type?: string | null;
+    legal_registration_number?: string | null;
+    legal_registration_authority?: string | null;
     client_code?: string | null;
     notes?: string | null;
   },

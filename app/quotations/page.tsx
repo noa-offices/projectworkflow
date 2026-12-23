@@ -1,3 +1,4 @@
+import { ClientTaxFields } from "@/components/clients/client-tax-fields";
 import { Suspense } from "react";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { ListPageSkeleton } from "@/components/layout/list-page-skeleton";
@@ -119,6 +120,7 @@ function CreateClientPanel() {
         <Field name="address" label="Address / Location" />
         <Field name="city" label="City" />
         <Field name="country" label="Country" defaultValue="UAE" />
+        <ClientTaxFields />
         <TextArea name="notes" label="Notes" />
         <div className="flex justify-end md:col-span-2 xl:col-span-3">
           <PendingSubmitButton
