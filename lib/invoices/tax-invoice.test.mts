@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eInvoiceWarnings, formatInvoiceDate, stageLineDescription, withLpoReference } from "./tax-invoice";
+import { amountInWords, eInvoiceWarnings, formatInvoiceDate, stageLineDescription, withLpoReference } from "./tax-invoice";
 
 test("stage description follows the NOA wording", () => {
   assert.equal(
@@ -33,4 +33,12 @@ test("e-invoicing warnings", () => {
 test("dates show as DD/MM/YYYY", () => {
   assert.equal(formatInvoiceDate("2026-12-23"), "23/12/2026");
   assert.equal(formatInvoiceDate(null), "");
+});
+
+test("amount in words for the invoice total", () => {
+  assert.equal(amountInWords(6834.75), "SIX THOUSAND EIGHT HUNDRED THIRTY FOUR DIRHAMS 75/100 ONLY");
+  assert.equal(amountInWords("6000.00"), "SIX THOUSAND DIRHAMS 00/100 ONLY");
+  assert.equal(amountInWords("1000015.05"), "ONE MILLION FIFTEEN DIRHAMS 05/100 ONLY");
+  assert.equal(amountInWords("12019.99"), "TWELVE THOUSAND NINETEEN DIRHAMS 99/100 ONLY");
+  assert.equal(amountInWords("0.50"), "ZERO DIRHAMS 50/100 ONLY");
 });

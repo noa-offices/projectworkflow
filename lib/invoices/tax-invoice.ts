@@ -10,6 +10,17 @@ export const EMIRATES: ReadonlyArray<[code: string, name: string]> = [
   ["FUJ", "Fujairah"],
 ];
 
+export const INVOICE_SETTINGS_FIELDS: ReadonlyArray<[name: string, label: string]> = [
+  ["cheque_payee", "Cheque payable to"],
+  ["bank_account_name", "Bank account name"],
+  ["bank_account_number", "Account number"],
+  ["bank_iban", "IBAN"],
+  ["bank_swift", "SWIFT code"],
+  ["bank_name", "Bank"],
+  ["bank_branch", "Branch"],
+  ["footer_text", "Footer (office addresses, phones, email, website)"],
+];
+
 export type TaxInvoiceStatus = "draft" | "finalised" | "cancelled";
 
 export type TaxInvoiceSummary = {
@@ -28,6 +39,10 @@ export type TaxInvoiceRow = TaxInvoiceSummary & {
   do_number: string | null;
   lpo_number: string | null;
   lpo_date: string | null;
+  amount_in_words: string | null;
+  finalised_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
   client_company_name: string;
   client_trn: string | null;
   client_contact_name: string | null;
@@ -104,4 +119,25 @@ export function eInvoiceWarnings(invoice: EInvoiceClientFields) {
   ];
   if (registration.some((value) => !value?.trim())) warnings.push("Client legal registration (type, number, authority) is incomplete.");
   return warnings;
+}
+
+const ONES = ["", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE",
+  "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN", "EIGHTEEN", "NINETEEN"];
+const TENS = ["", "", "TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGHTY", "NINETY"];
+const SCALES: Array<[number, string]> = [[1_000_000_000, "BILLION"], [1_000_000, "MILLION"], [1_000, "THOUSAND"], [100, "HUNDRED"]];
+
+function numberWords(value: number): string {
+  for (const [size, name] of SCALES) {
+    if (value >= size) {
+      return [numberWords(Math.floor(value / size)), name, numberWords(value % size)].filter(Boolean).join(" ");
+    }
+  }
+  return value < 20 ? ONES[value] : [TENS[Math.floor(value / 10)], ONES[value % 10]].filter(Boolean).join(" ");
+}
+
+/** "<WORDS> DIRHAMS <fils>/100 ONLY", stored on the invoice when it is finalised. */
+export function amountInWords(total: number | string) {
+  const fils = Math.round(Number(total) * 100);
+  const dirhams = Math.floor(fils / 100);
+  return `${dirhams ? numberWords(dirhams) : "ZERO"} DIRHAMS ${String(fils % 100).padStart(2, "0")}/100 ONLY`;
 }

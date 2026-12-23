@@ -14,9 +14,9 @@ end $$;
 alter table public.tax_invoices disable trigger tax_invoices_guard;
 alter table public.tax_invoice_lines disable trigger tax_invoice_lines_guard;
 
-delete from public.tax_invoice_lines;
-delete from public.tax_invoices;
-update public.tax_invoice_counters set next_number = 1;
+delete from public.tax_invoice_lines where id is not null;
+delete from public.tax_invoices where id is not null;
+update public.tax_invoice_counters set next_number = 1 where id = true;
 
 alter table public.tax_invoices enable trigger tax_invoices_guard;
 alter table public.tax_invoice_lines enable trigger tax_invoice_lines_guard;

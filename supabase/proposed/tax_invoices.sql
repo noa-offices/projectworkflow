@@ -358,6 +358,7 @@ begin
 
   -- The row lock serialises concurrent finalises; a rollback also returns the number.
   update public.tax_invoice_counters set next_number = next_number + 1
+  where id = true
   returning next_number - 1 into v_sequence;
   if v_sequence is null then raise exception 'Invoice numbering is not set up.'; end if;
   v_number := 'TEST-' || case when v_sequence < 10000 then lpad(v_sequence::text, 4, '0') else v_sequence::text end;

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
+import { TaxInvoiceCancelForm } from "@/components/projects/tax-invoice-cancel-form";
 import { TaxInvoiceDraftEditor } from "@/components/projects/tax-invoice-draft-editor";
 import { canViewClientPayments, requireActiveUser } from "@/lib/auth";
 import {
@@ -69,6 +70,14 @@ export default async function TaxInvoicePage({ params }: { params: Promise<{ id:
 
         <section className="mt-3 rounded-lg border border-zinc-200 bg-white p-3 shadow-sm xl:p-5">
           <p className="text-xs font-semibold capitalize text-zinc-500">Status: {invoice.status}</p>
+          {invoice.status === "finalised" ? (
+            <p className="mt-1 text-xs text-zinc-600">Finalised on {formatInvoiceDate(invoice.finalised_at)}. It is locked and cannot be edited.</p>
+          ) : null}
+          {invoice.status === "cancelled" ? (
+            <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+              Cancelled on {formatInvoiceDate(invoice.cancelled_at)}: {invoice.cancel_reason}
+            </p>
+          ) : null}
           <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2 xl:grid-cols-3">
             {details.map(([label, value]) => (
               <div key={label} className="border-b border-zinc-100 pb-2">
@@ -114,12 +123,13 @@ export default async function TaxInvoicePage({ params }: { params: Promise<{ id:
               </tfoot>
             </table>
           </div>
+          {invoice.amount_in_words ? <p className="mt-3 text-xs font-semibold text-zinc-700">{invoice.amount_in_words}</p> : null}
         </section>
 
         {invoice.status === "draft" ? (
-          // Remount after a save so the form shows what the database stored.
-          <TaxInvoiceDraftEditor key={JSON.stringify([invoice, lines])} invoice={invoice} lines={lines} />
+          <TaxInvoiceDraftEditor invoice={invoice} lines={lines} />
         ) : null}
+        {invoice.status !== "cancelled" ? <TaxInvoiceCancelForm invoiceId={invoice.id} orderNo={invoice.order_no} /> : null}
       </div>
     </ErpAppShell>
   );

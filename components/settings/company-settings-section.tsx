@@ -2,8 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
+import { TaxInvoiceSettingsCard } from "@/components/settings/tax-invoice-settings-card";
 import { updateCompanySettings, updateDocumentDefaults } from "@/app/settings/actions";
-import { requireActiveUser } from "@/lib/auth";
+import { canViewClientPayments, requireActiveUser } from "@/lib/auth";
 import {
   companyAddressLines,
   getCompanyProfile,
@@ -264,6 +265,7 @@ export async function CompanySettingsSection({
             )}
           </section>
         )}
+        {isCompany && canViewClientPayments(profile?.role) ? <TaxInvoiceSettingsCard trn={companySettings?.trn} /> : null}
         {currencyRates ? <CurrencyRatesCard rates={currencyRates} /> : null}
         {libraryRates ? <CurrencyRatesCard rates={libraryRates} library /> : null}
       </div>

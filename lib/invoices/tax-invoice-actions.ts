@@ -1,10 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { canViewClientPayments, requireActiveUser } from "@/lib/auth";
 import { formatSafeActionError, logServerActionError } from "@/lib/action-errors";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
-import { stageLineDescription, type TaxInvoiceLineInput } from "@/lib/invoices/tax-invoice";
+import { amountInWords, INVOICE_SETTINGS_FIELDS, stageLineDescription, type TaxInvoiceLineInput } from "@/lib/invoices/tax-invoice";
 
 type CreateResult = { ok: true; invoiceId: string } | { ok: false; error: string };
 type SaveResult = { ok: true } | { ok: false; error: string };
@@ -78,4 +79,62 @@ export async function updateTaxInvoiceDraft(input: {
   revalidatePath(`/projects/invoices/${input.invoiceId}`);
   revalidatePath(`/projects/orders/${encodeURIComponent(input.orderNo)}`);
   return { ok: true };
+}
+
+function revalidateInvoice(invoiceId: string, orderNo: string) {
+  revalidatePath(`/projects/invoices/${invoiceId}`);
+  revalidatePath(`/projects/orders/${encodeURIComponent(orderNo)}`);
+}
+
+// shownTotal is the total on the user's screen; the database refuses if the invoice has changed since.
+export async function finaliseTaxInvoice(input: { invoiceId: string; orderNo: string; shownTotal: string }): Promise<SaveResult> {
+  const supabase = await invoiceClient();
+  if (!supabase) return { ok: false, error: "Forbidden." };
+  const { error } = await supabase.rpc("finalise_tax_invoice", {
+    p_invoice_id: input.invoiceId,
+    p_expected_total: input.shownTotal,
+    p_amount_in_words: amountInWords(input.shownTotal),
+  });
+  if (error) {
+    logServerActionError("FINALISE TAX INVOICE ERROR", error, { action: "finalise_tax_invoice", recordId: input.invoiceId });
+    return { ok: false, error: formatSafeActionError("Could not finalise invoice", error) };
+  }
+  revalidateInvoice(input.invoiceId, input.orderNo);
+  return { ok: true };
+}
+
+export async function cancelTaxInvoice(input: { invoiceId: string; orderNo: string; reason: string }): Promise<SaveResult> {
+  const supabase = await invoiceClient();
+  if (!supabase) return { ok: false, error: "Forbidden." };
+  const { error } = await supabase.rpc("cancel_tax_invoice", { p_invoice_id: input.invoiceId, p_reason: input.reason });
+  if (error) {
+    logServerActionError("CANCEL TAX INVOICE ERROR", error, { action: "cancel_tax_invoice", recordId: input.invoiceId });
+    return { ok: false, error: formatSafeActionError("Could not cancel invoice", error) };
+  }
+  revalidateInvoice(input.invoiceId, input.orderNo);
+  return { ok: true };
+}
+
+export async function saveTaxInvoiceSettings(formData: FormData) {
+  const { user, profile } = await requireActiveUser();
+  if (!canViewClientPayments(profile?.role)) redirect("/dashboard");
+  const back = (type: "success" | "error", message: string): never =>
+    redirect(`/settings/company?${new URLSearchParams({ messageScope: "settings", messageType: type, message })}`);
+
+  const values = Object.fromEntries(
+    INVOICE_SETTINGS_FIELDS.map(([name]) => [name, String(formData.get(name) ?? "").trim()]),
+  );
+  // A finalised invoice keeps a copy of these for good, so none may be left blank.
+  if (Object.values(values).some((value) => !value)) back("error", "Fill in every tax invoice field.");
+
+  const supabase = await createSupabaseClient();
+  const { error } = await supabase
+    .from("tax_invoice_settings")
+    .upsert({ id: true, ...values, updated_by: user.id, updated_at: new Date().toISOString() });
+  if (error) {
+    logServerActionError("SAVE TAX INVOICE SETTINGS ERROR", error, { action: "save_tax_invoice_settings", recordId: "singleton" });
+    back("error", formatSafeActionError("Could not save invoice settings", error));
+  }
+  revalidatePath("/settings/company");
+  back("success", "Tax invoice settings saved.");
 }
