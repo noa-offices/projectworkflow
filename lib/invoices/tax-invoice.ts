@@ -1,0 +1,107 @@
+// Shared, client-safe tax invoice types and text rules. All money is calculated by the database (supabase/proposed/tax_invoices.sql).
+
+export const EMIRATES: ReadonlyArray<[code: string, name: string]> = [
+  ["AUH", "Abu Dhabi"],
+  ["DXB", "Dubai"],
+  ["SHJ", "Sharjah"],
+  ["AJM", "Ajman"],
+  ["UAQ", "Umm Al Quwain"],
+  ["RAK", "Ras Al Khaimah"],
+  ["FUJ", "Fujairah"],
+];
+
+export type TaxInvoiceStatus = "draft" | "finalised" | "cancelled";
+
+export type TaxInvoiceSummary = {
+  id: string;
+  invoice_number: string | null;
+  status: TaxInvoiceStatus;
+  invoice_date: string;
+  payment_stage_id: string | null;
+  stage_title: string | null;
+  total: number | string;
+};
+
+export type TaxInvoiceRow = TaxInvoiceSummary & {
+  order_no: string;
+  quotation_no: string | null;
+  do_number: string | null;
+  lpo_number: string | null;
+  lpo_date: string | null;
+  client_company_name: string;
+  client_trn: string | null;
+  client_contact_name: string | null;
+  client_address: string | null;
+  client_city: string | null;
+  client_emirate_code: string | null;
+  client_phone: string | null;
+  client_legal_registration_type: string | null;
+  client_legal_registration_number: string | null;
+  client_legal_registration_authority: string | null;
+  subtotal: number | string;
+  vat_amount: number | string;
+};
+
+export type TaxInvoiceLineRow = {
+  line_no: number;
+  description: string;
+  qty: number | string;
+  unit_price: number | string;
+  amount: number | string;
+  vat_rate: number | string;
+  vat_amount: number | string;
+  net_total: number | string;
+  price_includes_vat: boolean;
+};
+
+/** What the database functions accept: a price before VAT, or a VAT-inclusive amount (quantity 1). */
+export type TaxInvoiceLineInput =
+  | { description: string; vat_rate: 0 | 5; qty: string; unit_price: string }
+  | { description: string; vat_rate: 0 | 5; gross_amount: string };
+
+export function formatInvoiceDate(value: string | null | undefined) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+}
+
+export function formatInvoiceMoney(value: number | string) {
+  return Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+export function stageLineDescription(stage: { title: string; percentage: number | string | null; quotationNo: string | null }) {
+  const title = stage.title.trim();
+  const percentage = stage.percentage === null ? null : Number(stage.percentage);
+  // "05% Progress Payment..." - skipped when the stage title already states a percentage.
+  const prefix = percentage !== null && !title.includes("%") ? `${percentage < 10 ? "0" : ""}${percentage}% ` : "";
+  return `${prefix}${title}${stage.quotationNo ? `, Ref Quote No. ${stage.quotationNo}` : ""}`;
+}
+
+export function withLpoReference(description: string, lpoNumber: string, lpoDate: string) {
+  const base = description.replace(/, PO#[^,]*(, dtd \d{2}\/\d{2}\/\d{4})?$/, "");
+  if (!lpoNumber.trim()) return base;
+  const date = formatInvoiceDate(lpoDate);
+  return `${base}, PO#${lpoNumber.trim()}${date ? `, dtd ${date}` : ""}`;
+}
+
+type EInvoiceClientFields = Pick<
+  TaxInvoiceRow,
+  | "client_trn"
+  | "client_emirate_code"
+  | "client_legal_registration_type"
+  | "client_legal_registration_number"
+  | "client_legal_registration_authority"
+>;
+
+/** Warnings only: nothing is blocked until e-invoicing is connected. */
+export function eInvoiceWarnings(invoice: EInvoiceClientFields) {
+  const warnings: string[] = [];
+  if (!/^\d{15}$/.test(invoice.client_trn?.trim() ?? "")) warnings.push("Client TRN is not 15 digits.");
+  if (!invoice.client_emirate_code) warnings.push("Client emirate is missing.");
+  const registration = [
+    invoice.client_legal_registration_type,
+    invoice.client_legal_registration_number,
+    invoice.client_legal_registration_authority,
+  ];
+  if (registration.some((value) => !value?.trim())) warnings.push("Client legal registration (type, number, authority) is incomplete.");
+  return warnings;
+}

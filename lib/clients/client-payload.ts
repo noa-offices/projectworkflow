@@ -38,6 +38,10 @@ export function clientPayload(formData: FormData, userId?: string) {
     city: optionalTextValue(formData, "city"),
     country: textValue(formData, "country") || "UAE",
     trn: optionalTextValue(formData, "trn"),
+    emirate_code: optionalTextValue(formData, "emirate_code"),
+    legal_registration_type: optionalTextValue(formData, "legal_registration_type"),
+    legal_registration_number: optionalTextValue(formData, "legal_registration_number"),
+    legal_registration_authority: optionalTextValue(formData, "legal_registration_authority"),
     notes: optionalTextValue(formData, "notes"),
     is_active: boolValue(formData, "is_active"),
   };
