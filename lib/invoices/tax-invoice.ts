@@ -21,6 +21,14 @@ export const INVOICE_SETTINGS_FIELDS: ReadonlyArray<[name: string, label: string
   ["footer_text", "Footer (office addresses, phones, email, website)"],
 ];
 
+/** Wafeq's codes for a buyer's legal registration. The first is the default on the client form. */
+export const LEGAL_REGISTRATION_TYPES: ReadonlyArray<[code: string, name: string]> = [
+  ["TL", "Trade Licence"],
+  ["EID", "Emirates ID"],
+  ["PAS", "Passport"],
+  ["CD", "Cabinet Decision"],
+];
+
 export type TaxInvoiceStatus = "draft" | "finalised" | "cancelled";
 
 export type TaxInvoiceSummary = {

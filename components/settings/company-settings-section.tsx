@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
 import { TaxInvoiceSettingsCard } from "@/components/settings/tax-invoice-settings-card";
+import { WafeqConnectionCard } from "@/components/settings/wafeq-connection-card";
 import { updateCompanySettings, updateDocumentDefaults } from "@/app/settings/actions";
 import { canViewClientPayments, requireActiveUser } from "@/lib/auth";
 import {
@@ -266,6 +267,7 @@ export async function CompanySettingsSection({
           </section>
         )}
         {isCompany && canViewClientPayments(profile?.role) ? <TaxInvoiceSettingsCard trn={companySettings?.trn} /> : null}
+        {isCompany && canViewClientPayments(profile?.role) ? <WafeqConnectionCard /> : null}
         {currencyRates ? <CurrencyRatesCard rates={currencyRates} /> : null}
         {libraryRates ? <CurrencyRatesCard rates={libraryRates} library /> : null}
       </div>
