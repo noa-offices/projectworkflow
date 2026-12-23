@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { TaxInvoiceCancelForm } from "@/components/projects/tax-invoice-cancel-form";
 import { TaxInvoiceDraftEditor } from "@/components/projects/tax-invoice-draft-editor";
+import { WafeqSendPanel } from "@/components/projects/wafeq-send-panel";
 import { canViewClientPayments, requireActiveUser } from "@/lib/auth";
 import {
   EMIRATES,
@@ -13,6 +14,7 @@ import {
   type TaxInvoiceRow,
 } from "@/lib/invoices/tax-invoice";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+import { wafeqConfigProblem } from "@/lib/wafeq";
 
 export const dynamic = "force-dynamic";
 
@@ -134,7 +136,17 @@ export default async function TaxInvoicePage({ params }: { params: Promise<{ id:
         {invoice.status === "draft" ? (
           <TaxInvoiceDraftEditor invoice={invoice} lines={lines} />
         ) : null}
-        {invoice.status !== "cancelled" ? <TaxInvoiceCancelForm invoiceId={invoice.id} orderNo={invoice.order_no} /> : null}
+        {invoice.status === "finalised" ? (
+          <WafeqSendPanel
+            invoiceId={invoice.id}
+            status={invoice.wafeq_status}
+            documentId={invoice.wafeq_document_id}
+            lastError={invoice.wafeq_last_error}
+            configProblem={wafeqConfigProblem()}
+          />
+        ) : null}
+        {/* A sent invoice is corrected by a credit note; the database refuses to cancel it. */}
+        {invoice.status !== "cancelled" && !invoice.wafeq_document_id ? <TaxInvoiceCancelForm invoiceId={invoice.id} orderNo={invoice.order_no} /> : null}
       </div>
     </ErpAppShell>
   );

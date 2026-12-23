@@ -71,6 +71,9 @@ export type TaxInvoiceRow = TaxInvoiceSummary & {
   client_legal_registration_authority: string | null;
   subtotal: number | string;
   vat_amount: number | string;
+  wafeq_document_id: string | null;
+  wafeq_status: string | null;
+  wafeq_last_error: string | null;
 };
 
 export type TaxInvoiceLineRow = {

@@ -138,3 +138,10 @@ revoke all on function public.begin_wafeq_submission(uuid, boolean) from public,
 grant execute on function public.begin_wafeq_submission(uuid, boolean) to authenticated;
 
 commit;
+
+-- 7. Server (service role) rights. APPLIED to live DB on 23 Dec 2026. -----------------
+-- Added after the script above: saving a Wafeq result failed with "permission denied".
+grant select, update on public.tax_invoices to service_role;
+grant select on public.tax_invoice_lines, public.tax_invoice_settings, public.company_settings, public.clients to service_role;
+grant select, insert, update on public.wafeq_connections to service_role;
+grant select, insert, update on public.wafeq_webhook_events to service_role;
