@@ -111,7 +111,7 @@ test("SQL: additive column, sanitizing helper, unchanged security of the record 
   const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
   assert.match(code, /alter table public\.client_quote_history add column if not exists client_facing jsonb;/);
   assert.match(code, /drop constraint if exists client_quote_history_client_facing_check;/);
-  assert.match(code, /octet_length\(client_facing::text\) <= 1000/);
+  assert.match(code, /octet_length\(client_facing::text\) <= 2000/);
   const helper = code.slice(code.indexOf("function public.client_quote_history_client_facing"), code.indexOf("function public.client_quote_history_record"));
   assert.match(helper, /language sql immutable set search_path = ''/);
   assert.doesNotMatch(helper, /security definer/);

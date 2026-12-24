@@ -4,7 +4,7 @@
 alter table public.client_quote_history add column if not exists client_facing jsonb;
 alter table public.client_quote_history drop constraint if exists client_quote_history_client_facing_check;
 alter table public.client_quote_history add constraint client_quote_history_client_facing_check
-  check (client_facing is null or (jsonb_typeof(client_facing) = 'object' and octet_length(client_facing::text) <= 1000));
+  check (client_facing is null or (jsonb_typeof(client_facing) = 'object' and octet_length(client_facing::text) <= 2000));
 
 -- Keeps only brand / origin with mode hidden, or custom with 1-120 characters. Null when nothing is left.
 create or replace function public.client_quote_history_client_facing(p jsonb)
