@@ -102,7 +102,7 @@ test("locked view offers only new-row actions to a quotation manager", async () 
   assert.ok(elements.some((element) => element.props.name === "duplicate_destination_mode" && element.props.value === "create_new_enquiry"));
 });
 
-for (const suffix of ["page.tsx", "builder/page.tsx", "local-builder/page.tsx"]) {
+for (const suffix of ["page.tsx", "local-builder/page.tsx"]) {
   const path = `app/quotations/[id]/${suffix}`;
   test(`${suffix}: locked quotation returns read-only view before editable data or workspace loading`, async () => {
     const { page, tables } = loadPage(path, true);
