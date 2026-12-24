@@ -34,6 +34,9 @@ import { preSendRowsFromWorkspace } from "@/lib/local/pre-send-rows";
 import { canMergeHistory, nextHistoryGroup, runInHistoryBatch, withHistoryBatch } from "@/lib/local/history-batch";
 import { bulkDeletePlan, bulkPercentMessage, bulkPercentPatch, canTakeBulkPercent, duplicateRowsBelow, moveRowsToSectionEnd, parseBulkPercent } from "@/lib/local/bulk-row-actions";
 import { LocalBulkActionBar } from "@/components/quotations/local-bulk-action-bar";
+import { ClientBrandDialog } from "@/components/quotations/client-brand-dialog";
+import { clientBrandMessage, clientBrandNote, clientBrandUpdates, eligibleClientBrandRows } from "@/lib/quotations/client-brand-bulk";
+import type { ClientFacing } from "@/lib/quotations/client-facing-brand";
 import { clearReconfiguredPriceRounding, reconfigureLocalRows, reconfigureTarget, type ReconfigureChanges, type ReconfigureTarget } from "./local-reconfigure";
 import {
   FinishSelectionsEditor,
@@ -1846,6 +1849,7 @@ export function LocalQuotationBuilder({
   const [bulkMoveTarget, setBulkMoveTarget] = useState("");
   const [bulkConfirmingDelete, setBulkConfirmingDelete] = useState(false);
   const [bulkMessage, setBulkMessage] = useState("");
+  const [clientBrandOpen, setClientBrandOpen] = useState(false);
   const [saveLibraryChoiceRowId, setSaveLibraryChoiceRowId] = useState<string | null>(null);
   const [saveLibraryMode, setSaveLibraryMode] = useState<"new" | "existing">("new");
   const [saveLibraryTemplateSearch, setSaveLibraryTemplateSearch] = useState("");
@@ -2385,6 +2389,17 @@ export function LocalQuotationBuilder({
     );
   };
   // ── end of bulk row actions ──
+
+  // Client-facing brand / country for the selected rows (its dialog asks first). One history step, like the bulk actions above.
+  function applyClientBrand(patch: ClientFacing) {
+    const rows = workspace.items.filter((item) => activeSelectedIds.includes(item.id));
+    const eligible = eligibleClientBrandRows(rows);
+    runInHistoryBatch(historyBatchRef, () => {
+      for (const update of clientBrandUpdates(eligible, patch)) updateItem(update.id, { source_component_data: update.source_component_data });
+    });
+    setClientBrandOpen(false);
+    finishBulkAction(clientBrandMessage(patch, eligible.length, rows.length - eligible.length));
+  }
 
   const layoutSettings = localLayoutSettings(workspace.layout_settings);
   const layoutColumns = columnsForLayoutMode(workspace.layout_mode);
@@ -5270,6 +5285,7 @@ export function LocalQuotationBuilder({
               onPercentText={setBulkPercentText}
               onApplyPercent={applyBulkPercent}
               onDuplicate={duplicateSelectedRows}
+              onClientBrand={() => setClientBrandOpen(true)}
               sections={bulkMoveSections}
               moveTarget={bulkMoveTarget}
               onMoveTarget={setBulkMoveTarget}
@@ -5282,6 +5298,16 @@ export function LocalQuotationBuilder({
               onClear={() => { setSelectedRowIds(new Set()); lastSelectedRowIdRef.current = null; setBulkConfirmingDelete(false); }}
               message={bulkMessage}
             />
+            {clientBrandOpen && activeSelectedIds.length ? (
+              <ClientBrandDialog
+                rows={workspace.items.filter((item) => activeSelectedIds.includes(item.id))}
+                allItems={workspace.items}
+                status={workspace.status}
+                savedBrands={[]}
+                onApply={applyClientBrand}
+                onClose={() => setClientBrandOpen(false)}
+              />
+            ) : null}
             <QuotationSheetTable
               columns={sheetColumns}
               compactRows={compactRows}
@@ -5469,6 +5495,7 @@ export function LocalQuotationBuilder({
                             const dimensionValue = localDimensionValue(item);
                             const originDisplay = localOriginDisplay(item);
                             const isEditingOriginCell = editingOriginCellId === item.id;
+                            const clientNote = clientBrandNote(item, view);
                             const displayPricing = workspaceItemDisplayPricing(workspace, item);
                             const cleanedSpecification = specificationWithoutDuplicateCode({
                               code: item.item_code_snapshot,
@@ -5581,7 +5608,7 @@ export function LocalQuotationBuilder({
                                 case "specification":
                                   return <td key={column.key} data-cell="specification" data-spec-open={specExpandedRowIds.has(item.id) ? "true" : undefined} className={`${compactCellClassName} break-words whitespace-pre-wrap ${isOptionalChild ? "bg-red-50/40 pl-5" : ""}`}><div className="flex h-full min-h-full flex-col justify-center py-0.5 text-left"><div className="flex items-center gap-2">{hasOptionalChildren ? (<button type="button" onClick={() => setCollapsedOptionalParentIds((current) => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })} className="h-5 w-5 border border-zinc-300 bg-white text-[11px] font-bold text-zinc-700" title={optionalChildrenCollapsed ? "Show optional items" : "Hide optional items"}>{optionalChildrenCollapsed ? ">" : "v"}</button>) : isOptionalChild ? (<span className="h-5 w-5 border-l border-red-200" />) : null}{showSpecificationTitle ? (<input value={item.item_name_snapshot ?? specificationTitle} onChange={(event) => updateItem(item.id, { item_name_snapshot: keepTypedValue(event.target.value) })} className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-zinc-950 outline-none focus:bg-emerald-50" />) : (<span className="text-[10px] font-semibold uppercase text-zinc-400">Title hidden in specification</span>)}{isOptionalQuotationItem(item) ? <OptionalBadge /> : null}{item.is_rate_only || item.line_style === "rate_only" ? <RateOnlyBadge /> : null}</div><LocalAutoResizeTextarea value={cleanedSpecification ?? ""} onChange={(value) => { const original = item.specification_snapshot; const suppressed = metadataSettings.size && original !== specificationWithoutDuplicateDimension(original, item.size_snapshot); const suffix = suppressed ? original?.split(/\r?\n/).at(-1) : null; updateItem(item.id, { specification_snapshot: keepTypedValue([value, suffix].filter(Boolean).join("\n")) }); }} placeholder="Click to add specification" className="mt-1 w-full resize-none overflow-hidden bg-transparent text-xs leading-5 text-zinc-700 outline-none focus:bg-emerald-50" />{showSpecificationDimension ? (<label className="mt-1 flex items-center gap-1 text-xs leading-4 text-zinc-500"><span className="font-semibold">Dimension:</span><input value={item.size_snapshot ?? dimensionValue ?? ""} onChange={(event) => updateItem(item.id, { size_snapshot: keepTypedValue(event.target.value) })} placeholder="Click to add dimension" className="min-w-0 flex-1 bg-transparent text-xs text-zinc-600 outline-none focus:bg-emerald-50" /></label>) : null}{specificationDetailRows.length ? (<dl className="mt-2 grid gap-0.5 border-t border-zinc-200 pt-1.5 text-[11px] leading-4 text-zinc-500">{specificationDetailRows.map(([label, value]) => (<div key={label} className="grid grid-cols-[88px_1fr] gap-1"><dt className="font-semibold text-zinc-500">{label}:</dt><dd className="text-zinc-600">{value}</dd></div>))}</dl>) : null}{compactRows ? (<button type="button" onClick={() => setSpecExpandedRowIds((current) => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; })} aria-expanded={specExpandedRowIds.has(item.id)} className="mt-1 self-start text-[10px] font-semibold text-emerald-900 underline print:hidden">{specExpandedRowIds.has(item.id) ? "Show less" : "Show more"}</button>) : null}</div></td>;
                                 case "origin":
-                                  return <td key={column.key} className={`${compactCellClassName} break-words`}><div className="flex h-full min-h-full flex-col justify-center gap-1.5 py-0.5 text-center leading-5" onBlur={(event) => { const nextTarget = event.relatedTarget instanceof Node ? event.relatedTarget : null; if (!event.currentTarget.contains(nextTarget)) { setEditingOriginCellId((current) => (current === item.id ? null : current)); } }}>{isEditingOriginCell ? (<><input autoFocus value={item.brand_name_snapshot ?? (originDisplay.brand ?? "")} onChange={(event) => updateItem(item.id, { brand_name_snapshot: keepTypedValue(event.target.value) })} placeholder="Brand" className="w-full bg-transparent text-center text-xs font-semibold text-zinc-950 outline-none focus:bg-emerald-50" /><input value={item.origin_snapshot ?? (originDisplay.origin ?? "")} onChange={(event) => updateItem(item.id, { origin_snapshot: keepTypedValue(event.target.value) })} placeholder="Origin" className="w-full bg-transparent text-center text-xs text-zinc-700 outline-none focus:bg-emerald-50" /><input value={item.supplier_name_snapshot ?? (originDisplay.supplier ?? "")} onChange={(event) => updateItem(item.id, { supplier_name_snapshot: keepTypedValue(event.target.value) })} placeholder="Supplier" className="w-full bg-transparent text-center text-xs text-zinc-500 outline-none focus:bg-emerald-50" /></>) : (<button type="button" onClick={() => setEditingOriginCellId(item.id)} className="w-full bg-transparent text-center outline-none">{originDisplay.primaryLine ? (<span className="block text-xs font-semibold uppercase text-zinc-950">{originDisplay.primaryLine}</span>) : (<span className="block text-xs text-zinc-400">Click to add origin / supplier</span>)}{originDisplay.supplier ? (<span className="mt-1 block text-[11px] text-zinc-500">Supplier: {originDisplay.supplier}</span>) : null}</button>)}</div></td>;
+                                  return <td key={column.key} className={`${compactCellClassName} break-words`}><div className="flex h-full min-h-full flex-col justify-center gap-1.5 py-0.5 text-center leading-5" onBlur={(event) => { const nextTarget = event.relatedTarget instanceof Node ? event.relatedTarget : null; if (!event.currentTarget.contains(nextTarget)) { setEditingOriginCellId((current) => (current === item.id ? null : current)); } }}>{view === "client" && clientNote ? <span className="block text-[11px] text-amber-700 print:hidden">{clientNote}</span> : null}{isEditingOriginCell ? (<><input autoFocus value={item.brand_name_snapshot ?? (originDisplay.brand ?? "")} onChange={(event) => updateItem(item.id, { brand_name_snapshot: keepTypedValue(event.target.value) })} placeholder="Brand" className="w-full bg-transparent text-center text-xs font-semibold text-zinc-950 outline-none focus:bg-emerald-50" /><input value={item.origin_snapshot ?? (originDisplay.origin ?? "")} onChange={(event) => updateItem(item.id, { origin_snapshot: keepTypedValue(event.target.value) })} placeholder="Origin" className="w-full bg-transparent text-center text-xs text-zinc-700 outline-none focus:bg-emerald-50" /><input value={item.supplier_name_snapshot ?? (originDisplay.supplier ?? "")} onChange={(event) => updateItem(item.id, { supplier_name_snapshot: keepTypedValue(event.target.value) })} placeholder="Supplier" className="w-full bg-transparent text-center text-xs text-zinc-500 outline-none focus:bg-emerald-50" /></>) : (<button type="button" onClick={() => setEditingOriginCellId(item.id)} className="w-full bg-transparent text-center outline-none">{originDisplay.primaryLine ? (<span className="block text-xs font-semibold uppercase text-zinc-950">{originDisplay.primaryLine}</span>) : (<span className="block text-xs text-zinc-400">Click to add origin / supplier</span>)}{view === "internal" && clientNote ? (<span className="mt-0.5 block text-[11px] text-amber-700 print:hidden">{clientNote}</span>) : null}{originDisplay.supplier ? (<span className="mt-1 block text-[11px] text-zinc-500">Supplier: {originDisplay.supplier}</span>) : null}</button>)}</div></td>;
                                 case "model":
                                   return <td key={column.key} className={`${compactCellClassName} break-words`}><div className="grid h-full content-center"><input value={item.model_snapshot ?? ""} onChange={(event) => updateItem(item.id, { model_snapshot: keepTypedValue(event.target.value) })} className="w-full bg-transparent text-xs outline-none" /></div></td>;
                                 case "finish":
