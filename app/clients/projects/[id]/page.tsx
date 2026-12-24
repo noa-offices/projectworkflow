@@ -684,15 +684,6 @@ export default async function ProjectFolderPage({ params, searchParams }: Projec
                               >
                                 Open Summary
                               </Link>
-                              <Link
-                                href={`/quotations/${quotation.id}/builder`}
-                                className="block rounded-md px-3 py-2 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-50 hover:text-emerald-900"
-                              >
-                                Open Legacy Builder
-                              </Link>
-                              <div className="px-3 pb-2 text-xs text-zinc-500">
-                                Fallback only
-                              </div>
                               <QuotationActionForm
                                 action={duplicateQuotation}
                                 label="Duplicate"

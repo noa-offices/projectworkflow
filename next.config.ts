@@ -10,6 +10,10 @@ const nextConfig: NextConfig = {
       ] },
     ];
   },
+  // The old online quotation builder is being removed: old bookmarks and links open the local builder.
+  async redirects() {
+    return [{ source: "/quotations/:id/builder", destination: "/quotations/:id/local-builder", permanent: false }];
+  },
   serverExternalPackages: ["@sparticuz/chromium-min", "puppeteer-core"],
   experimental: {
     serverActions: {
