@@ -14,6 +14,7 @@ import { type VendorDocRecord } from "@/lib/procurement/vendor-docs-action";
 import type { VendorReceivingStatus } from "@/lib/procurement/vendor-steps";
 import { NotifyButton } from "@/components/notifications/notify-button";
 import { ProcurementOrderResponsiveLayout } from "@/components/procurement/procurement-order-responsive-layout";
+import { projectFileHref } from "@/lib/projects/project-file-tab";
 
 export const dynamic = "force-dynamic";
 
@@ -196,7 +197,7 @@ export default async function ProcurementWorkspacePage({
 
   const orderActions = (
     <>
-      <Link href={`/projects/orders/${decodedOrderNo}`} className="inline-flex h-10 items-center gap-2 rounded-md border border-zinc-200 px-4 text-sm font-semibold text-zinc-700 transition hover:border-emerald-900/25 hover:text-emerald-900">
+      <Link href={projectFileHref(decodedOrderNo, "vendors")} className="inline-flex h-10 items-center gap-2 rounded-md border border-zinc-200 px-4 text-sm font-semibold text-zinc-700 transition hover:border-emerald-900/25 hover:text-emerald-900">
         {"\uD83D\uDCC1"} Open Project File
       </Link>
       <Link href={`/quotations/${entry.quotationId}`} className="inline-flex h-10 items-center gap-2 rounded-md border border-zinc-200 px-4 text-sm font-semibold text-zinc-700 transition hover:border-emerald-900/25 hover:text-emerald-900">

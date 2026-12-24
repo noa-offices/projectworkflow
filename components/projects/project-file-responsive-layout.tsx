@@ -1,8 +1,16 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-
-type ProjectTab = "overview" | "vendors" | "payments" | "schedule" | "activity" | "documents" | "items";
+import { useEffect, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  availableProjectTab,
+  followProjectTabUrl,
+  parseProjectTab,
+  PROJECT_TABS,
+  projectTabQuery,
+  type ProjectTab,
+  type ProjectTabState,
+} from "@/lib/projects/project-file-tab";
 
 export function ProjectFileResponsiveLayout({
   actions,
@@ -45,7 +53,26 @@ export function ProjectFileResponsiveLayout({
   vendors: ReactNode;
   payments: ReactNode;
 }) {
-  const [activeTab, setActiveTab] = useState<ProjectTab>("overview");
+  // The server renders this page with the real query string, so the first tab matches on both sides.
+  const values = useSearchParams().getAll("tab");
+  const urlTab = values.length ? values.join(",") : null;
+  const [tabState, setTabState] = useState<ProjectTabState>(() => ({ url: urlTab, tab: parseProjectTab(urlTab) }));
+  const followed = followProjectTabUrl(tabState, urlTab);
+  if (followed !== tabState) setTabState(followed);
+  const activeTab = availableProjectTab(followed.tab, { overview: true, vendors, payments, schedule, activity, documents, items: true }[followed.tab]);
+
+  // Puts the tab back after a redirect that dropped it. replaceState does not ask the server for anything.
+  useEffect(() => {
+    if (urlTab === null && activeTab !== "overview") {
+      window.history.replaceState(null, "", projectTabQuery(window.location.search, activeTab));
+    }
+  }, [urlTab, activeTab]);
+
+  function selectTab(tab: ProjectTab) {
+    setTabState((current) => ({ ...current, tab }));
+    window.history.replaceState(null, "", projectTabQuery(window.location.search, tab));
+  }
+
   const [actionsOpen, setActionsOpen] = useState(false);
   const [itemsExpanded, setItemsExpanded] = useState(false);
 
@@ -81,8 +108,8 @@ export function ProjectFileResponsiveLayout({
       ) : null}
 
       <nav aria-label="Project sections" className="mt-3 grid grid-cols-4 gap-1 rounded-lg border border-zinc-200 bg-zinc-50 p-1 sm:grid-cols-7">
-        {(["overview", "vendors", "payments", "schedule", "activity", "documents", "items"] as const).map((tab) => (
-          <button key={tab} type="button" onClick={() => setActiveTab(tab)} aria-current={activeTab === tab ? "page" : undefined} className={`h-10 min-w-0 rounded-md px-1 text-[11px] font-semibold capitalize sm:text-xs ${activeTab === tab ? "bg-emerald-900 text-white" : "bg-white text-zinc-600"}`}>
+        {PROJECT_TABS.map((tab) => (
+          <button key={tab} type="button" onClick={() => selectTab(tab)} aria-current={activeTab === tab ? "page" : undefined} className={`h-10 min-w-0 rounded-md px-1 text-[11px] font-semibold capitalize sm:text-xs ${activeTab === tab ? "bg-emerald-900 text-white" : "bg-white text-zinc-600"}`}>
             {tab}
           </button>
         ))}

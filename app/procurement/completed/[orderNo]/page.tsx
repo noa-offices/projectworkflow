@@ -11,6 +11,7 @@ import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { loadProjectScope } from "@/lib/projects/project-scope";
 import { currentScopeNote } from "@/lib/projects/project-variations";
 import { vendorReceivingStatusLabel, type VendorReceivingStatus } from "@/lib/procurement/vendor-steps";
+import { projectFileHref } from "@/lib/projects/project-file-tab";
 
 export const dynamic = "force-dynamic";
 
@@ -183,7 +184,7 @@ export default async function CompletedProcurementDetailPage({
         {/* Interconnection buttons */}
         <div className="mb-5 flex flex-wrap gap-2">
           <Link
-            href={`/projects/orders/${decodedOrderNo}`}
+            href={projectFileHref(decodedOrderNo, "vendors")}
             className="inline-flex h-10 items-center gap-2 rounded-md border border-zinc-200 px-4 text-sm font-semibold text-zinc-700 transition hover:border-emerald-900/25 hover:text-emerald-900"
           >
             📁 Open Project File
