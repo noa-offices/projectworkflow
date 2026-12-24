@@ -4,6 +4,7 @@ import test from "node:test";
 import type { TaxInvoiceLineRow, TaxInvoiceRow } from "./invoices/tax-invoice";
 import {
   buildWafeqCreditNote,
+  clearedByAcceptance,
   creditNoteStatus,
   keepStatus,
   readWafeqDocument,
@@ -54,4 +55,32 @@ test("a credit note repeats the invoice and points at its Wafeq document", () =>
   assert.equal("due_date" in body, false);
   assert.equal("invoice_number" in body, false);
   assert.equal(body.line_items[0].unit_price, 105);
+});
+
+test("an FTA rejection says Wafeq is replacing the report, not to send a credit note", () => {
+  const read = readWafeqDocument({ status: "delivered", tdd_status: "rejected" }, { items: [{ corner: "C2", fta_status: "rejected", fta_status_detail: "Bad TRN." }] });
+  assert.equal(read.problem, "Rejected by the FTA: Bad TRN. Wafeq is sending a replacement report automatically.");
+  const event = readWafeqEvent("document.reported", { document_id: "inv_1", tax_authority_status: "NOT_COMPLIANT", detail: "Bad TRN" });
+  assert.equal(event?.problem, "Rejected by the FTA: Bad TRN. Wafeq is sending a replacement report automatically.");
+});
+
+test("an FTA rejection after a failed delivery does not promise a replacement", () => {
+  const read = readWafeqDocument({ status: "rejected", tdd_status: "rejected", delivery_reason_text: "Unknown buyer" }, {});
+  assert.doesNotMatch(read.problem ?? "", /replacement report/);
+  assert.match(read.problem ?? "", /correction/);
+});
+
+test("the latest report decides the FTA status", () => {
+  const rejected = { corner: "C2", fta_status: "rejected" };
+  const accepted = { corner: "C2", fta_status: "accepted" };
+  assert.deepEqual(readWafeqDocument({ status: "delivered", tdd_status: "rejected" }, { items: [rejected, accepted] }),
+    { status: "delivered", taxStatus: "reported", problem: null });
+});
+
+test("an accepted replacement clears the stored FTA rejection, and nothing else", () => {
+  assert.equal(clearedByAcceptance("Rejected by the FTA: x.", false), true);
+  assert.equal(clearedByAcceptance("Credit note: Rejected by the FTA: x.", true), true);
+  assert.equal(clearedByAcceptance("Credit note: Rejected by the FTA: x.", false), false);
+  assert.equal(clearedByAcceptance("Delivery failed: x.", false), false);
+  assert.equal(clearedByAcceptance(null, false), false);
 });

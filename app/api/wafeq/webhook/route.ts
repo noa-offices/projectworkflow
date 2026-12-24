@@ -1,11 +1,12 @@
 // Wafeq sandbox webhooks. No login: the signature is the proof. Secrets and payloads are never logged.
 import { createAdminClient } from "@/lib/supabase/admin";
-import { creditNoteStatus, keepStatus, readWafeqEvent, verifyWafeqWebhook } from "@/lib/wafeq-status";
+import { clearedByAcceptance, creditNoteStatus, keepStatus, readWafeqEvent, verifyWafeqWebhook } from "@/lib/wafeq-status";
 
 type Invoice = {
   id: string;
   wafeq_document_id: string | null;
   wafeq_status: string | null;
+  wafeq_last_error: string | null;
   wafeq_credit_note_id: string | null;
   wafeq_credit_note_status: string | null;
 };
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
   const change = readWafeqEvent(event.type, event.data ?? {});
   if (change && /^inv_[A-Za-z0-9]+$/.test(change.documentId)) {
     const { data: invoice, error } = await db.from("tax_invoices")
-      .select("id, wafeq_document_id, wafeq_status, wafeq_credit_note_id, wafeq_credit_note_status")
+      .select("id, wafeq_document_id, wafeq_status, wafeq_credit_note_id, wafeq_credit_note_status, wafeq_last_error")
       .or(`wafeq_document_id.eq.${change.documentId},wafeq_credit_note_id.eq.${change.documentId}`)
       .maybeSingle<Invoice>();
     if (error) return reply(503, "Could not load the invoice.");
@@ -52,7 +53,11 @@ export async function POST(request: Request) {
       if (change.sourceId && /^(CN-)?[0-9a-f-]{36}$/.test(change.sourceId)) return reply(503, "Invoice not ready.");
     } else {
       const isCredit = invoice.wafeq_credit_note_id === change.documentId;
-      const problem = change.problem ? { wafeq_last_error: isCredit ? `Credit note: ${change.problem}` : change.problem } : {};
+      // Read again with the invoice's delivery status, which changes what an FTA rejection means.
+      const text = readWafeqEvent(event.type, event.data ?? {}, isCredit ? null : invoice.wafeq_status)?.problem;
+      const problem = text
+        ? { wafeq_last_error: isCredit ? `Credit note: ${text}` : text }
+        : change.taxStatus === "reported" && clearedByAcceptance(invoice.wafeq_last_error, isCredit) ? { wafeq_last_error: null } : {};
       const values = isCredit
         ? { wafeq_credit_note_status: creditNoteStatus(invoice.wafeq_credit_note_status, change), ...problem }
         : {

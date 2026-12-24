@@ -27,6 +27,24 @@ const TAX_EVENTS: Record<string, string> = { REPORTED: "reported", NOT_COMPLIANT
 
 export type DocumentState = { status: string | null; taxStatus: string | null; problem: string | null };
 
+const FTA_REJECTED = "Rejected by the FTA";
+
+/**
+ * Wafeq replaces a rejected report itself: no credit note, no resend. The exception is a rejection after
+ * delivery was rejected or missed, which needs a correction the app does not do yet.
+ */
+function ftaProblem(reason: string, delivery: string | null | undefined) {
+  const next = delivery === "rejected" || delivery === "failed"
+    ? "Delivery also failed, so this may need a correction the app cannot make yet. Ask Wafeq."
+    : "Wafeq is sending a replacement report automatically.";
+  return `${FTA_REJECTED}: ${reason.replace(/\.$/, "")}. ${next}`;
+}
+
+/** Whether a stored error is an FTA rejection that an accepted replacement report has made out of date. */
+export function clearedByAcceptance(lastError: string | null, isCreditNote: boolean) {
+  return Boolean(lastError?.startsWith(`${isCreditNote ? "Credit note: " : ""}${FTA_REJECTED}`));
+}
+
 /** From GET /invoices/{id} and GET /invoices/{id}/reports. Credit notes are read the same way. */
 export function readWafeqDocument(document: Record<string, unknown>, reports: Record<string, unknown>): DocumentState {
   const items = Array.isArray(reports.items) ? reports.items.map(record) : [];
@@ -41,12 +59,12 @@ export function readWafeqDocument(document: Record<string, unknown>, reports: Re
   if (status === "rejected" || status === "failed") {
     problems.push(`Delivery ${status}: ${text(document.delivery_reason_text) ?? text(document.delivery_reason_code) ?? "no reason given"}.`);
   }
-  if (taxStatus === "rejected") problems.push(`Rejected by the FTA: ${text(latest.fta_status_detail) ?? "no reason given"}.`);
+  if (taxStatus === "rejected") problems.push(ftaProblem(text(latest.fta_status_detail) ?? "no reason given", status));
   return { status, taxStatus, problem: problems.join(" ") || null };
 }
 
 /** What one webhook event changes, or null for events that change nothing. */
-export function readWafeqEvent(type: string, data: Record<string, unknown>) {
+export function readWafeqEvent(type: string, data: Record<string, unknown>, currentDelivery?: string | null) {
   const documentId = text(data.document_id);
   if (!documentId) return null;
   const reason = text(data.detail) ?? text(data.reason_code) ?? "no reason given";
@@ -54,7 +72,7 @@ export function readWafeqEvent(type: string, data: Record<string, unknown>) {
   if (type === "document.reported") {
     const taxStatus = TAX_EVENTS[String(data.tax_authority_status)] ?? null;
     if (!taxStatus) return null;
-    state = { status: null, taxStatus, problem: taxStatus === "rejected" ? `Rejected by the FTA: ${reason}.` : null };
+    state = { status: null, taxStatus, problem: taxStatus === "rejected" ? ftaProblem(reason, currentDelivery) : null };
   } else if (type === "document.sent" || type === "document.status") {
     const status = deliveryStatus(data.status, data.delivery_status, data.response_code === "RE" ? "rejected" : null);
     if (!status) return null;
