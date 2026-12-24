@@ -16,7 +16,7 @@ import {
 
 export type ClientBrandMode = "keep" | "custom" | "hidden";
 export type ClientBrandChoice = { brand: ClientBrandMode; brandText: string; origin: ClientBrandMode; originText: string };
-/** A name the dialog can offer. The saved list arrives with its own table; until then it is empty. */
+/** A name the dialog can offer, from the saved list. */
 export type SavedBrand = { name: string; country?: string | null };
 
 function value(mode: ClientBrandMode, text: string): ClientFacingValue | null {
@@ -103,6 +103,27 @@ export function clientBrandSuggestions(items: readonly LocalQuotationItem[], sav
       ...savedBrands.map((brand) => brand.country),
     ]).sort((left, right) => left.localeCompare(right)),
   };
+}
+
+const savedBrandFor = (name: string, savedBrands: readonly SavedBrand[]) =>
+  savedBrands.find((brand) => brand.name.trim().toLowerCase() === name.trim().toLowerCase());
+
+export const savedBrandCountryFor = (name: string, savedBrands: readonly SavedBrand[]) =>
+  savedBrandFor(name, savedBrands)?.country?.trim() || null;
+
+/** Only a custom name that is not on the list yet can be added to it. */
+export const canOfferAddToList = (choice: ClientBrandChoice, savedBrands: readonly SavedBrand[]) =>
+  choice.brand === "custom" && Boolean(choice.brandText.trim()) && !savedBrandFor(choice.brandText, savedBrands);
+
+/**
+ * Fills in the picked brand's country. Only "keep the real country", or a country the list itself
+ * filled in before, is replaced; a country the user chose stays.
+ */
+export function withSavedCountry(choice: ClientBrandChoice, savedBrands: readonly SavedBrand[], countryFromList: boolean) {
+  if (choice.origin !== "keep" && !countryFromList) return { choice, countryFromList: false };
+  const country = choice.brand === "custom" ? savedBrandCountryFor(choice.brandText, savedBrands) : null;
+  if (country) return { choice: { ...choice, origin: "custom" as const, originText: country }, countryFromList: true };
+  return { choice: countryFromList ? { ...choice, origin: "keep" as const, originText: "" } : choice, countryFromList: false };
 }
 
 export function sentQuotationWarning(status: string) {

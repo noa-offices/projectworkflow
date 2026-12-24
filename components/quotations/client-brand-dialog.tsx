@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { LocalQuotationItem } from "@/lib/local/quotation-workspace";
 import type { ClientFacing } from "@/lib/quotations/client-facing-brand";
 import {
+  canOfferAddToList,
   clientBrandChoiceFor,
   clientBrandPatch,
   clientBrandPreview,
@@ -13,6 +14,8 @@ import {
   eligibleClientBrandRows,
   sentQuotationWarning,
   sharedSupplierWarnings,
+  withSavedCountry,
+  type ClientBrandChoice,
   type ClientBrandMode,
   type SavedBrand,
 } from "@/lib/quotations/client-brand-bulk";
@@ -47,7 +50,8 @@ export function ClientBrandDialog({ rows, allItems, status, savedBrands, onApply
   allItems: LocalQuotationItem[];
   status: string;
   savedBrands: SavedBrand[];
-  onApply: (patch: ClientFacing) => void;
+  /** addToList is set when the user ticked "Also add this name to the saved list". */
+  onApply: (patch: ClientFacing, addToList?: SavedBrand) => void;
   onClose: () => void;
 }) {
   const id = useId();
@@ -56,6 +60,24 @@ export function ClientBrandDialog({ rows, allItems, status, savedBrands, onApply
   const suggestions = clientBrandSuggestions(allItems, savedBrands);
   const [choice, setChoice] = useState(() => clientBrandChoiceFor(eligible));
   const [typing, setTyping] = useState(() => !suggestions.brands.includes(choice.brandText));
+
+  const [countryFromList, setCountryFromList] = useState(false);
+  const [addToList, setAddToList] = useState(false);
+  const offerAdd = canOfferAddToList(choice, savedBrands);
+
+  function pickBrand(next: ClientBrandChoice) {
+    const filled = withSavedCountry(next, savedBrands, countryFromList);
+    setChoice(filled.choice);
+    setCountryFromList(filled.countryFromList);
+  }
+  function chooseCountry(next: ClientBrandChoice) {
+    setChoice(next);
+    setCountryFromList(false);
+  }
+  function apply() {
+    if (!patch || !eligible.length) return;
+    onApply(patch, offerAdd && addToList ? { name: choice.brandText.trim(), country: choice.origin === "custom" ? choice.originText.trim() : null } : undefined);
+  }
 
   // showModal gives the focus trap, Escape and focus return.
   useEffect(() => {
@@ -82,7 +104,7 @@ export function ClientBrandDialog({ rows, allItems, status, savedBrands, onApply
     >
       <form
         className="max-h-[calc(100vh-4rem)] space-y-4 overflow-y-auto p-5 text-left"
-        onSubmit={(event) => { event.preventDefault(); if (patch && eligible.length) onApply(patch); }}
+        onSubmit={(event) => { event.preventDefault(); apply(); }}
       >
         <div>
           <h2 id={`${id}-title`} className="text-base font-semibold text-zinc-950">Client brand and country</h2>
@@ -90,7 +112,7 @@ export function ClientBrandDialog({ rows, allItems, status, savedBrands, onApply
         </div>
 
         <fieldset>
-          <Choices legend="Brand" name={`${id}-brand`} selected={choice.brand} onSelect={(brand) => setChoice({ ...choice, brand })}
+          <Choices legend="Brand" name={`${id}-brand`} selected={choice.brand} onSelect={(brand) => pickBrand({ ...choice, brand })}
             labels={{ keep: "Keep the real brand", custom: "Show a different brand", hidden: "Do not show a brand" }} />
           {choice.brand === "custom" ? (
             <div className="space-y-2 pl-7">
@@ -99,7 +121,7 @@ export function ClientBrandDialog({ rows, allItems, status, savedBrands, onApply
                   aria-label="Brand the client sees"
                   className={field}
                   value={typing ? NEW_NAME : choice.brandText}
-                  onChange={(event) => { setTyping(event.target.value === NEW_NAME); setChoice({ ...choice, brandText: event.target.value }); }}
+                  onChange={(event) => { setTyping(event.target.value === NEW_NAME); pickBrand({ ...choice, brandText: event.target.value }); }}
                 >
                   {suggestions.brands.map((name) => <option key={name} value={name}>{name}</option>)}
                   <option value={NEW_NAME}>Type a new name...</option>
@@ -108,16 +130,22 @@ export function ClientBrandDialog({ rows, allItems, status, savedBrands, onApply
               {typing || !suggestions.brands.length ? (
                 <input aria-label="New brand name" placeholder="Brand name" className={field} value={choice.brandText} onChange={(event) => setChoice({ ...choice, brandText: event.target.value })} />
               ) : null}
+              {offerAdd ? (
+                <label className="flex min-h-10 cursor-pointer items-center gap-3 text-sm text-zinc-800">
+                  <input type="checkbox" checked={addToList} onChange={(event) => setAddToList(event.target.checked)} className="h-4 w-4" />
+                  Also add this name to the saved list
+                </label>
+              ) : null}
             </div>
           ) : null}
         </fieldset>
 
         <fieldset>
-          <Choices legend="Country" name={`${id}-origin`} selected={choice.origin} onSelect={(origin) => setChoice({ ...choice, origin })}
+          <Choices legend="Country" name={`${id}-origin`} selected={choice.origin} onSelect={(origin) => chooseCountry({ ...choice, origin })}
             labels={{ keep: "Keep the real country", custom: "Show a different country", hidden: "Do not show a country" }} />
           {choice.origin === "custom" ? (
             <div className="pl-7">
-              <input aria-label="Country the client sees" placeholder="Country" list={`${id}-countries`} className={field} value={choice.originText} onChange={(event) => setChoice({ ...choice, originText: event.target.value })} />
+              <input aria-label="Country the client sees" placeholder="Country" list={`${id}-countries`} className={field} value={choice.originText} onChange={(event) => chooseCountry({ ...choice, originText: event.target.value })} />
               <datalist id={`${id}-countries`}>{suggestions.countries.map((country) => <option key={country} value={country} />)}</datalist>
             </div>
           ) : null}

@@ -35,7 +35,8 @@ import { canMergeHistory, nextHistoryGroup, runInHistoryBatch, withHistoryBatch 
 import { bulkDeletePlan, bulkPercentMessage, bulkPercentPatch, canTakeBulkPercent, duplicateRowsBelow, moveRowsToSectionEnd, parseBulkPercent } from "@/lib/local/bulk-row-actions";
 import { LocalBulkActionBar } from "@/components/quotations/local-bulk-action-bar";
 import { ClientBrandDialog } from "@/components/quotations/client-brand-dialog";
-import { clientBrandMessage, clientBrandNote, clientBrandUpdates, eligibleClientBrandRows } from "@/lib/quotations/client-brand-bulk";
+import { addClientBrandName } from "@/app/settings/client-brands/actions";
+import { clientBrandMessage, clientBrandNote, clientBrandUpdates, eligibleClientBrandRows, type SavedBrand } from "@/lib/quotations/client-brand-bulk";
 import type { ClientFacing } from "@/lib/quotations/client-facing-brand";
 import { clearReconfiguredPriceRounding, reconfigureLocalRows, reconfigureTarget, type ReconfigureChanges, type ReconfigureTarget } from "./local-reconfigure";
 import {
@@ -1767,6 +1768,7 @@ function MainSectionTotalRow({ currency, label, total, totalColumns, pricingRule
 export function LocalQuotationBuilder({
   canManageProductLibrary,
   canWriteQuotation = false,
+  savedBrands = [],
   clientName,
   defaultCurrencyRates = {},
   documentSetupAction,
@@ -1787,6 +1789,8 @@ export function LocalQuotationBuilder({
 }: {
   canManageProductLibrary: boolean;
   canWriteQuotation?: boolean;
+  /** Active names of the saved client-brand list. */
+  savedBrands?: SavedBrand[];
   clientName: string;
   defaultCurrencyRates?: Record<string, string>;
   documentSetupAction?: ReactElement<{ blockSaveReason?: string }>;
@@ -1850,6 +1854,7 @@ export function LocalQuotationBuilder({
   const [bulkConfirmingDelete, setBulkConfirmingDelete] = useState(false);
   const [bulkMessage, setBulkMessage] = useState("");
   const [clientBrandOpen, setClientBrandOpen] = useState(false);
+  const [addedBrands, setAddedBrands] = useState<SavedBrand[]>([]);
   const [saveLibraryChoiceRowId, setSaveLibraryChoiceRowId] = useState<string | null>(null);
   const [saveLibraryMode, setSaveLibraryMode] = useState<"new" | "existing">("new");
   const [saveLibraryTemplateSearch, setSaveLibraryTemplateSearch] = useState("");
@@ -2391,7 +2396,7 @@ export function LocalQuotationBuilder({
   // ── end of bulk row actions ──
 
   // Client-facing brand / country for the selected rows (its dialog asks first). One history step, like the bulk actions above.
-  function applyClientBrand(patch: ClientFacing) {
+  function applyClientBrand(patch: ClientFacing, addToList?: SavedBrand) {
     const rows = workspace.items.filter((item) => activeSelectedIds.includes(item.id));
     const eligible = eligibleClientBrandRows(rows);
     runInHistoryBatch(historyBatchRef, () => {
@@ -2399,6 +2404,18 @@ export function LocalQuotationBuilder({
     });
     setClientBrandOpen(false);
     finishBulkAction(clientBrandMessage(patch, eligible.length, rows.length - eligible.length));
+    if (addToList) void saveClientBrandName(addToList);
+  }
+  // The rows are already changed; a failure to remember the name never undoes that.
+  async function saveClientBrandName(brand: SavedBrand) {
+    const result = await addClientBrandName(brand).catch(() => ({ ok: false as const, message: "" }));
+    if (result.ok) {
+      setAddedBrands((current) => [...current, result.brand]);
+      return;
+    }
+    const note = `Name applied, but could not be added to the saved list. ${result.message}`.trim();
+    setBulkMessage(note);
+    window.setTimeout(() => setBulkMessage((current) => (current === note ? "" : current)), 8000);
   }
 
   const layoutSettings = localLayoutSettings(workspace.layout_settings);
@@ -5303,7 +5320,7 @@ export function LocalQuotationBuilder({
                 rows={workspace.items.filter((item) => activeSelectedIds.includes(item.id))}
                 allItems={workspace.items}
                 status={workspace.status}
-                savedBrands={[]}
+                savedBrands={[...savedBrands, ...addedBrands]}
                 onApply={applyClientBrand}
                 onClose={() => setClientBrandOpen(false)}
               />
