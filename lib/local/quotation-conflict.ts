@@ -3,6 +3,7 @@ import {
   withPublication,
   type PublicationAttempt,
 } from "./quotation-publication";
+import { readClientFacing } from "../quotations/client-facing-brand";
 import type { LocalQuotationItem, LocalQuotationSection, LocalQuotationWorkspace } from "./quotation-workspace";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -127,6 +128,7 @@ function itemFieldChanges(local: LocalQuotationItem, server: LocalQuotationItem)
   if (text(local.discount_type) !== text(server.discount_type) || money(local.discount_value) !== money(server.discount_value)) changes.push("Discount changed");
   if (text(local.specification_snapshot) !== text(server.specification_snapshot)) changes.push("Specification changed");
   if (text(local.finish_snapshot) !== text(server.finish_snapshot)) changes.push("Finish changed");
+  if (JSON.stringify(readClientFacing(local.source_component_data)) !== JSON.stringify(readClientFacing(server.source_component_data))) changes.push("Client brand changed");
   return changes;
 }
 

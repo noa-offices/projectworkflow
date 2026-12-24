@@ -11,6 +11,7 @@ import {
   HardHat,
   ShieldCheck,
   Sparkles,
+  Tag,
   UserCircle,
   Users,
   Users2,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { requireActiveUser } from "@/lib/auth";
+import { canManageClientBrandNames } from "@/lib/quotations/client-brand-names";
 
 type SettingsItemProps = {
   badge?: string;
@@ -119,6 +121,14 @@ export default async function SettingsPage() {
             description="Set the default notes used in quotation documents and exports."
             badge={canManageCompany ? "Editable" : "Read only"}
           />
+          {canManageClientBrandNames(profile?.role) ? (
+            <SettingsItem
+              href="/settings/client-brands"
+              icon={Tag}
+              title="Client Brand Names"
+              description="Names staff can pick as the brand the client sees."
+            />
+          ) : null}
         </SettingsGroup>
 
         <SettingsGroup title="People">

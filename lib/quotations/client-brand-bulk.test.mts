@@ -191,5 +191,5 @@ test("the bar has the button and the builder applies in one history step", () =>
   assert.match(source("components/quotations/local-bulk-action-bar.tsx"), /onClick=\{onClientBrand\}>Client brand</);
   const builder = source("components/quotations/local-quotation-builder.tsx");
   assert.match(builder, /runInHistoryBatch\(historyBatchRef, \(\) => \{\s*for \(const update of clientBrandUpdates\(eligible, patch\)\) updateItem\(update\.id, \{ source_component_data: update\.source_component_data \}\);/);
-  assert.match(builder, /savedBrands=\{\[\]\}/);
+  assert.match(builder, /savedBrands=\{\[\.\.\.savedBrands, \.\.\.addedBrands\]\}/);
 });

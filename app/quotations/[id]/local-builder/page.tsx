@@ -24,6 +24,7 @@ import {
   type ProductTemplateMaterialGroupLink,
 } from "@/components/quotations/finish-selections-editor";
 import { canManageProductLibrary as canUseProductLibrary, requireActiveUser } from "@/lib/auth";
+import { loadActiveClientBrandNames } from "@/lib/quotations/client-brand-names";
 import { loadSupplierFamilyPriceStatusMap } from "@/lib/products/supplier-family-price-status-loader";
 import { settleSupplierPresentations } from "@/lib/products/supplier-presentation-timeout";
 import { readProductPages } from "@/lib/products/supplier-price-repository";
@@ -107,6 +108,8 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
   }
 
   const projectId = validUuidOrNull(quotation.project_id);
+  // Never rejects: an empty list leaves the dialog working.
+  const savedBrandsResult = loadActiveClientBrandNames();
   const [
     { data: client, error: clientError },
     { data: project, error: projectError },
@@ -367,6 +370,7 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
   }), { baseVersion });
 
   const { supplierPresentations, supplierLoadState } = await supplierPresentationResult;
+  const savedBrands = await savedBrandsResult;
 
   return (
     <>
@@ -401,6 +405,7 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
           deliveryTerms: resolvedDocumentSetup.commercial.deliveryTerms,
         }}
         initialWorkspace={initialWorkspace}
+        savedBrands={savedBrands}
         materialGroups={materialGroups ?? []}
         materials={materials ?? []}
         productBrands={productBrands ?? []}
