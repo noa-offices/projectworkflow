@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { ListPageSkeleton } from "@/components/layout/list-page-skeleton";
 import { PendingSubmitButton } from "@/components/pending-submit-button";
-import { QuotationFolderForm } from "@/components/quotations/quotation-folder-form";
+import { QuotationFolderForm, type QuotationFolderFormClient } from "@/components/quotations/quotation-folder-form";
 import { QuotationListLiveFilter } from "@/components/quotations/quotation-list-live-filter";
 import { requireActiveUser, type AuthenticatedUser } from "@/lib/auth";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
@@ -24,7 +24,7 @@ type QuotationsPageProps = {
   }>;
 };
 
-type Client = { id: string; company_name: string };
+type Client = QuotationFolderFormClient;
 
 type SalespersonProfile = { id: string; full_name: string | null; email: string | null };
 
@@ -219,7 +219,7 @@ async function QuotationsContent({ searchParams, auth }: QuotationsPageProps & {
   ] = await Promise.all([
     supabase
       .from("clients")
-      .select("id,company_name")
+      .select("id,company_name,contact_person,email,phone,address,city")
       .order("company_name", { ascending: true })
       .returns<Client[]>(),
     adminClient
@@ -273,7 +273,7 @@ async function QuotationsContent({ searchParams, auth }: QuotationsPageProps & {
 
         <QuotationListLiveFilter
           canDeleteFolders={canManageQuotationFolders}
-          clients={clientList}
+          clients={clientList.map(({ id, company_name }) => ({ id, company_name }))}
           initialFilters={{
             client: selectedClientId,
             project: selectedProjectId,
