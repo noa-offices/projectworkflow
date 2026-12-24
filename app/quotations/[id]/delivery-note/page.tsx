@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireActiveUser } from "@/lib/auth";
+import { readClientFacing } from "@/lib/quotations/client-facing-brand";
 import { loadQuotationDerivedDocumentData } from "@/lib/quotations/derived-document-data";
 import { loadDeliveryNoteSettings } from "@/lib/quotations/delivery-note-settings-store";
 import {
@@ -105,6 +106,7 @@ export default async function DeliveryNotePage({ params, searchParams }: Deliver
       model_snapshot: item.model_snapshot,
       origin_snapshot: item.origin_snapshot,
       supplier_name_snapshot: item.supplier_name_snapshot,
+      client_facing: readClientFacing(item.source_component_data),
       qty: item.qty,
       imageUrl: data.imageUrlByItemId.get(item.id) ?? null,
     })),

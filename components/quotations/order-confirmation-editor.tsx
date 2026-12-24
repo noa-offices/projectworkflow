@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { DocumentPrintPagePlanner, DocumentPrintSetupPanel, type PrintPlannerItem } from "@/components/quotations/document-print-setup-panel";
 import { OrderConfirmationDocument } from "@/components/quotations/order-confirmation-document";
 import { buildOrderConfirmationPages } from "@/lib/quotations/order-confirmation-pages";
+import { clientDocumentBrandOrigin } from "@/lib/quotations/client-facing-columns";
 import type { DocumentPrintSettings } from "@/lib/quotations/document-print-settings";
 import {
   DEFAULT_ORDER_CONFIRMATION_ITEM_OVERRIDE,
@@ -67,6 +68,7 @@ type OrderConfirmationItem = {
   finish_snapshot: string | null;
   size_snapshot: string | null;
   origin_snapshot: string | null;
+  client_facing?: unknown;
   is_optional: boolean;
   include_in_total: boolean;
   is_rate_only: boolean;
@@ -320,10 +322,11 @@ export function OrderConfirmationEditor({
       if (override.hidden) return null;
       const context = sectionContext(item.section_id, sectionsById);
       const areaSection = [context.area, context.section].filter(Boolean).join(" / ") || null;
+      const shown = clientDocumentBrandOrigin(item);
 
       return {
         areaSection,
-        brand: item.brand_name_snapshot,
+        brand: shown.brand,
         code: item.item_code_snapshot,
         description: override.description || compactSpecification(item.specification_snapshot),
         dimensions: override.dimensions || item.size_snapshot || "",
@@ -333,7 +336,7 @@ export function OrderConfirmationEditor({
         itemNumber: item.manual_serial?.trim() || String(index + 1).padStart(2, "0"),
         model: item.model_snapshot,
         note: override.note,
-        origin: item.origin_snapshot,
+        origin: shown.origin,
         quantity: override.quantity ?? item.qty,
         specification: compactSpecification(item.specification_snapshot),
         title: override.title || documentItemTitle(item),
