@@ -60,7 +60,7 @@ test("the checks only read: no writes, no storage, no price code, nothing blocke
   const uses = [...builder.matchAll(/preSendChecks|preSendErrorCount|preSendWarningCount/g)].length;
   assert.ok(uses > 0);
   assert.doesNotMatch(builder, /disabled=\{[^}]*preSend/);
-  for (const path of ["app/quotations/[id]/builder/page.tsx", "app/api/export-quotation/route.ts", "components/quotations/quotation-pdf-document.tsx", "lib/quotations/presentation-pptx.ts"]) {
+  for (const path of ["app/api/export-quotation/route.ts", "components/quotations/quotation-pdf-document.tsx", "lib/quotations/presentation-pptx.ts"]) {
     assert.doesNotMatch(read(path), /pre-send-checks|runPreSendChecks/, path);
   }
 });

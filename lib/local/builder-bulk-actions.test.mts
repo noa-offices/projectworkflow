@@ -56,7 +56,7 @@ test("action bar: the buttons, inline delete confirmation with counts, no browse
 });
 
 test("local builder only, and no price code in the builder diff", () => {
-  for (const path of ["app/quotations/[id]/builder/page.tsx", "app/api/export-quotation/route.ts", "components/quotations/quotation-pdf-document.tsx", "lib/quotations/presentation-pptx.ts", "lib/local/quotation-workspace.ts"]) {
+  for (const path of ["app/api/export-quotation/route.ts", "components/quotations/quotation-pdf-document.tsx", "lib/quotations/presentation-pptx.ts", "lib/local/quotation-workspace.ts"]) {
     assert.doesNotMatch(read(path), /bulk-row-actions|history-batch|LocalBulkActionBar/, path);
   }
   const lib = read("lib/local/bulk-row-actions.ts");

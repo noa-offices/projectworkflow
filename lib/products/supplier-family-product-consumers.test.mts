@@ -45,13 +45,6 @@ test("a successful load returns plain loaded presentations unchanged", async () 
   assert.deepEqual(await settleSupplierPresentations(Promise.resolve(record), 100), { supplierPresentations: record, supplierLoadState: "loaded" });
 });
 
-test("legacy-only quotation builder supplies no supplier status and keeps its legacy path", () => {
-  const legacy = readFileSync("app/quotations/[id]/builder/page.tsx", "utf8");
-  assert.match(legacy, /<ProductLibrarySelector/);
-  assert.doesNotMatch(legacy, /loadSupplierFamilyPriceStatusMap/);
-});
-
-
 test("loaded legacy without a source falls back while covered and unavailable states stay distinct", () => {
   const selector = readFileSync("components/quotations/product-library-selector.tsx", "utf8");
   const local = readFileSync("components/quotations/local-quotation-builder.tsx", "utf8");

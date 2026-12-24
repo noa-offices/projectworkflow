@@ -11,7 +11,6 @@ const button = read("../../../components/quotations/add-from-client-history-butt
 const selector = read("../../../components/quotations/product-library-selector.tsx");
 const pane = read("../../../components/quotations/custom-item-picker-pane.tsx");
 const local = read("../../../components/quotations/local-quotation-builder.tsx");
-const server = read("../../../app/quotations/[id]/builder/page.tsx");
 
 const base = { currency: "AED", lastUnitPrice: 1250, lastQuotedAt: "2026-10-12T08:00:00Z", lastQuotationNo: "QF-0107-001" };
 
@@ -46,8 +45,6 @@ test("the button is rendered next to My Collection inside the Product Library se
   assert.match(selector, /<AddFromMyCollectionButton onChoose=\{openSetupFromCollection\} \/>\s*\{clientHistory \? \(\s*<AddFromClientHistoryButton/);
   assert.match(selector, /onOpenSetup=\{openSetupFromHistory\}/);
   assert.match(selector, /onOpenProduct=\{openProductFromHistory\}/);
-  assert.match(server, /clientHistory=\{\{ clientId: quotation\.client_id, clientName, quoteCurrency: quotation\.currency \}\}/);
-  assert.match(server, /clientName=\{client\?\.company_name \?\? ""\}/);
   assert.equal((local.match(/clientHistory=\{\{ clientId: workspace\.client_id \?\? null/g) ?? []).length, 2, "both local selectors");
 });
 
@@ -211,7 +208,6 @@ test("wiring: the discount goes through the configurator's own discount state; b
   assert.match(local, /discount_type: hasDiscount \? line\.discountType : "none"/);
   assert.match(local, /qty: line\.qty,\s*unit_price: pricing\.unitPrice/);
   assert.match(local, /quoteCurrency: workspace\.currency/);
-  assert.match(server, /quoteCurrency: quotation\.currency/);
   // the configurator's own pricing is untouched: the discount only fills the state it already reads
   assert.equal((selector.match(/quotationLinePricing\(/g) ?? []).length, 1);
 });

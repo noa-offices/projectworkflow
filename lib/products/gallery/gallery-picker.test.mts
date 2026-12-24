@@ -56,6 +56,6 @@ test("read-only: no edit controls, no URL sync, no storage, no admin client, and
 });
 
 test("not mounted: nothing imports the picker yet, and the protected files are untouched", () => {
-  const sources = ["../../../components/quotations/product-library-selector.tsx", "../../../components/quotations/local-quotation-builder.tsx", "../../../app/quotations/[id]/builder/page.tsx", "../../../components/products/product-gallery-browser.tsx"];
+  const sources = ["../../../components/quotations/product-library-selector.tsx", "../../../components/quotations/local-quotation-builder.tsx", "../../../components/products/product-gallery-browser.tsx"];
   for (const path of sources) assert.doesNotMatch(read(path), /add-from-gallery-picker|AddFromGalleryPicker/, path);
 });

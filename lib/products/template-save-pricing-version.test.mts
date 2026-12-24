@@ -21,7 +21,7 @@ test("a template without pricing_version can never be saved: the form sends an e
 });
 
 test("every page that feeds the Product Library in the quotation builder loads pricing_version", () => {
-  for (const page of ["app/quotations/[id]/local-builder/page.tsx", "app/quotations/[id]/builder/page.tsx"]) {
+  for (const page of ["app/quotations/[id]/local-builder/page.tsx"]) {
     const columns = productSelect(read(page)).split(",");
     assert.ok(columns.includes("pricing_version"), `${page} must select pricing_version`);
     assert.ok(columns.includes("variant_pricing") && columns.includes("accessory_pricing"), `${page} is the Product Library template loader`);

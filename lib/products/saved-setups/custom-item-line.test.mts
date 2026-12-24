@@ -212,8 +212,6 @@ test("builders provide the target: local adds an ordinary row through the builde
   assert.match(local, /createEmptyItem\(current, "custom", sectionId\), \.\.\.fields/);
   assert.match(local, /rowOverlayFromCustomItem\(item, workspace\.currency\)/);
   assert.match(local, /if \(overlay\.conversionNote\) setSaveMessage\(overlay\.conversionNote\)/);
-  const server = read("../../../app/quotations/[id]/builder/page.tsx");
-  assert.match(server, /<CustomItemTargetProvider value=\{\{ kind: "server", quotationId: quotation\.id, sectionId \}\}>/);
 });
 
 // ── Menu ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -221,8 +219,6 @@ test("menu: Save as custom item is in the local desktop and mobile More menus an
   const local = read("../../../components/quotations/local-quotation-builder.tsx");
   assert.equal((local.match(/<SaveAsCustomItemButton row=\{item\} \/>/g) ?? []).length, 2);
   assert.match(local, /Remove<\/button><SaveAsCustomItemButton row=\{item\} \/><\/>\)\} itemId=\{item\.id\}/);
-  const server = read("../../../app/quotations/[id]/builder/page.tsx");
-  assert.match(server, /item\.item_type === "custom" && !item\.source_template_id \? \(\s*<SaveAsCustomItemButton/);
   const button = read("../../../components/quotations/save-as-custom-item-button.tsx");
   assert.match(button, /if \(!prefilled\.ok\) return null;/);
   assert.match(button, /role="dialog" aria-modal="true"/);
