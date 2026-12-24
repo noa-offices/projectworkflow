@@ -74,6 +74,10 @@ export type TaxInvoiceRow = TaxInvoiceSummary & {
   wafeq_document_id: string | null;
   wafeq_status: string | null;
   wafeq_last_error: string | null;
+  wafeq_tax_status: string | null;
+  wafeq_credit_note_id: string | null;
+  wafeq_credit_note_status: string | null;
+  wafeq_credit_note_submitted_at: string | null;
 };
 
 export type TaxInvoiceLineRow = {

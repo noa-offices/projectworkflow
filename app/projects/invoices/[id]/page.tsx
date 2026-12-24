@@ -136,11 +136,15 @@ export default async function TaxInvoicePage({ params }: { params: Promise<{ id:
         {invoice.status === "draft" ? (
           <TaxInvoiceDraftEditor invoice={invoice} lines={lines} />
         ) : null}
-        {invoice.status === "finalised" ? (
+        {invoice.status === "finalised" || invoice.wafeq_document_id ? (
           <WafeqSendPanel
             invoiceId={invoice.id}
+            finalised={invoice.status === "finalised"}
             status={invoice.wafeq_status}
+            taxStatus={invoice.wafeq_tax_status}
             documentId={invoice.wafeq_document_id}
+            creditNoteId={invoice.wafeq_credit_note_id}
+            creditNoteStatus={invoice.wafeq_credit_note_status}
             lastError={invoice.wafeq_last_error}
             configProblem={wafeqConfigProblem()}
           />
