@@ -1,6 +1,6 @@
 /**
- * Brand, country and supplier text for the CLIENT quotation outputs (PDF and Excel).
- * Never use these for procurement documents.
+ * Brand, country and supplier text for the CLIENT quotation outputs (PDF, Excel,
+ * specification, presentation and PowerPoint). Never use these for procurement documents.
  */
 
 import { readClientFacing, resolveClientFacingBrandOrigin } from "./client-facing-brand";
@@ -56,4 +56,30 @@ export function clientSupplierNotesText(item: Row & { notes: string | null; supp
 export function excelBrandOriginText(item: Row) {
   const shown = resolve(item);
   return ([shown.brand, shown.origin].filter(Boolean).join(" - ") || shown.supplier || "-").toUpperCase();
+}
+
+/** Formatted brand, country and supplier as the client sees them. */
+export function clientBrandOriginDisplay(item: Row) {
+  const shown = resolve(item);
+  return formatBrandOriginSupplier({ brandName: shown.brand, origin: shown.origin, supplier: shown.supplier });
+}
+
+/** "Brand - Country" for a presentation slide summary, honouring the document's switches. */
+export function clientBrandOriginLine(item: Row, visible: { brand: boolean; origin: boolean }) {
+  const { brand, origin } = clientBrandOriginDisplay(item);
+  return [visible.brand ? brand : null, visible.origin ? origin : null].filter(Boolean).join(" - ");
+}
+
+/** The specification sheet's Brand field, "Origin / Supplier" field and the small line above the title. */
+export function specificationBrandTexts(
+  item: Row & { category_name_snapshot: string | null },
+  visibility: { showBrand: boolean; showCategory: boolean; showOriginSupplier: boolean },
+) {
+  const brand = visibility.showBrand ? resolve(item).brand : null;
+  const display = clientBrandOriginDisplay(item);
+  const originSupplier = visibility.showOriginSupplier
+    ? [display.primaryLine, display.supplier ? `Supplier: ${display.supplier}` : null].filter(Boolean).join("\n")
+    : "";
+  const eyebrow = brand || (visibility.showCategory ? item.category_name_snapshot : null) || "Product";
+  return { brand, originSupplier, eyebrow };
 }

@@ -42,9 +42,9 @@ import {
   type QuotationPresentationSettings,
 } from "@/lib/quotations/presentation-settings";
 import {
-  formatBrandOriginSupplier,
   specificationWithoutDuplicateCode,
 } from "@/lib/quotations/format-quotation-row";
+import { clientBrandOriginDisplay, clientBrandOriginLine } from "@/lib/quotations/client-facing-columns";
 import {
   uploadQuotationItemImage,
   uploadQuotationPresentationMainLayoutImage,
@@ -101,6 +101,7 @@ type PresentationItem = {
   origin_snapshot: string | null;
   warranty_snapshot: string | null;
   supplier_name_snapshot: string | null;
+  client_facing?: unknown;
   sort_order: number;
   is_optional?: boolean;
   is_rate_only?: boolean;
@@ -637,12 +638,8 @@ function detailValue(values: Array<string | null | undefined>) {
   return value?.trim() ?? null;
 }
 
-function detailRows(item: PresentationItem, contentVisibility: PresentationContentVisibility) {
-  const originDisplay = formatBrandOriginSupplier({
-    brandName: item.brand_name_snapshot,
-    origin: item.origin_snapshot,
-    supplier: item.supplier_name_snapshot,
-  });
+export function detailRows(item: PresentationItem, contentVisibility: PresentationContentVisibility) {
+  const originDisplay = clientBrandOriginDisplay(item);
 
   return [
     contentVisibility.code ? { label: "Code", value: item.item_code_snapshot } : null,
@@ -653,20 +650,12 @@ function detailRows(item: PresentationItem, contentVisibility: PresentationConte
   ].filter((row): row is { label: string; value: string | null } => Boolean(row?.value));
 }
 
-function productSummary(
+export function productSummary(
   item: PresentationItem,
   project: PresentationProject,
   contentVisibility: PresentationContentVisibility,
 ) {
-  const originDisplay = formatBrandOriginSupplier({
-    brandName: item.brand_name_snapshot,
-    origin: item.origin_snapshot,
-    supplier: item.supplier_name_snapshot,
-  });
-  const visibleBrandOrigin = [
-    contentVisibility.brand ? originDisplay.brand : null,
-    contentVisibility.origin ? originDisplay.origin : null,
-  ].filter(Boolean).join(" - ");
+  const visibleBrandOrigin = clientBrandOriginLine(item, contentVisibility);
 
   return detailValue([
     visibleBrandOrigin || null,
