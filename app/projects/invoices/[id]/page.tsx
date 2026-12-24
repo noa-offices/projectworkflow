@@ -15,6 +15,7 @@ import {
 } from "@/lib/invoices/tax-invoice";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { wafeqConfigProblem } from "@/lib/wafeq";
+import { projectFileHref } from "@/lib/projects/project-file-tab";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,7 @@ export default async function TaxInvoicePage({ params }: { params: Promise<{ id:
       userRole={profile?.role ?? null}
     >
       <div className="px-3 py-4 xl:px-8 xl:py-6">
-        <Link href={`/projects/orders/${encodeURIComponent(invoice.order_no)}`} className="text-sm font-semibold text-emerald-800 underline">
+        <Link href={projectFileHref(invoice.order_no, "payments")} className="text-sm font-semibold text-emerald-800 underline">
           ← Back to Project File
         </Link>
         {/* A plain link: the route answers with a file, or shows the printable page if PDF creation fails. */}
