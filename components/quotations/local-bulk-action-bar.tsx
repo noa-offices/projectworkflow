@@ -10,6 +10,7 @@ export function LocalBulkActionBar({
   onPercentText,
   onApplyPercent,
   onDuplicate,
+  onClientBrand,
   sections,
   moveTarget,
   onMoveTarget,
@@ -27,6 +28,7 @@ export function LocalBulkActionBar({
   onPercentText: (value: string) => void;
   onApplyPercent: () => void;
   onDuplicate: () => void;
+  onClientBrand: () => void;
   sections: ReadonlyArray<{ id: string; label: string }>;
   moveTarget: string;
   onMoveTarget: (sectionId: string) => void;
@@ -61,6 +63,7 @@ export function LocalBulkActionBar({
             </label>
             <button type="button" className={button} onClick={onApplyPercent} disabled={!percentText.trim()}>Apply</button>
             <button type="button" className={button} onClick={onDuplicate}>Duplicate</button>
+            <button type="button" className={button} onClick={onClientBrand}>Client brand</button>
             <select value={moveTarget} onChange={(event) => onMoveTarget(event.target.value)} aria-label="Move to section" className="h-8 max-w-[14rem] border border-zinc-300 bg-white px-2">
               <option value="">Move to section...</option>
               {sections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
