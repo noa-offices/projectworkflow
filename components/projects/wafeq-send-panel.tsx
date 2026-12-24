@@ -8,6 +8,7 @@ import {
   sendEInvoice,
   type SendEInvoiceResult,
 } from "@/lib/invoices/wafeq-send-action";
+import { creditNoteOnHold } from "@/lib/invoices/tax-invoice";
 
 const STATUS_LABELS: Record<string, string> = {
   sending: "Sending: no answer yet",
@@ -98,7 +99,7 @@ export function WafeqSendPanel({ invoiceId, finalised, status, taxStatus, docume
         </div>
       ) : null}
 
-      {!configProblem && finalised && documentId && !creditNoteId ? (
+      {!configProblem && finalised && documentId && !creditNoteId && !creditNoteOnHold(taxStatus, creditNoteStatus) ? (
         <details className="mt-3">
           <summary className="cursor-pointer text-sm font-semibold text-red-700">Create credit note (cancels the invoice)</summary>
           <form

@@ -184,3 +184,8 @@ export function amountInWords(total: number | string) {
   const dirhams = Math.floor(fils / 100);
   return `${dirhams ? numberWords(dirhams) : "ZERO"} DIRHAMS ${String(fils % 100).padStart(2, "0")}/100 ONLY`;
 }
+
+/** While the FTA has rejected a report, Wafeq replaces it: a credit note must not be offered for that. */
+export function creditNoteOnHold(taxStatus: string | null, creditNoteStatus: string | null) {
+  return taxStatus === "rejected" && creditNoteStatus !== "sending";
+}

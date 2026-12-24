@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { amountInWords, applyLpoToStageLines, eInvoiceWarnings, formatInvoiceDate, stageLineDescription, withLpoReference } from "./tax-invoice";
+import { amountInWords, applyLpoToStageLines, creditNoteOnHold, eInvoiceWarnings, formatInvoiceDate, stageLineDescription, withLpoReference } from "./tax-invoice";
 
 test("stage description follows the NOA wording", () => {
   assert.equal(
@@ -60,4 +60,12 @@ test("LPO reference is applied to stage lines only", () => {
   const typedAfter = [{ ...lines[0], description: "05% Handover, PO#12, dtd 01/12/2026, second floor" }];
   assert.equal(applyLpoToStageLines(typedAfter, "12", "2026-12-02", "12")[0].description, "05% Handover, second floor, PO#12, dtd 02/12/2026");
   assert.equal(applyLpoToStageLines(lines, "", ""), lines);
+});
+
+test("no credit note is offered while the FTA rejection is being replaced", () => {
+  assert.equal(creditNoteOnHold("rejected", null), true);
+  assert.equal(creditNoteOnHold("reported", null), false);
+  assert.equal(creditNoteOnHold(null, null), false);
+  // An unanswered credit note must still be repeatable.
+  assert.equal(creditNoteOnHold("rejected", "sending"), false);
 });

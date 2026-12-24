@@ -5,7 +5,7 @@ import { canViewClientPayments, requireActiveUser } from "@/lib/auth";
 import { formatSafeActionError, logServerActionError } from "@/lib/action-errors";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
-import type { TaxInvoiceLineRow, TaxInvoiceRow } from "@/lib/invoices/tax-invoice";
+import { creditNoteOnHold, type TaxInvoiceLineRow, type TaxInvoiceRow } from "@/lib/invoices/tax-invoice";
 import { WAFEQ_API_BASE, wafeqApiHeaders, wafeqConfigProblem } from "@/lib/wafeq";
 import {
   buildWafeqInvoice,
@@ -191,6 +191,9 @@ export async function createEInvoiceCreditNote(invoiceId: string, reason: string
   const { user, invoice, lines, save } = context;
   if (invoice.status !== "finalised" || !invoice.wafeq_document_id) return { ok: false, error: "Only a sent invoice can have a credit note." };
   if (invoice.wafeq_credit_note_id) return { ok: false, error: "The credit note was already sent." };
+  if (creditNoteOnHold(invoice.wafeq_tax_status, invoice.wafeq_credit_note_status)) {
+    return { ok: false, error: "A credit note cannot be sent while the FTA has the report as rejected. Press Refresh status." };
+  }
 
   // The date is fixed on the first attempt, so a repeated send has exactly the same content.
   const unanswered = invoice.wafeq_credit_note_status === "sending";
