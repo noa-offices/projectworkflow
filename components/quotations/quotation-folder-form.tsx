@@ -1,6 +1,9 @@
 import { PendingSubmitButton } from "@/components/pending-submit-button";
+import { ClientAutofill } from "@/components/quotations/client-autofill";
+import type { ClientAutofillSource } from "@/lib/quotations/client-autofill";
 
-export type QuotationFolderFormClient = { id: string; company_name: string };
+// The contact columns are optional: only the create form uses them.
+export type QuotationFolderFormClient = { id: string } & ClientAutofillSource;
 
 export type QuotationFolderFormSalesperson = {
   id: string;
@@ -115,27 +118,36 @@ export function QuotationFolderForm({
       : "")
     : (values?.salespersonId ?? "");
 
+  const clientField = (
+    <label className="block">
+      <span className="text-xs font-semibold uppercase text-zinc-500">Client</span>
+      <select
+        name="client_id"
+        required
+        defaultValue={values?.clientId ?? ""}
+        className="mt-1 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-emerald-800 focus:ring-2 focus:ring-emerald-900/10"
+      >
+        <option value="">Select client</option>
+        {clients.map((client) => (
+          <option key={client.id} value={client.id}>
+            {client.company_name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
     <form action={action} data-quotation-create-form={mode === "create" ? true : undefined} className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
       {quotationId ? <input type="hidden" name="id" value={quotationId} /> : null}
       <input type="hidden" name="return_to" value={returnTo} />
       <input type="hidden" name="project_id" value="" />
-      <label className="block">
-        <span className="text-xs font-semibold uppercase text-zinc-500">Client</span>
-        <select
-          name="client_id"
-          required
-          defaultValue={values?.clientId ?? ""}
-          className="mt-1 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-emerald-800 focus:ring-2 focus:ring-emerald-900/10"
-        >
-          <option value="">Select client</option>
-          {clients.map((client) => (
-            <option key={client.id} value={client.id}>
-              {client.company_name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {mode === "create" ? (
+        <div>
+          {clientField}
+          <ClientAutofill clients={clients} />
+        </div>
+      ) : clientField}
       <label className="block">
         <span className="text-xs font-semibold uppercase text-zinc-500">Sales Person</span>
         <select
@@ -167,7 +179,16 @@ export function QuotationFolderForm({
       <Field name="telephone" label="Telephone" defaultValue={values?.telephone} />
       <Field name="po_box" label="PO Box" defaultValue={values?.poBox} />
       <Field name="location" label="Location" defaultValue={values?.location} />
-      <TextArea name="project_address" label="Project Address" defaultValue={values?.projectAddress} />
+      {mode === "create" ? (
+        <div className="md:col-span-2">
+          <TextArea name="project_address" label="Project Address" defaultValue={values?.projectAddress} />
+          <p data-client-address-hint hidden className="mt-1 text-xs text-zinc-500">
+            Client address. Change it if the project is at a different place.
+          </p>
+        </div>
+      ) : (
+        <TextArea name="project_address" label="Project Address" defaultValue={values?.projectAddress} />
+      )}
       <Field
         name="quotation_date"
         label="Quotation date"
