@@ -1,3 +1,4 @@
+import { EMIRATES, LEGAL_REGISTRATION_TYPES } from "@/lib/invoices/tax-invoice";
 import Link from "next/link";
 import { DeleteProjectWithQuotationsDialog } from "@/components/clients/delete-project-with-quotations-dialog";
 import { ClientsFilterBar } from "@/components/clients/clients-filter-bar";
@@ -58,6 +59,10 @@ type Client = {
   city: string | null;
   country: string;
   trn: string | null;
+  emirate_code: string | null;
+  legal_registration_type: string | null;
+  legal_registration_number: string | null;
+  legal_registration_authority: string | null;
   notes: string | null;
   is_active: boolean;
 };
@@ -372,6 +377,26 @@ function ClientForm({
       <TextInput name="city" label="City" defaultValue={client?.city} />
       <TextInput name="country" label="Country" defaultValue={client?.country ?? "UAE"} />
       <TextInput name="trn" label="TRN" defaultValue={client?.trn} />
+      <label className="block">
+        <span className="text-xs font-semibold uppercase text-zinc-500">Emirate</span>
+        <select name="emirate_code" defaultValue={client?.emirate_code ?? ""} className="mt-1 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900">
+          <option value="">Not set</option>
+          {EMIRATES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+        </select>
+      </label>
+      <label className="block">
+        <span className="text-xs font-semibold uppercase text-zinc-500">Legal registration type</span>
+        <select name="legal_registration_type" defaultValue={client ? client.legal_registration_type ?? "" : LEGAL_REGISTRATION_TYPES[0][0]} className="mt-1 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900">
+          {client && !client.legal_registration_type ? <option value="">Select type</option> : null}
+          {LEGAL_REGISTRATION_TYPES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+          {/* Keeps a value typed before this was a list. */}
+          {client?.legal_registration_type && !LEGAL_REGISTRATION_TYPES.some(([code]) => code === client.legal_registration_type)
+            ? <option value={client.legal_registration_type}>{client.legal_registration_type} (typed earlier)</option>
+            : null}
+        </select>
+      </label>
+      <TextInput name="legal_registration_number" label="Legal registration number" defaultValue={client?.legal_registration_number} />
+      <TextInput name="legal_registration_authority" label="Legal registration authority" defaultValue={client?.legal_registration_authority} />
       <div className="flex items-end">
         <ActiveToggle defaultChecked={client?.is_active ?? true} />
       </div>
@@ -593,7 +618,7 @@ export default async function ClientsPage({ searchParams }: ClientsPageProps) {
   const { data: clients, error: clientsError } = await supabase
     .from("clients")
     .select(
-      "id,company_name,client_number,client_code,contact_person,email,phone,website,address,city,country,trn,notes,is_active",
+      "id,company_name,client_number,client_code,contact_person,email,phone,website,address,city,country,trn,emirate_code,legal_registration_type,legal_registration_number,legal_registration_authority,notes,is_active",
     )
     .order("company_name", { ascending: true })
     .returns<Client[]>();

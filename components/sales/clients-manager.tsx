@@ -3,7 +3,10 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ClientWithCount } from "@/app/sales/clients/page";
+import { ClientTaxFields } from "@/components/clients/client-tax-fields";
+import { LEGAL_REGISTRATION_TYPES } from "@/lib/invoices/tax-invoice";
 import {
+  createSalesClient,
   deactivateClient,
   mergeClients,
   permanentlyDeleteClient,
@@ -21,7 +24,17 @@ type EditFields = {
   city: string;
   country: string;
   trn: string;
+  emirate_code: string;
+  legal_registration_type: string;
+  legal_registration_number: string;
+  legal_registration_authority: string;
   notes: string;
+};
+
+const NEW_CLIENT: EditFields = {
+  company_name: "", client_code: "", contact_person: "", email: "", phone: "", website: "", address: "", city: "",
+  country: "UAE", trn: "", emirate_code: "", legal_registration_type: LEGAL_REGISTRATION_TYPES[0][0],
+  legal_registration_number: "", legal_registration_authority: "", notes: "",
 };
 
 const TEXT_FIELDS: { key: keyof Omit<EditFields, "company_name" | "notes">; label: string }[] = [
@@ -33,7 +46,6 @@ const TEXT_FIELDS: { key: keyof Omit<EditFields, "company_name" | "notes">; labe
   { key: "address", label: "Address" },
   { key: "city", label: "City" },
   { key: "country", label: "Country" },
-  { key: "trn", label: "TRN" },
 ];
 
 function fieldClass(small = false) {
@@ -102,8 +114,18 @@ export function ClientsManager({
       city: c.city ?? "",
       country: c.country,
       trn: c.trn ?? "",
+      emirate_code: c.emirate_code ?? "",
+      legal_registration_type: c.legal_registration_type ?? "",
+      legal_registration_number: c.legal_registration_number ?? "",
+      legal_registration_authority: c.legal_registration_authority ?? "",
       notes: c.notes ?? "",
     });
+    setModalError(null);
+  }
+
+  function openNew() {
+    setEditingClient(null);
+    setEditFields(NEW_CLIENT);
     setModalError(null);
   }
 
@@ -129,11 +151,11 @@ export function ClientsManager({
   }
 
   async function handleSaveEdit() {
-    if (!editingClient || !editFields || !editFields.company_name.trim()) return;
+    if (!editFields || !editFields.company_name.trim()) return;
     setPending(true);
     setModalError(null);
     try {
-      const result = await updateClient(editingClient.id, {
+      const fields = {
         company_name: editFields.company_name.trim(),
         client_code: editFields.client_code || null,
         contact_person: editFields.contact_person || null,
@@ -144,8 +166,13 @@ export function ClientsManager({
         city: editFields.city || null,
         country: editFields.country || "UAE",
         trn: editFields.trn || null,
+        emirate_code: editFields.emirate_code || null,
+        legal_registration_type: editFields.legal_registration_type || null,
+        legal_registration_number: editFields.legal_registration_number || null,
+        legal_registration_authority: editFields.legal_registration_authority || null,
         notes: editFields.notes || null,
-      });
+      };
+      const result = editingClient ? await updateClient(editingClient.id, fields) : await createSalesClient(fields);
       if (result.ok) {
         closeEdit();
         router.refresh();
@@ -212,6 +239,14 @@ export function ClientsManager({
   return (
     <div>
       {/* Toolbar */}
+      {canManage ? (
+        <div className="mb-3 flex justify-end">
+          <button type="button" onClick={openNew} className="h-10 rounded-md bg-emerald-800 px-4 text-sm font-semibold text-white hover:bg-emerald-700">
+            New client
+          </button>
+        </div>
+      ) : null}
+
       <div className="mb-4 grid gap-2 md:hidden">
         <input
           type="text"
@@ -495,11 +530,11 @@ export function ClientsManager({
       </div>
 
       {/* ── Edit Modal ──────────────────────────────────────────────────────── */}
-      {editingClient && editFields && (
+      {editFields && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-zinc-100 px-6 py-4">
-              <h2 className="text-base font-semibold text-zinc-950">Edit Client</h2>
+              <h2 className="text-base font-semibold text-zinc-950">{editingClient ? "Edit Client" : "New Client"}</h2>
               <button
                 type="button"
                 onClick={closeEdit}
@@ -536,6 +571,8 @@ export function ClientsManager({
                   </label>
                 ))}
 
+                <ClientTaxFields values={editFields} onChange={setField} />
+
                 <label className="sm:col-span-2">
                   <span className="mb-1 block text-xs font-semibold uppercase text-zinc-500">
                     Notes
@@ -570,7 +607,7 @@ export function ClientsManager({
                 disabled={pending || !editFields.company_name.trim()}
                 className="rounded-md bg-emerald-800 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:bg-zinc-300"
               >
-                {pending ? "Saving…" : "Save Changes"}
+                {pending ? "Saving…" : editingClient ? "Save Changes" : "Add client"}
               </button>
             </div>
           </div>

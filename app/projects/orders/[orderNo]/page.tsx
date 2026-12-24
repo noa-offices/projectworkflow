@@ -27,6 +27,8 @@ import { currentScopeNote, loadConfirmedVariations, vendorsWithChangedLines } fr
 import { ProjectVendorOperations, type ProjectVendorOperationsSummary } from "@/components/projects/project-vendor-operations";
 import type { VendorReceivingStatus } from "@/lib/procurement/vendor-steps";
 import { ClientPaymentNoAccess, ClientPaymentPanel } from "@/components/projects/client-payment-panel";
+import { ProjectInvoicesList } from "@/components/projects/project-invoices-list";
+import type { TaxInvoiceSummary } from "@/lib/invoices/tax-invoice";
 import { formatPaymentMoney, moneyToFils, type ClientPaymentAttachmentRow, type ClientPaymentInstallmentRow, type ClientPaymentReceiptRow, type ClientPaymentScheduleRow, type ClientPaymentVariationRow } from "@/lib/projects/client-payment-model";
 
 export const dynamic = "force-dynamic";
@@ -213,6 +215,17 @@ export default async function ConfirmedOrderPage({ params, searchParams }: Confi
   let clientPaymentVariations: ClientPaymentVariationRow[] = [];
   let clientPaymentContractTotal = String(entry.order.total);
   let clientPaymentOriginalTotal: string | null = null;
+  let taxInvoices: TaxInvoiceSummary[] = [];
+  if (mayViewClientPayments) {
+    const { data: invoiceRows, error: invoiceError } = await supabase
+      .from("tax_invoices")
+      .select("id, invoice_number, status, invoice_date, payment_stage_id, stage_title, total")
+      .eq("order_no", decodedOrderNo)
+      .order("created_at", { ascending: true })
+      .returns<TaxInvoiceSummary[]>();
+    if (invoiceError) console.error("TAX INVOICES READ ERROR", invoiceError.message);
+    taxInvoices = invoiceRows ?? [];
+  }
   if (mayViewClientPayments) {
     const { data: variationRows, error: variationError } = await supabase
       .from("project_variations")
@@ -735,6 +748,7 @@ export default async function ConfirmedOrderPage({ params, searchParams }: Confi
   const paymentsSection = mayViewClientPayments ? (
     <>
     <ClientPaymentPanel
+      invoices={taxInvoices}
       schedule={clientPaymentSchedule}
       installments={clientPaymentInstallments}
       receipts={clientPaymentReceipts}
@@ -751,6 +765,7 @@ export default async function ConfirmedOrderPage({ params, searchParams }: Confi
       canVoid={canVoidClientPaymentReceipts(profile?.role)}
       canManageAttachments={canManageClientPaymentReceiptAttachments(profile?.role)}
     />
+    <ProjectInvoicesList invoices={taxInvoices} />
     </>
   ) : <ClientPaymentNoAccess />;
 
