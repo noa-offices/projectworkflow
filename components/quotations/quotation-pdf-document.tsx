@@ -11,10 +11,10 @@ import { formatRuleMoney, readPricingRule, ruleMoneyCell, type PricingRule } fro
 import { pdfLineAmounts, pdfTotalRowKeys, pdfTotals } from "@/lib/quotations/quotation-pdf-pricing";
 import { displayedTotals, formatRoundingDifference, roundingAdjustmentFromLayout } from "@/lib/quotations/quotation-total-display";
 import {
-  formatBrandOriginSupplier,
   specificationWithoutDuplicateCode,
   specificationWithoutDuplicateDimension,
 } from "@/lib/quotations/format-quotation-row";
+import { clientOriginCell, clientSupplierNotesText, clientSupplierText } from "@/lib/quotations/client-facing-columns";
 import {
   DEFAULT_QUOTATION_NOTES,
   DEFAULT_QUOTATION_PDF_SETTINGS,
@@ -100,6 +100,8 @@ export type QuotationItem = {
   warranty_snapshot: string | null;
   supplier_name_snapshot: string | null;
   supplier_notes_snapshot: string | null;
+  /** source_component_data.client_facing: what the client is shown instead of the real brand and country. */
+  client_facing?: unknown;
   qty: number;
   unit_label: string;
   unit_price: number;
@@ -839,10 +841,11 @@ function renderPdfCell({
     case "size":
       return item.size_snapshot ?? "-";
     case "origin": {
-      const originDisplay = formatBrandOriginSupplier({
+      const originDisplay = clientOriginCell({
         brandName: item.brand_name_snapshot,
         origin: item.origin_snapshot,
         supplier: item.supplier_name_snapshot,
+        clientFacing: item.client_facing,
       });
       return (
         <div className="flex flex-col items-center justify-center gap-1 text-center">
@@ -869,9 +872,9 @@ function renderPdfCell({
     case "net_total":
       return <span className={`font-semibold ${itemCountsInTotals(item) ? "" : item.is_rate_only || item.line_style === "rate_only" ? "text-sky-700" : "text-red-700"}`}>{itemCountsInTotals(item) ? tableNumber(pricingRule, item.net_total) : netTotalDisplayLabel(item)}</span>;
     case "supplier_name":
-      return item.supplier_name_snapshot ?? "-";
+      return clientSupplierText(item);
     case "supplier_notes":
-      return [item.notes, item.supplier_notes_snapshot].filter(Boolean).join("\n") || "-";
+      return clientSupplierNotesText(item);
     default:
       if (column.customPrintableColumnId) {
         const value = customPrintableColumnValue(item, column.customPrintableColumnId);
