@@ -15,6 +15,8 @@ import { LINE_RECIPE_FORM_FIELD, buildLineConfigurationRecipe, withConfiguration
 import { baseModelPlacement } from "@/lib/products/saved-setups/base-model-placement";
 import { AddFromClientHistoryButton } from "./add-from-client-history-button";
 import { historyDiscountNote, type HistoryDiscount } from "@/lib/quotations/client-history/client-history-view";
+import { withHistoryClientFacing } from "@/lib/quotations/client-history/client-history-client-facing";
+import type { ClientFacing } from "@/lib/quotations/client-facing-brand";
 import { AddFromGalleryButton } from "./add-from-gallery-button";
 import { AddFromMyCollectionButton } from "./add-from-my-collection-button";
 import { SetupReplayBanner } from "./setup-replay-banner";
@@ -1216,6 +1218,8 @@ export function ProductLibrarySelector({
   // My Collection replay: set only when a saved setup was opened; null in the normal Product Library flow.
   // "Add from {client} history": the discount of the old line, shown as one short line in the configurator for that product.
   const [historyNote, setHistoryNote] = useState<{ templateId: string; text: string; type: string; value: string } | null>(null);
+  // The client brand/country of the history line, for the product opened from history only.
+  const [historyClientFacing, setHistoryClientFacing] = useState<{ templateId: string; patch: Partial<ClientFacing> } | null>(null);
   const [replay, setReplay] = useState<{ key: number; problems: SetupProblem[]; setupName: string; specOverrides: SavedSetupSpecOverrides; templateId: string } | null>(null);
   const brandNameById = useMemo(
     () => new Map(brands.map((brand) => [brand.id, brand.name])),
@@ -1433,6 +1437,7 @@ export function ProductLibrarySelector({
   const openSetupFromCollection = (setup: SetupForUse, savedLinkedItems?: unknown): string | null => {
     const template = templateById.get(setup.templateId);
     if (!template) return "This product is not available in this Product Library.";
+    setHistoryClientFacing(null);
     const evaluation = evaluateSetup(setup.recipe, setup.specOverrides, template, {
       componentIds: (componentsByTemplate.get(template.id) ?? []).map((component) => component.id),
       materialIds: materials.map((material) => material.id),
@@ -1573,6 +1578,7 @@ export function ProductLibrarySelector({
   }, [reconfigureId]);
 
   function closeSelector() {
+    setHistoryClientFacing(null);
     if (reconfigure) reconfigure.onClose();
     else setIsOpen(false);
   }
@@ -1589,7 +1595,7 @@ export function ProductLibrarySelector({
       <AddFromMyCollectionButton onChoose={openSetupFromCollection} />
       <AddFromGalleryButton onChoose={openSetupFromCollection} />
       {clientHistory ? (
-        <AddFromClientHistoryButton clientId={clientHistory.clientId} clientName={clientHistory.clientName} quoteCurrency={clientHistory.quoteCurrency ?? null} onOpenProduct={openProductFromHistory} onOpenSetup={openSetupFromHistory} />
+        <AddFromClientHistoryButton clientId={clientHistory.clientId} clientName={clientHistory.clientName} quoteCurrency={clientHistory.quoteCurrency ?? null} onOpenProduct={openProductFromHistory} onOpenSetup={openSetupFromHistory} onClientFacing={(templateId, patch) => setHistoryClientFacing(patch ? { templateId, patch } : null)} />
       ) : null}</> : null}
 
       {isOpen ? (
@@ -1680,6 +1686,7 @@ export function ProductLibrarySelector({
                       setSubcategoryId("");
                       setSearch("");
                       setSelectedTemplateId("");
+                      setHistoryClientFacing(null);
                     }}
                     className="h-9 border border-zinc-300 bg-white px-2 text-xs font-semibold text-zinc-600 transition hover:border-zinc-400"
                   >
@@ -1841,7 +1848,7 @@ export function ProductLibrarySelector({
                       <button
                         key={template.id}
                         type="button"
-                        onClick={() => setSelectedTemplateId(template.id)}
+                        onClick={() => { if (template.id !== selectedTemplateId) setHistoryClientFacing(null); setSelectedTemplateId(template.id); }}
                         className={`flex min-h-20 w-full min-w-0 gap-3 border p-2 text-left transition hover:border-emerald-700 hover:bg-emerald-50 ${
                           selected ? "border-emerald-900 bg-emerald-50" : "border-zinc-200 bg-white"
                         }`}
@@ -2890,6 +2897,10 @@ export function ProductLibrarySelector({
                     localProductItem.source_component_data as Record<string, unknown>,
                     savedSetupState,
                   );
+                  // Added again from client history: the same client sees the same brand/country as last time.
+                  if (historyClientFacing?.templateId === template.id) {
+                    localProductItem.source_component_data = withHistoryClientFacing(localProductItem, historyClientFacing.patch).source_component_data;
+                  }
                   const target = reconfigure?.target;
                   const savedLine = target?.line;
                   const fingerprint = target ? configurationFingerprint(buildLineConfigurationRecipe(savedSetupState).recipe) : "";
@@ -3058,7 +3069,7 @@ export function ProductLibrarySelector({
                         <div className="flex min-w-0 items-center gap-3">
                           {!reconfigure ? <button
                             type="button"
-                            onClick={() => setSelectedTemplateId("")}
+                            onClick={() => { setHistoryClientFacing(null); setSelectedTemplateId(""); }}
                             className="shrink-0 text-sm font-semibold text-emerald-900 transition hover:text-emerald-700"
                           >
                             {"< Back to products"}
@@ -5280,6 +5291,7 @@ export function ProductLibrarySelector({
                                   type="button"
                                   onClick={() => {
                                   onAddLocalItem?.(localProductItem);
+                                  setHistoryClientFacing(null);
                                   setIsOpen(false);
                                 }}
                                   disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || needsUpdatedPriceDecision || hasUnavailableSelectedPrice}

@@ -9,6 +9,7 @@ import { imageMessage, type CustomItemWithImage } from "@/lib/products/saved-set
 import { copyCustomItemImageToQuote } from "@/lib/products/saved-setups/saved-custom-images-actions";
 import { copyHistoryPictureToLocalRowAction } from "@/lib/quotations/client-history/client-history-actions";
 import { historyCustomLine } from "@/lib/quotations/client-history/client-history";
+import { withHistoryClientFacing } from "@/lib/quotations/client-history/client-history-client-facing";
 import type { ClientHistoryAddItem } from "@/lib/quotations/client-history/client-history-service";
 import { announcedSnapshotOf } from "@/lib/products/price-announcements";
 import { quotationLinePricing, readPricingRule, type PricingRule } from "@/lib/quotation-pricing";
@@ -3003,7 +3004,7 @@ export function LocalQuotationBuilder({
       ...current,
       items: [
         ...current.items,
-        { ...createEmptyItem(current, "custom", sectionId), ...fields, ...(sourceData ? { source_component_data: sourceData } : {}), id: rowId },
+        withHistoryClientFacing({ ...createEmptyItem(current, "custom", sectionId), ...fields, ...(sourceData ? { source_component_data: sourceData } : {}), id: rowId }, data.clientFacing),
       ],
     }));
     if (overlay.conversionNote) setSaveMessage(overlay.conversionNote);

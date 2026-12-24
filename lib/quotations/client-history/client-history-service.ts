@@ -17,6 +17,8 @@ import {
 import { parseLineConfigurationRecipe, type LineConfigurationRecipe } from "../../products/saved-setups/line-recipe";
 import { isUuid, type SavedSetupRecipeV1, type SavedSetupSpecOverrides } from "../../products/saved-setups/recipe";
 import { isSetupUsable } from "../../products/saved-setups/usable";
+import type { ClientFacing } from "../client-facing-brand";
+import { readHistoryClientFacing } from "./client-history-client-facing";
 import {
   CLIENT_HISTORY_PAGE_SIZE,
   CLIENT_HISTORY_PICTURE_URLS_MAX,
@@ -198,7 +200,10 @@ export async function listClientHistory(supabase: SupabaseClient, input: ListCli
 /** Same shape as the My Collection SetupForUse, so the EXISTING replay (openSetupFromCollection) can take it as is. */
 export type HistorySetupForUse = { id: string; templateId: string; setupName: string; recipe: SavedSetupRecipeV1; specOverrides: SavedSetupSpecOverrides };
 
-export type ClientHistoryAddItem =
+export type ClientHistoryAddItem = {
+  /** The client-facing brand/country of the last line; absent when it had none. */
+  clientFacing?: Partial<ClientFacing>;
+} & (
   /** discountType / discountValue / currency: the discount of the old line, carried to the configurator (null when it had none). */
   | { kind: "configured"; id: string; templateId: string; itemName: string; setup: HistorySetupForUse; currency: string; discountType: ClientHistoryDiscountType | null; discountValue: number | null }
   /** recipeUnavailable: an older line (or an unreadable recipe): open the product, the exact setup cannot be restored. */
@@ -221,30 +226,33 @@ export type ClientHistoryAddItem =
       /** The last quoted quantity (null when unknown). */
       qty: number | null;
       pictureRef: string | null;
-    };
+    }
+);
 
 export type ClientHistoryAddResult = { ok: true; item: ClientHistoryAddItem } | { ok: false; kind: ClientHistoryMessageKind };
 
 type AddRow = {
   id: string; client_id: string; kind: string; template_id: string | null; item_name: string; brand: string | null; item_code: string | null;
   spec_short: string | null; unit_label: string | null; currency: string; last_unit_price: number | string; list_unit_price: number | string | null; discount_type: string | null; discount_value: number | string | null;
-  qty: number | string | null; line_recipe: unknown; picture_ref: string | null;
+  qty: number | string | null; line_recipe: unknown; picture_ref: string | null; client_facing?: unknown;
 };
 
 /** One history row for adding. The row must belong to the client passed in (the quote's client): another client's row is refused. */
 export async function getClientHistoryItemForAdd(supabase: SupabaseClient, input: { id: unknown; clientId: unknown }): Promise<ClientHistoryAddResult> {
   if (!isUuid(input?.id) || !isUuid(input?.clientId)) return { ok: false, kind: "invalid_request" };
   try {
-    const { data, error } = await supabase
-      .from("client_quote_history")
-      .select("id,client_id,kind,template_id,item_name,brand,item_code,spec_short,unit_label,currency,last_unit_price,list_unit_price,discount_type,discount_value,qty,line_recipe,picture_ref")
-      .eq("id", input.id)
-      .maybeSingle();
+    const columns = "id,client_id,kind,template_id,item_name,brand,item_code,spec_short,unit_label,currency,last_unit_price,list_unit_price,discount_type,discount_value,qty,line_recipe,picture_ref";
+    const load = (select: string) => supabase.from("client_quote_history").select(select).eq("id", input.id).maybeSingle();
+    let { data, error } = await load(`${columns},client_facing`);
+    // The client_facing column may not be applied yet: load without it and carry no override.
+    if (error) ({ data, error } = await load(columns));
     if (error) return { ok: false, kind: "load_failed" };
     const row = data as unknown as AddRow | null;
     if (!row) return { ok: false, kind: "item_not_found" };
     if (row.client_id !== input.clientId) return { ok: false, kind: "wrong_client" };
     const discount = readLineDiscount(row.list_unit_price, row.discount_type, row.discount_value);
+    const stored = readHistoryClientFacing(row.client_facing);
+    const facing = stored ? { clientFacing: stored } : {};
 
     if (row.kind === "custom") {
       const price = numberOrNull(row.last_unit_price);
@@ -252,6 +260,7 @@ export async function getClientHistoryItemForAdd(supabase: SupabaseClient, input
       return {
         ok: true,
         item: {
+          ...facing,
           kind: "custom",
           id: row.id,
           itemName: row.item_name,
@@ -281,11 +290,11 @@ export async function getClientHistoryItemForAdd(supabase: SupabaseClient, input
       if (parsed) {
         return {
           ok: true,
-          item: { kind: "configured", id: row.id, templateId: row.template_id, itemName: row.item_name, setup: { id: row.id, templateId: row.template_id, setupName: row.item_name, recipe: parsed.recipe, specOverrides: parsed.spec_overrides }, currency: row.currency, discountType: discount.discountType, discountValue: discount.discountValue },
+          item: { ...facing, kind: "configured", id: row.id, templateId: row.template_id, itemName: row.item_name, setup: { id: row.id, templateId: row.template_id, setupName: row.item_name, recipe: parsed.recipe, specOverrides: parsed.spec_overrides }, currency: row.currency, discountType: discount.discountType, discountValue: discount.discountValue },
         };
       }
     }
-    return { ok: true, item: { kind: "library", id: row.id, templateId: row.template_id, itemName: row.item_name, recipeUnavailable: row.kind === "configured", currency: row.currency, discountType: discount.discountType, discountValue: discount.discountValue } };
+    return { ok: true, item: { ...facing, kind: "library", id: row.id, templateId: row.template_id, itemName: row.item_name, recipeUnavailable: row.kind === "configured", currency: row.currency, discountType: discount.discountType, discountValue: discount.discountValue } };
   } catch (problem) {
     logProblem("load for add", problem);
     return { ok: false, kind: "load_failed" };

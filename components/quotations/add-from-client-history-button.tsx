@@ -26,6 +26,7 @@ import {
   type HistoryDiscount,
 } from "@/lib/quotations/client-history/client-history-view";
 import type { SetupForUse } from "@/lib/products/saved-setups/saved-setups-service";
+import type { ClientFacing } from "@/lib/quotations/client-facing-brand";
 
 /**
  * "Add from {client} history": the items previously quoted to THIS client, newest first, added in one click.
@@ -202,6 +203,7 @@ export function AddFromClientHistoryButton({
   clientName,
   onOpenProduct,
   onOpenSetup,
+  onClientFacing,
   quoteCurrency = null,
 }: {
   clientId: string | null;
@@ -209,6 +211,8 @@ export function AddFromClientHistoryButton({
   /** The discount of the old line is handed over with the product (null = it had none). */
   onOpenProduct: (templateId: string, discount: HistoryDiscount | null) => string | null;
   onOpenSetup: (setup: SetupForUse, discount: HistoryDiscount | null) => string | null;
+  /** After a product or setup opened: the client brand/country of the old line (null = none). */
+  onClientFacing?: (templateId: string, patch: Partial<ClientFacing> | null) => void;
   quoteCurrency?: string | null;
 }) {
   const router = useRouter();
@@ -343,13 +347,19 @@ export function AddFromClientHistoryButton({
           // The EXISTING replay: the configurator opens pre-filled (with the old discount) and the user confirms there. The current price comes from it.
           const problem = onOpenSetup(data.setup, carriedDiscount(data, quoteCurrency));
           if (problem) setNotice(problem);
-          else setOpen(false);
+          else {
+            onClientFacing?.(data.setup.templateId, data.clientFacing ?? null);
+            setOpen(false);
+          }
           return;
         }
         if (data.kind === "library") {
           const problem = onOpenProduct(data.templateId, carriedDiscount(data, quoteCurrency));
           if (problem) setNotice(problem);
-          else setOpen(false);
+          else {
+            onClientFacing?.(data.templateId, data.clientFacing ?? null);
+            setOpen(false);
+          }
           return;
         }
         // Custom item on the LOCAL builder: an ordinary manual row, picture copied by the builder (a failure never blocks the add).
