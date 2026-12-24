@@ -4,7 +4,8 @@ import PptxGenJS from "pptxgenjs";
 import sharp from "sharp";
 import { FALLBACK_COMPANY_PROFILE } from "@/lib/company-profile";
 import { formatQuotationReferenceWithOption } from "@/lib/quotations/option-display-label";
-import { formatBrandOriginSupplier, specificationWithoutDuplicateCode } from "@/lib/quotations/format-quotation-row";
+import { specificationWithoutDuplicateCode } from "@/lib/quotations/format-quotation-row";
+import { clientBrandOriginDisplay, clientBrandOriginLine } from "@/lib/quotations/client-facing-columns";
 import type {
   LoadedQuotationPresentationData,
   PresentationItem,
@@ -242,12 +243,8 @@ function productTitle(item: PresentationItem) {
   return item.item_name_snapshot || item.model_snapshot || item.item_code_snapshot || "Quotation Item";
 }
 
-function detailRows(item: PresentationItem, contentVisibility: LoadedQuotationPresentationData["initialSettings"]["contentVisibility"]) {
-  const originDisplay = formatBrandOriginSupplier({
-    brandName: item.brand_name_snapshot,
-    origin: item.origin_snapshot,
-    supplier: item.supplier_name_snapshot,
-  });
+export function detailRows(item: PresentationItem, contentVisibility: LoadedQuotationPresentationData["initialSettings"]["contentVisibility"]) {
+  const originDisplay = clientBrandOriginDisplay(item);
 
   return [
     contentVisibility.code ? { label: "Code", value: item.item_code_snapshot } : null,
@@ -1361,8 +1358,7 @@ export async function exportQuotationPresentationPptx(data: LoadedQuotationPrese
       if (item) {
         const override = settings.itemOverrides[item.id];
         const product = productPageData(item, data, effectivePresentationImageUrlByItemId);
-        const originDisplay = formatBrandOriginSupplier({ brandName: item.brand_name_snapshot, origin: item.origin_snapshot, supplier: item.supplier_name_snapshot });
-        const visibleBrandOrigin = [settings.contentVisibility.brand ? originDisplay.brand : null, settings.contentVisibility.origin ? originDisplay.origin : null].filter(Boolean).join(" - ");
+        const visibleBrandOrigin = clientBrandOriginLine(item, settings.contentVisibility);
         await addProductSlide(slide, {
           cache: imageCache,
           frameSize: override?.imageFrameSize ?? "current",

@@ -1,4 +1,5 @@
 import { documentFinishRows } from "@/lib/quotations/linked-finish-snapshot";
+import { specificationBrandTexts } from "@/lib/quotations/client-facing-columns";
 import {
   applySpecificationSectionPages,
   readHiddenSpecificationSectionPages,
@@ -19,7 +20,6 @@ import {
   type ImageDisplaySettings,
 } from "@/lib/image-display-settings";
 import {
-  formatBrandOriginSupplier,
   specificationWithoutDuplicateCode,
   specificationWithoutDuplicateDimension,
 } from "@/lib/quotations/format-quotation-row";
@@ -124,6 +124,8 @@ type QuotationItem = {
   warranty_snapshot: string | null;
   supplier_name_snapshot: string | null;
   supplier_notes_snapshot: string | null;
+  /** source_component_data.client_facing: what the client is shown instead of the real brand and country. */
+  client_facing?: unknown;
   allow_material_continuation_page: boolean;
   sort_order: number;
   is_optional: boolean;
@@ -966,19 +968,7 @@ function ProductSpecPage({
 }) {
   const title = item.item_name_snapshot || item.model_snapshot || item.item_code_snapshot || `Item ${serial}`;
   const compactText = layout.textDensity === "compact";
-  const originSupplierDisplay = formatBrandOriginSupplier({
-    brandName: item.brand_name_snapshot,
-    origin: item.origin_snapshot,
-    supplier: item.supplier_name_snapshot,
-  });
-  const originSupplier = [
-    originSupplierDisplay.primaryLine,
-    originSupplierDisplay.supplier ? `Supplier: ${originSupplierDisplay.supplier}` : null,
-  ].filter(Boolean).join("\n");
-  const productEyebrow =
-    (visibility.showBrand ? item.brand_name_snapshot : null) ||
-    (visibility.showCategory ? item.category_name_snapshot : null) ||
-    "Product";
+  const brandTexts = specificationBrandTexts(item, visibility);
   // Very long dimensions: tighten the sidebar gaps so the whole value stays inside the 400px block.
   const sidebarGap = (item.size_snapshot?.length ?? 0) > 180 ? "gap-[7px]" : "gap-[13px]";
   const sectionTrail = [mainSection?.section_title, section.section_title].filter(Boolean).join(" / ") || "Specification";
@@ -995,10 +985,10 @@ function ProductSpecPage({
           </div>
           <div className="h-px shrink-0 bg-[#d8dbdf]" />
           <dl className={`flex flex-col ${sidebarGap}`}>
-            {visibility.showBrand ? <SidebarField label="Brand" value={item.brand_name_snapshot} /> : null}
+            {visibility.showBrand ? <SidebarField label="Brand" value={brandTexts.brand} /> : null}
             {visibility.showModel ? <SidebarField label="Model" value={item.model_snapshot} /> : null}
             {visibility.showCategory ? <SidebarField label="Category" value={item.category_name_snapshot} /> : null}
-            {visibility.showOriginSupplier ? <SidebarField label="Origin / Supplier" value={originSupplier} /> : null}
+            {visibility.showOriginSupplier ? <SidebarField label="Origin / Supplier" value={brandTexts.originSupplier} /> : null}
             {visibility.showDimensions ? <div className="spec-dimensions">
               <SidebarField label="Dimensions" value={item.size_snapshot} />
             </div> : null}
@@ -1009,7 +999,7 @@ function ProductSpecPage({
 
         <div className="flex min-w-0 flex-1 flex-col gap-[9px] overflow-hidden">
           <div className="flex shrink-0 items-start justify-between gap-4">
-            <p className="text-[9.5px] font-semibold uppercase leading-[12px] tracking-[0.14em] text-[#5b6168]">{productEyebrow}</p>
+            <p className="text-[9.5px] font-semibold uppercase leading-[12px] tracking-[0.14em] text-[#5b6168]">{brandTexts.eyebrow}</p>
             <p className="text-right text-[8.5px] uppercase leading-[12px] tracking-[0.14em] text-[#5b6168]">{`${sectionTrail} · ${item.room_name_snapshot || section.section_notes || "Product detail"}`}</p>
           </div>
           <h2 className="shrink-0 text-[38px] font-bold leading-none text-[#15171a] [overflow-wrap:anywhere]">
@@ -1111,7 +1101,7 @@ export default async function SpecificationPage({ params, searchParams }: Specif
         .returns<QuotationSection[]>(),
       supabase
         .from("quotation_items")
-        .select("id,section_id,item_type,manual_serial,item_code_snapshot,item_name_snapshot,brand_name_snapshot,category_name_snapshot,specified_image_url_snapshot,proposed_image_url_snapshot,specification_snapshot,linked_finish_snapshot:source_component_data->linked_finish_snapshot,finish_selections_snapshot,selected_options_snapshot,room_name_snapshot,model_snapshot,finish_snapshot,size_snapshot,origin_snapshot,warranty_snapshot,supplier_name_snapshot,supplier_notes_snapshot,allow_material_continuation_page,sort_order,is_optional,is_rate_only,line_style,is_active,cell_layout,notes")
+        .select("id,section_id,item_type,manual_serial,item_code_snapshot,item_name_snapshot,brand_name_snapshot,category_name_snapshot,specified_image_url_snapshot,proposed_image_url_snapshot,specification_snapshot,linked_finish_snapshot:source_component_data->linked_finish_snapshot,finish_selections_snapshot,selected_options_snapshot,room_name_snapshot,model_snapshot,finish_snapshot,size_snapshot,origin_snapshot,warranty_snapshot,supplier_name_snapshot,supplier_notes_snapshot,allow_material_continuation_page,sort_order,is_optional,is_rate_only,line_style,is_active,cell_layout,notes,client_facing:source_component_data->client_facing")
         .eq("quotation_id", id)
         .eq("is_active", true)
         .order("sort_order", { ascending: true })
