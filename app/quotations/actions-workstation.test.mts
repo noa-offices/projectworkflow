@@ -17,8 +17,7 @@ test("quotation server validates the authoritative workstation target and snapsh
 
 test("reprice resolves new snapshots by workstation row ID with label-only legacy fallback", () => {
   const actions = readFileSync("app/quotations/actions.ts", "utf8");
-  const builder = readFileSync("app/quotations/[id]/builder/page.tsx", "utf8");
-  for (const source of [actions, builder]) {
+  for (const source of [actions]) {
     assert.ok(source.includes("findWorkstationPricingRow"));
     assert.ok(source.includes("rowId: workstationRowId"));
     assert.ok(source.includes("legacyLabel: workstationRowId ? null : deskingLabel"));

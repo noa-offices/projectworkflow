@@ -9,7 +9,6 @@ import { resolveProductConfigurationState } from "./product-configuration-state.
 // convention every lib/noa/*.server.ts file in this repo already uses.
 
 const loaderSource = readFileSync("lib/products/product-configuration-loader.server.ts", "utf8");
-const builderPageSource = readFileSync("app/quotations/[id]/builder/page.tsx", "utf8");
 
 // ── Test 1: auth before DB access ────────────────────────────────────────────────────────────
 
@@ -151,7 +150,6 @@ test("15. the loader never calculates a configured price/specification/dimension
 
 test("lifecycle usability check matches the existing 'available to configure' query exactly (is_active && lifecycle_status === 'active')", () => {
   assert.ok(loaderSource.includes('return template.is_active && template.lifecycle_status === "active";'));
-  assert.ok(builderPageSource.includes('.eq("is_active", true)') && builderPageSource.includes('.eq("lifecycle_status", "active")'));
 });
 
 // ── PART 12 (optional): engine smoke test with a minimal loader-shaped fixture ──────────────

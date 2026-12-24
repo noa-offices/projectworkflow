@@ -15,15 +15,6 @@ test("local builder: the More menu (desktop and mobile) has the entry first, for
   assert.match(src, /<div className="border border-zinc-300 bg-white p-3">\s*<SaveLineToMyCollectionButton line=\{item\} \/>/);
 });
 
-test("server builder: the entry is the first item of the row More menu", () => {
-  const src = read("app/quotations/[id]/builder/page.tsx");
-  const start = src.indexOf("<SharedQuotationMoreMenu");
-  const menu = src.slice(start);
-  assert.ok(menu.indexOf("<SaveLineToMyCollectionButton") > 0);
-  assert.ok(menu.indexOf("<SaveLineToMyCollectionButton") < menu.indexOf("duplicateQuotationItemBelow"));
-  assert.ok(menu.indexOf(ENTRY) < menu.indexOf("duplicateQuotationItemBelow"));
-});
-
 test("old product lines show the disabled hint; custom, note and blank rows get no entry", () => {
   const old = isLineSaveable({ item_type: "product", source_template_id: TPL, source_component_data: {} });
   assert.deepEqual(old, { saveable: false, reason: "added_before", message: LINE_ADDED_BEFORE_HINT });

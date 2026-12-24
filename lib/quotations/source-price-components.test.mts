@@ -8,7 +8,6 @@ import { baseModelPriceOrDefault, missingExchangeRateCurrencies, rawSourceLine, 
 const selector = readFileSync("components/quotations/product-library-selector.tsx", "utf8");
 const pricing = readFileSync("lib/products/configuration-price.ts", "utf8").replace(/\r\n/g, "\n");
 const actions = readFileSync("app/quotations/actions.ts", "utf8");
-const builder = readFileSync("app/quotations/[id]/builder/page.tsx", "utf8");
 
 // acceptance case: default 1, System 377 x 2, Main 334, companion 80, accessory 26 x 2
 const systemRow = { price: 377, currency: "EUR" };
@@ -103,7 +102,6 @@ test("20-22: snapshots keep raw component prices; recompute sums raw amounts, th
   assert.equal(quotationMoneyValue(raw), 1220);
   assert.equal(quotationMoneyValue(334) + quotationMoneyValue(754) + quotationMoneyValue(52) + quotationMoneyValue(80), 1225, "rounding lines first would inflate the total");
   assert.ok(actions.includes("price: ruleConvertedPrice(pricingRule, sourcePrice + systemTotal + componentTotal + accessoryTotal)"));
-  assert.ok(builder.includes("sourcePrice: ruleConvertedPrice(pricingRule, sourcePrice + systemTotal + componentOptionsTotal + accessoryTotal)"));
 });
 
 // ---- regression ----

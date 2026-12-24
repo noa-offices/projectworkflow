@@ -187,7 +187,7 @@ test("consumers copy source_component_data whole and never iterate its keys; dup
     assert.doesNotMatch(sql, /source_component_data\s*->/, file);
     assert.doesNotMatch(sql, /jsonb_each\(\s*\w*\.?source_component_data/, file);
   }
-  for (const file of ["app/quotations/actions.ts", "components/quotations/local-quotation-builder.tsx", "lib/quotations/derived-document-data.ts", "app/quotations/[id]/builder/page.tsx"]) {
+  for (const file of ["app/quotations/actions.ts", "components/quotations/local-quotation-builder.tsx", "lib/quotations/derived-document-data.ts"]) {
     assert.doesNotMatch(readFileSync(file, "utf8"), /Object\.(keys|entries|values)\(\s*(?:\w+\.)?source_component_data/, file);
   }
 });

@@ -369,7 +369,6 @@ test("named action/form contracts propagate tokens through Smart Setup, imports,
   assert.match(page,/key=\{template.pricing_version\}/);
   const modal = await source("components/quotations/product-library-selector.tsx");
   assert.match(modal,/updateTemplateRecord\(result.template as ProductLibraryTemplate\)/);
-  assert.match(await source("app/quotations/[id]/builder/page.tsx"),/pricing_version,id,brand_id/);
   const libraryActions = await source("app/quotations/actions.ts");
   const append = libraryActions.slice(libraryActions.indexOf('if (saveMode === "existing_family_variant")'),libraryActions.indexOf('const description = optionalTextValue(formData, "description");',libraryActions.indexOf('if (saveMode === "existing_family_variant")')));
   assert.match(append,/variant_pricing,is_active,pricing_version/);

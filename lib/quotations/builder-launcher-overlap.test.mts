@@ -24,7 +24,6 @@ test("an open row menu (More, and the Details panel inside it) is lifted above t
   assert.ok(zOf("z-50") > 40);
   assert.match(menu, /<ClickAwayWrapper\s+className="relative"[\s\S]*?buttonLabel="More"/);
   assert.match(local, /<SharedQuotationMoreMenu actionButtons=/);
-  assert.match(read("app/quotations/[id]/builder/page.tsx"), /<SharedQuotationMoreMenu/);
 });
 
 // The pure route test, copied out of the launcher source so it runs without React.
@@ -45,7 +44,6 @@ test("launcher: docks in sneak mode on the two quotation builder routes only", (
   }
   // Only these two pages render the quotation sheet table.
   assert.match(local, /<QuotationSheetTable/);
-  assert.match(read("app/quotations/[id]/builder/page.tsx"), /<QuotationSheetTable/);
 });
 
 test("launcher: uses the pathname, docks when entering, returns to full only if the app docked it, and never forces again on the same page", () => {
