@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useState, useTransition } from "react";
 import { DeliveryNoteDocument, type DeliveryNoteDocItem } from "@/components/quotations/delivery-note-document";
 import { buildEffectiveDocumentGroups } from "@/lib/quotations/document-grouping";
+import { clientDeliveryHeading, clientDocumentBrandOrigin } from "@/lib/quotations/client-facing-columns";
 import {
   DEFAULT_DELIVERY_NOTE_SETTINGS,
   type DeliveryNoteSettings,
@@ -39,6 +40,7 @@ type DeliveryNoteEditorItem = {
   model_snapshot: string | null;
   origin_snapshot: string | null;
   supplier_name_snapshot: string | null;
+  client_facing?: unknown;
   qty: number;
   imageUrl: string | null;
 };
@@ -224,13 +226,11 @@ export function DeliveryNoteEditor({
         if (override?.hidden) continue;
         result.push({
           id: item.id,
-          vendorKey: group.dedupeKey,
-          vendorLabel: group.displayLabel,
+          ...clientDeliveryHeading(item, group),
           rowNumber: rowNumber++,
           description: override?.description || item.item_name_snapshot || item.item_code_snapshot || "Item",
           code: item.item_code_snapshot,
-          brand:
-            [item.brand_name_snapshot, item.origin_snapshot].filter(Boolean).join(" / ") || null,
+          brand: clientDocumentBrandOrigin(item).brandOrigin,
           specification: item.specification_snapshot?.trim() || null,
           size: item.size_snapshot?.trim() || null,
           finish: item.finish_snapshot?.trim() || null,

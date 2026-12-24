@@ -1,6 +1,7 @@
 /**
- * Brand, country and supplier text for the CLIENT quotation outputs (PDF, Excel,
- * specification, presentation and PowerPoint). Never use these for procurement documents.
+ * Brand, country and supplier text for the CLIENT outputs (quotation PDF, Excel,
+ * specification, presentation, PowerPoint, Order Confirmation and Delivery Note).
+ * Never use these for procurement documents.
  */
 
 import { readClientFacing, resolveClientFacingBrandOrigin } from "./client-facing-brand";
@@ -82,4 +83,23 @@ export function specificationBrandTexts(
     : "";
   const eyebrow = brand || (visibility.showCategory ? item.category_name_snapshot : null) || "Product";
   return { brand, originSupplier, eyebrow };
+}
+
+/** Brand and country for the Order Confirmation, and the Delivery Note's "Brand / Origin" text. */
+export function clientDocumentBrandOrigin(item: Omit<Row, "supplier_name_snapshot">) {
+  const { brand, origin } = resolve({ ...item, supplier_name_snapshot: null });
+  return { brand, origin, brandOrigin: [brand, origin].filter(Boolean).join(" / ") || null };
+}
+
+/**
+ * The Delivery Note divider a row sits under. A group is named after the real supplier or brand,
+ * so a custom or hidden brand replaces it. A null key marks a replaced heading.
+ */
+export function clientDeliveryHeading(
+  item: Omit<Row, "supplier_name_snapshot">,
+  group: { dedupeKey: string; displayLabel: string },
+): { vendorKey: string | null; vendorLabel: string } {
+  const { brand } = readClientFacing(sourceData({ ...item, supplier_name_snapshot: null }));
+  if (brand.mode === "original") return { vendorKey: group.dedupeKey, vendorLabel: group.displayLabel };
+  return { vendorKey: null, vendorLabel: brand.mode === "custom" ? brand.value : "Items" };
 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { OrderConfirmationEditor } from "@/components/quotations/order-confirmation-editor";
 import { requireActiveUser } from "@/lib/auth";
+import { readClientFacing } from "@/lib/quotations/client-facing-brand";
 import {
   DEFAULT_ORDER_CONFIRMATION_SETTINGS,
   type QuotationOrderConfirmationSettings,
@@ -152,6 +153,7 @@ export default async function OrderConfirmationPage({ params, searchParams }: Or
           finish_snapshot: item.finish_snapshot,
           size_snapshot: item.size_snapshot,
           origin_snapshot: item.origin_snapshot,
+          client_facing: readClientFacing(item.source_component_data),
           is_optional: item.is_optional,
           include_in_total: item.include_in_total,
           is_rate_only: item.is_rate_only,

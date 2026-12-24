@@ -4,7 +4,8 @@ import type { DeliveryNoteSettings } from "@/lib/quotations/delivery-note-settin
 
 export type DeliveryNoteDocItem = {
   id: string;
-  vendorKey: string;
+  /** The staff group the row came from; null when its heading was replaced for the client. */
+  vendorKey: string | null;
   vendorLabel: string;
   rowNumber: number;
   description: string;
@@ -150,9 +151,16 @@ type DeliveryNotePage = {
   pageIndex: number;
   totalPages: number;
   items: DeliveryNoteDocItem[];
-  prevVendorKey: string | null;
+  prevItem: DeliveryNoteDocItem | null;
   showSignature: boolean;
 };
+
+// A divider opens each new heading. Two staff groups that share a label still get one each,
+// unless a row's heading was replaced for the client: then the same text is not repeated.
+function startsHeading(item: DeliveryNoteDocItem, prev: DeliveryNoteDocItem | null) {
+  if (!prev || item.vendorLabel !== prev.vendorLabel) return true;
+  return item.vendorKey !== null && prev.vendorKey !== null && item.vendorKey !== prev.vendorKey;
+}
 
 function buildDeliveryNotePages(
   items: DeliveryNoteDocItem[],
@@ -161,21 +169,20 @@ function buildDeliveryNotePages(
   const col = settings.columnVisibility;
   const closingHeight = notesBlockHeight(settings) + SIGNATURE_HEIGHT;
 
-  const rawPages: { items: DeliveryNoteDocItem[]; prevVendorKey: string | null }[] = [];
+  const rawPages: { items: DeliveryNoteDocItem[]; prevItem: DeliveryNoteDocItem | null }[] = [];
   let batch: DeliveryNoteDocItem[] = [];
   let used = TABLE_HEADER_PX;
-  let lastVendorKey: string | null = null;
+  let lastItem: DeliveryNoteDocItem | null = null;
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const needsDivider =
-      settings.scope === "all" && item.vendorKey !== (i === 0 ? null : items[i - 1].vendorKey);
+    const needsDivider = settings.scope === "all" && startsHeading(item, i === 0 ? null : items[i - 1]);
     const rowH = estimateItemRowHeight(item, col) + (needsDivider ? VENDOR_DIVIDER_PX : 0);
     const capacity = rawPages.length === 0 ? CONTENT_HEIGHT_FIRST : CONTENT_HEIGHT_CONT;
 
     if (used + rowH > capacity && batch.length > 0) {
-      rawPages.push({ items: batch, prevVendorKey: lastVendorKey });
-      lastVendorKey = batch[batch.length - 1].vendorKey;
+      rawPages.push({ items: batch, prevItem: lastItem });
+      lastItem = batch[batch.length - 1];
       batch = [];
       used = TABLE_HEADER_PX;
     }
@@ -185,14 +192,14 @@ function buildDeliveryNotePages(
   }
 
   if (batch.length > 0) {
-    rawPages.push({ items: batch, prevVendorKey: lastVendorKey });
+    rawPages.push({ items: batch, prevItem: lastItem });
   }
 
   if (rawPages.length === 0) {
-    rawPages.push({ items: [], prevVendorKey: null });
+    rawPages.push({ items: [], prevItem: null });
   }
 
-  const pages: { items: DeliveryNoteDocItem[]; prevVendorKey: string | null; showSignature: boolean }[] =
+  const pages: { items: DeliveryNoteDocItem[]; prevItem: DeliveryNoteDocItem | null; showSignature: boolean }[] =
     rawPages.map((p) => ({ ...p, showSignature: false }));
 
   const lastRaw = rawPages[rawPages.length - 1];
@@ -200,15 +207,15 @@ function buildDeliveryNotePages(
   const lastUsed =
     TABLE_HEADER_PX +
     lastRaw.items.reduce((sum, item, i) => {
-      const prev = i === 0 ? lastRaw.prevVendorKey : (lastRaw.items[i - 1]?.vendorKey ?? null);
-      const needsDivider = settings.scope === "all" && item.vendorKey !== prev;
+      const prev = i === 0 ? lastRaw.prevItem : lastRaw.items[i - 1];
+      const needsDivider = settings.scope === "all" && startsHeading(item, prev);
       return sum + estimateItemRowHeight(item, col) + (needsDivider ? VENDOR_DIVIDER_PX : 0);
     }, 0);
 
   if (lastCapacity - lastUsed >= closingHeight) {
     pages[pages.length - 1].showSignature = true;
   } else {
-    pages.push({ items: [], prevVendorKey: null, showSignature: true });
+    pages.push({ items: [], prevItem: null, showSignature: true });
   }
 
   const totalPages = pages.length;
@@ -312,12 +319,8 @@ export function DeliveryNoteDocument({
                 </thead>
                 <tbody>
                   {page.items.map((item, localIndex) => {
-                    const prevVendorKey =
-                      localIndex === 0
-                        ? page.prevVendorKey
-                        : (page.items[localIndex - 1]?.vendorKey ?? null);
-                    const showVendorDivider =
-                      settings.scope === "all" && item.vendorKey !== prevVendorKey;
+                    const prev = localIndex === 0 ? page.prevItem : page.items[localIndex - 1];
+                    const showVendorDivider = settings.scope === "all" && startsHeading(item, prev);
                     return (
                       <ItemRow
                         key={item.id}
