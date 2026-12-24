@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { requireActiveUser } from "@/lib/auth";
 import { getCompanySettingsRecord } from "@/lib/company-profile";
 import { attachmentContentDisposition } from "@/lib/http/content-disposition";
+import { excelBrandOriginText } from "@/lib/quotations/client-facing-columns";
 import { resolveDocumentSetup } from "@/lib/quotations/document-setup";
 import { DEFAULT_QUOTATION_NOTES, DEFAULT_QUOTATION_PDF_SETTINGS } from "@/lib/quotations/quotation-pdf-settings";
 import { loadQuotationPdfSettings } from "@/lib/quotations/quotation-pdf-settings-store";
@@ -342,8 +343,7 @@ export async function GET(request: NextRequest) {
     put(`D${r}`, descValue, { ...base, font: font(8, { bold: Boolean(item.item_name_snapshot) && specParts.length === 1 }), align: { horizontal: "left", vertical: "middle", wrapText: true } });
 
     // E: brand / origin, centred (supplier when there is no brand or origin).
-    const origin = [item.brand_name_snapshot, item.origin_snapshot].filter(Boolean).join(" - ") || item.supplier_name_snapshot || "-";
-    put(`E${r}`, origin.toUpperCase(), { ...base, font: font(7), align: { horizontal: "center", vertical: "middle", wrapText: true } });
+    put(`E${r}`, excelBrandOriginText(item), { ...base, font: font(7), align: { horizontal: "center", vertical: "middle", wrapText: true } });
 
     put(`F${r}`, item.qty, { ...base, font: font(8), numFmt: "0", align: { horizontal: "center", vertical: "middle" } });
 

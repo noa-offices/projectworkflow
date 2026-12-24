@@ -1,0 +1,59 @@
+/**
+ * Brand, country and supplier text for the CLIENT quotation outputs (PDF and Excel).
+ * Never use these for procurement documents.
+ */
+
+import { readClientFacing, resolveClientFacingBrandOrigin } from "./client-facing-brand";
+import { formatBrandOriginSupplier } from "./format-quotation-row";
+
+type Row = {
+  brand_name_snapshot: string | null;
+  origin_snapshot: string | null;
+  supplier_name_snapshot: string | null;
+  /** The override alone, when the loader selects only that part of the JSON column. */
+  client_facing?: unknown;
+  /** The whole JSON column, when the loader already has it. */
+  source_component_data?: unknown;
+};
+
+function sourceData(item: Row) {
+  return item.client_facing === undefined ? item.source_component_data : { client_facing: item.client_facing };
+}
+
+function resolve(item: Row) {
+  return resolveClientFacingBrandOrigin({
+    brandName: item.brand_name_snapshot,
+    origin: item.origin_snapshot,
+    supplier: item.supplier_name_snapshot,
+    sourceComponentData: sourceData(item),
+  });
+}
+
+/** PDF "origin" column: the main line and the small supplier line. */
+export function clientOriginCell({ brandName, origin: realOrigin, supplier: realSupplier, clientFacing }: {
+  brandName: string | null;
+  origin: string | null;
+  supplier: string | null;
+  clientFacing?: unknown;
+}) {
+  const shown = resolve({ brand_name_snapshot: brandName, origin_snapshot: realOrigin, supplier_name_snapshot: realSupplier, client_facing: clientFacing });
+  const { primaryLine, supplier } = formatBrandOriginSupplier({ brandName: shown.brand, origin: shown.origin, supplier: shown.supplier });
+  return { primaryLine, supplier };
+}
+
+/** PDF optional "supplier_name" column. */
+export function clientSupplierText(item: Row) {
+  return resolve(item).supplier ?? "-";
+}
+
+/** PDF optional "supplier_notes" column. Supplier notes can name the real supplier, so a changed brand drops them. */
+export function clientSupplierNotesText(item: Row & { notes: string | null; supplier_notes_snapshot: string | null }) {
+  const brandUnchanged = readClientFacing(sourceData(item)).brand.mode === "original";
+  return [item.notes, brandUnchanged ? item.supplier_notes_snapshot : null].filter(Boolean).join("\n") || "-";
+}
+
+/** Excel column E. */
+export function excelBrandOriginText(item: Row) {
+  const shown = resolve(item);
+  return ([shown.brand, shown.origin].filter(Boolean).join(" - ") || shown.supplier || "-").toUpperCase();
+}
