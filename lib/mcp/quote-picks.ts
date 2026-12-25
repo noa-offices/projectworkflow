@@ -4,6 +4,7 @@ import { priceRecipe, type GalleryPriceComponent, type GalleryPriceLink, type Ga
 import { brandPriceTargets } from "../products/supplier-price-targets";
 import type { ProductPriceInput } from "../products/supplier-price-contracts";
 import { searchTerm } from "./format";
+import { MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickItem, type QuotePickSection, type QuotePicksPayload } from "../products/quote-picks-draft";
 
 /**
  * Phase 2, step 1: help Claude pick products for a quotation. Read only; nothing is saved.
@@ -148,5 +149,61 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
     unit_price_aed: aed.totalAed ?? null,
     ...(aed.missing.length ? { no_default_rate_for: aed.missing } : {}),
     note: "Unit price for qty 1 with the product's default required options, before any quotation discount. Use it in the picks table; the quotation itself recalculates when it is created.",
+  };
+}
+
+export function quotePicksLink(draftId: string): string {
+  return `https://erp.noaoffices.com/quotations/claude-picks/${draftId}`;
+}
+
+type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; note?: string };
+
+/** Saves the picks the person agreed to as ONE draft. Every item is priced again first; nothing is saved if one cannot be priced. */
+export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string }) {
+  const items = args.sections.flatMap((section) => section.items);
+  if (!items.length) return { saved: false as const, reason: "Add at least one product." };
+  if (args.sections.length > MAX_PICK_SECTIONS || items.length > MAX_PICK_ITEMS) return { saved: false as const, reason: `At most ${MAX_PICK_SECTIONS} sections and ${MAX_PICK_ITEMS} products in one draft.` };
+  const problems: string[] = [];
+  const names = new Map<string, string>();
+  const templateIds = [...new Set(items.map((item) => item.template_id))];
+  const { data: templates } = await client.from("product_templates").select("id,template_name,category_pricing").in("id", templateIds).eq("is_active", true);
+  for (const template of (templates ?? []) as Array<{ id: string; template_name: string; category_pricing: unknown }>) names.set(template.id, template.template_name);
+  const sections: QuotePickSection[] = [];
+  for (const section of args.sections) {
+    const picks: QuotePickItem[] = [];
+    for (let start = 0; start < section.items.length; start += 6) {
+      const priced = await Promise.all(section.items.slice(start, start + 6).map(async (item) => {
+        const template = (templates ?? []).find((row) => row.id === item.template_id) as { category_pricing: unknown } | undefined;
+        const price_column = item.price_column && template ? priceColumnId(template.category_pricing, item.price_column) : item.price_column;
+        const name = names.get(item.template_id);
+        if (!name) return { item, problem: `${item.template_id}: not an active product.` };
+        const result = await priceQuoteItem(client, { ...item, price_column });
+        if (!result.priced || !("unit_price" in result) || typeof result.unit_price !== "string") return { item, problem: `${section.title} – ${name}: cannot be priced (${"reason" in result ? result.reason : "no price"}).` };
+        return { item: { ...item, price_column }, name, result: { unit_price: result.unit_price, unit_price_aed: result.unit_price_aed ?? null } };
+      }));
+      for (const entry of priced) {
+        if ("problem" in entry) { problems.push(entry.problem as string); continue; }
+        picks.push({ ...entry.item, name: entry.name as string, unit_price: entry.result.unit_price, unit_price_aed: entry.result.unit_price_aed ?? null, ...(entry.item.note ? { note: entry.item.note.slice(0, 300) } : {}) });
+      }
+    }
+    sections.push({ title: section.title.slice(0, 200), kind: section.kind ?? "sub", items: picks });
+  }
+  if (problems.length) return { saved: false as const, reason: "Fix these and save again. Nothing was saved.", problems: problems.slice(0, 50) };
+  const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections };
+  const totalAed = sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.unit_price_aed ?? 0) * item.qty, 0);
+  const { data, error } = await client.rpc("mcp_save_draft", {
+    p_kind: "quote_picks", p_title: payload.title, p_payload: payload,
+    p_check_report: { sections: sections.length, products: items.length, approx_total_aed: Math.round(totalAed) },
+    p_brand_id: null, p_focus: null, p_draft_id: args.draft_id ?? null, p_target_record_id: null,
+  });
+  if (error || typeof data !== "string") throw new Error(error?.message && /^Draft not found/.test(error.message) ? error.message : "Could not save the quote picks.");
+  return {
+    saved: true as const,
+    draft_id: data,
+    sections: sections.length,
+    products: items.length,
+    approx_total_aed: Math.round(totalAed),
+    open_link: quotePicksLink(data),
+    next_step: "Give the person open_link. There they choose one of their quotations (or create one first) and press Add to this quotation; the app adds the sections and products with its normal pricing. Nothing is added before that.",
   };
 }
