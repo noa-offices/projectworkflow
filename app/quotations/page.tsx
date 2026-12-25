@@ -8,6 +8,8 @@ import { QuotationListLiveFilter } from "@/components/quotations/quotation-list-
 import { requireActiveUser, type AuthenticatedUser } from "@/lib/auth";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { latestEditorByQuotation, type QuotationAuditActorRow, type QuotationPeople } from "@/lib/quotations/quotation-people";
+import { profileDisplayName } from "@/lib/user-display";
 import { createQuotation, createQuotationClient } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -52,6 +54,7 @@ type Quotation = {
   grand_total: number;
   is_active: boolean;
   salesperson_id: string | null;
+  created_by: string | null;
   layout_settings: Record<string, unknown> | null;
 };
 
@@ -236,7 +239,7 @@ async function QuotationsContent({ searchParams, auth }: QuotationsPageProps & {
       .returns<Project[]>(),
     supabase
       .from("quotations")
-      .select("id,client_id,project_id,legacy_reference,quotation_no,title,quotation_date,status,layout_mode,currency,grand_total,is_active,approved_salesperson_id,salesperson_id,layout_settings")
+      .select("id,client_id,project_id,legacy_reference,quotation_no,title,quotation_date,status,layout_mode,currency,grand_total,is_active,approved_salesperson_id,salesperson_id,created_by,layout_settings")
       .order("created_at", { ascending: false })
       .returns<Quotation[]>(),
   ]);
@@ -248,6 +251,53 @@ async function QuotationsContent({ searchParams, auth }: QuotationsPageProps & {
   const clientList = clients ?? [];
   const projectList = projects ?? [];
   const quotationList = quotations ?? [];
+
+  // Who made each quotation and who last worked on it (Sales Manager stays the owner).
+  const auditColumns = "entity_type,entity_id,parent_entity_type,parent_entity_id,created_by,created_at";
+  const [{ data: ownAuditRows, error: ownAuditError }, { data: childAuditRows, error: childAuditError }] = await Promise.all([
+    supabase
+      .from("audit_activity_log")
+      .select(auditColumns)
+      .eq("entity_type", "quotation")
+      .not("created_by", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(3000)
+      .returns<QuotationAuditActorRow[]>(),
+    supabase
+      .from("audit_activity_log")
+      .select(auditColumns)
+      .eq("parent_entity_type", "quotation")
+      .not("created_by", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(3000)
+      .returns<QuotationAuditActorRow[]>(),
+  ]);
+  if (ownAuditError) console.warn("QUOTATION LIST AUDIT ERROR", ownAuditError.message);
+  if (childAuditError) console.warn("QUOTATION LIST CHILD AUDIT ERROR", childAuditError.message);
+  const lastEditorById = latestEditorByQuotation([...(ownAuditRows ?? []), ...(childAuditRows ?? [])]);
+  const peopleIds = Array.from(new Set([
+    ...quotationList.map((quotation) => quotation.created_by),
+    ...Array.from(lastEditorById.values()).map((editor) => editor.userId),
+  ].filter((value): value is string => Boolean(value))));
+  const peopleNameById = new Map<string, string>();
+  if (peopleIds.length) {
+    const { data: peopleProfiles, error: peopleProfilesError } = await adminClient
+      .from("profiles")
+      .select("id,full_name,email")
+      .in("id", peopleIds)
+      .returns<Array<{ id: string; full_name: string | null; email: string | null }>>();
+    if (peopleProfilesError) console.warn("QUOTATION LIST PEOPLE ERROR", peopleProfilesError.message);
+    for (const person of peopleProfiles ?? []) peopleNameById.set(person.id, profileDisplayName(person));
+  }
+  const quotationPeople: Record<string, QuotationPeople> = {};
+  for (const quotation of quotationList) {
+    const editor = lastEditorById.get(quotation.id);
+    quotationPeople[quotation.id] = {
+      createdByName: quotation.created_by ? (peopleNameById.get(quotation.created_by) ?? null) : null,
+      lastEditedByName: editor ? (peopleNameById.get(editor.userId) ?? null) : null,
+      lastEditedAt: editor?.at ?? null,
+    };
+  }
   const projectYears = Array.from(
     new Set([
       ...projectList.map((project) => project.project_year).filter((year): year is number => year !== null),
@@ -284,6 +334,7 @@ async function QuotationsContent({ searchParams, auth }: QuotationsPageProps & {
           projectYears={projectYears}
           projects={projectList}
           quotations={quotationList}
+          quotationPeople={quotationPeople}
           salespersonProfiles={salespersonProfiles ?? []}
         >
           {canManageRecords ? (

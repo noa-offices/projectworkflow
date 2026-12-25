@@ -16,6 +16,7 @@ import { quotationApprovalDisplay } from "@/lib/quotations/approval-display";
 import { deleteFolderAction } from "@/lib/quotations/delete-folder-action";
 import { clientApprovalDraftFromLayoutSettings } from "@/lib/quotations/client-approval-draft";
 import { projectFileFromLayoutSettings } from "@/lib/quotations/project-file";
+import type { QuotationPeople } from "@/lib/quotations/quotation-people";
 import { folderProjectOrderNoFrom, folderProjectOrderNos, variationLabel, variationLinkFromLayoutSettings } from "@/lib/quotations/project-variation";
 
 type Client = { id: string; company_name: string };
@@ -44,6 +45,7 @@ type Quotation = {
   quotation_date: string;
   quotation_no: string | null;
   salesperson_id: string | null;
+  created_by?: string | null;
   status: string;
   title: string;
 };
@@ -62,6 +64,7 @@ type QuotationListLiveFilterProps = {
   projectYears: number[];
   projects: Project[];
   quotations: Quotation[];
+  quotationPeople?: Record<string, QuotationPeople>;
   salespersonProfiles: SalespersonProfile[];
 };
 
@@ -171,6 +174,7 @@ export function QuotationListLiveFilter({
   projectYears,
   projects,
   quotations,
+  quotationPeople,
   salespersonProfiles,
 }: QuotationListLiveFilterProps) {
   const router = useRouter();
@@ -294,6 +298,8 @@ export function QuotationListLiveFilter({
               folder.clientName,
               folder.projectName,
               quotation.legacy_reference,
+              quotationPeople?.[quotation.id]?.createdByName,
+              quotationPeople?.[quotation.id]?.lastEditedByName,
               project?.project_number,
               project?.project_code,
               project?.project_year,
@@ -306,6 +312,7 @@ export function QuotationListLiveFilter({
       folders,
       projectMap,
       query,
+      quotationPeople,
       selectedClientId,
       selectedProjectId,
       selectedStatus,
@@ -678,6 +685,12 @@ export function QuotationListLiveFilter({
                       ) : (
                         <span className="text-zinc-400">—</span>
                       )}
+                      {quotationPeople?.[quotation.id]?.createdByName ? (
+                        <p className="mt-0.5 text-[11px] text-zinc-400">Made by {quotationPeople[quotation.id].createdByName}</p>
+                      ) : null}
+                      {quotationPeople?.[quotation.id]?.lastEditedByName ? (
+                        <p className="text-[11px] text-zinc-400">Last edited by {quotationPeople[quotation.id].lastEditedByName}</p>
+                      ) : null}
                     </td>
                     <td className="max-w-[200px] px-4 py-3 text-zinc-600">{folder.projectName}</td>
                     <td className="px-4 py-3 font-medium text-zinc-950">
