@@ -111,7 +111,7 @@ test("an inactive account is refused", async () => {
 test("tools are gated by role", async () => {
   const all = [
     "attach_draft_image", "check_price_update_json", "check_product_json", "discard_draft", "get_brand_price_lines", "get_draft_image_upload_links", "get_price_update_kit", "get_product_draft", "get_product_setup_guide", "get_product_template", "get_project_payment_status",
-    "get_quotation_summary", "list_brands", "list_my_drafts", "list_price_update_status", "list_product_categories", "save_brand_price_check_draft", "save_price_update_draft", "save_product_draft", "search_product_templates", "search_quotations", "whoami",
+    "get_quotation_summary", "list_brands", "list_my_drafts", "list_price_list_files", "list_price_update_status", "list_product_categories", "save_brand_price_check_draft", "save_price_update_draft", "save_product_draft", "search_price_list", "search_product_templates", "search_quotations", "whoami",
   ];
   const priceTools = ["check_price_update_json", "get_brand_price_lines", "get_price_update_kit", "list_price_update_status", "save_brand_price_check_draft", "save_price_update_draft"];
   const withoutPayments = all.filter((name) => name !== "get_project_payment_status");
