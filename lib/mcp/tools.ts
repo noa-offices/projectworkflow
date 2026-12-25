@@ -14,6 +14,7 @@ import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
 import { getQuotationGuide } from "./quotation-guide";
+import { findQuoteProducts, priceQuoteItem } from "./quote-picks";
 
 export type McpUser = { id: string; name: string; role: AppRole | null };
 
@@ -275,6 +276,28 @@ const TOOLS: Tool[] = [
     input: z.object({ section: z.number().int().min(1).max(30).optional() }),
     allowed: canUseQuotations,
     run: getQuotationGuide,
+  },
+  {
+    name: "find_quote_products",
+    description: "Use when building a quotation, after get_quotation_guide: lists the active products of a sub category (or category, brand or search) with a from-price in AED and a price band (entry, mid, premium by thirds of THIS list), cheapest first, 40 at a time. Use the band for the budget level the person asked for, then open candidates with get_product_template and price the exact model, grade and accessories with price_quote_item. Read only.",
+    input: z.object({ sub_category_id: id.optional(), category_id: id.optional(), brand_id: id.optional(), search: z.string().max(100).optional(), offset }),
+    allowed: canManageProductLibrary,
+    run: findQuoteProducts,
+  },
+  {
+    name: "price_quote_item",
+    description: "Prices ONE exact product configuration for a quotation picks table: give template_id and the ids from get_product_template (variant_row_id for a model row; or category_row_id and price_column, the grade or category label or id, for a price matrix; or workstation_size_id; optional accessory_quantities by accessory row id), or a gallery_item_id of an already-quoted configuration. Returns the unit price in the product currency and approximately in AED. Uses the same pricing code as the app. Read only.",
+    input: z.object({
+      template_id: id,
+      variant_row_id: z.string().max(200).optional(),
+      category_row_id: z.string().max(200).optional(),
+      price_column: z.string().max(100).optional(),
+      workstation_size_id: z.string().max(200).optional(),
+      accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+      gallery_item_id: id.optional(),
+    }),
+    allowed: canManageProductLibrary,
+    run: priceQuoteItem,
   },
   {
     name: "get_project_payment_status",

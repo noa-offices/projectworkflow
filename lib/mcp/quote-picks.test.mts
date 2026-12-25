@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fromPrice, priceBands, priceColumnId } from "./quote-picks";
+
+test("price bands split a list into thirds; short lists are mid", () => {
+  assert.deepEqual(priceBands([100, 200, 300, 400, 500, 600, null]), ["entry", "entry", "mid", "mid", "premium", "premium", null]);
+  assert.deepEqual(priceBands([100, 900]), ["mid", "mid"]);
+  assert.deepEqual(priceBands([null]), [null]);
+});
+
+test("the from-price is the lowest main price, accessories left out", () => {
+  const template = {
+    id: "526c146e-af4a-4040-a102-e6fbf688e67d", brand_id: "b", template_name: "Chair", pricing_version: 1, currency: "USD", default_unit_price: 0,
+    variant_pricing: [{ id: "g1", is_active: true, sort_order: 0, group_name: "Chairs", pricing_type: "base_model_group", items: [
+      { id: "r1", price: 30, currency: "USD", dimension: "mm", sort_order: 0, is_active: true, display_name: "High back", variant_name: "High back" },
+      { id: "r2", price: 19, currency: "USD", dimension: "mm", sort_order: 1, is_active: true, display_name: "Low back", variant_name: "Low back" },
+    ] }],
+    category_pricing: [], desking_size_pricing: [],
+    accessory_pricing: [{ id: "a1", is_active: true, group_name: "Extras", items: [{ id: "x1", price: 2, currency: "USD", is_active: true, item_name: "Cap" }] }],
+  };
+  assert.deepEqual(fromPrice(template), { currency: "USD", amount: 19 });
+  assert.equal(fromPrice({ id: "x", brand_id: "b", template_name: "Empty", pricing_version: 1, currency: "AED" }), null);
+});
+
+test("a grade can be given by its label or its id", () => {
+  const pricing = [{ id: "m", price_columns: [{ id: "grade-a", label: "Grade A" }] }];
+  assert.equal(priceColumnId(pricing, "Grade A"), "grade-a");
+  assert.equal(priceColumnId(pricing, "grade-a"), "grade-a");
+  assert.equal(priceColumnId(pricing, "Cat B"), "Cat B");
+});
