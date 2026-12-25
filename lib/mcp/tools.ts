@@ -341,7 +341,9 @@ export function toolsForRole(role: AppRole | null): Tool[] {
 }
 
 export function buildMcpServer(client: SupabaseClient, user: McpUser): McpServer {
-  const server = new McpServer({ name: "projectworkflow", version: "1.0.0" });
+  // No tools-list-changed notifications: this server is stateless and never sends them. Advertising them made each
+  // subscriptions/listen request hold the function open until the 60-second limit.
+  const server = new McpServer({ name: "projectworkflow", version: "1.0.0" }, { capabilities: { tools: { listChanged: false } } });
   for (const tool of toolsForRole(user.role)) {
     server.registerTool(
       tool.name,
