@@ -48,6 +48,7 @@ import { TemplateMaterialGroupSelectionPanel } from "@/components/products/templ
 import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-template-picker";
 import { ProductTemplateForm } from "@/components/products/product-template-form";
 import { parseSourceImageHints } from "@/lib/products/source-image-hints";
+import { MCP_DRAFT_IMAGE_BUCKET, latestMcpDraftImages, mcpDraftImageFolder } from "@/lib/products/mcp-draft-images";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
 import {
@@ -548,12 +549,29 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
     .from("mcp_drafts")
     .select("*")
     .eq("id", draftId)
-    .maybeSingle<{ id: string; title: string; brand_id: string | null; payload: unknown; status: string; kind: string; target_record_id?: string | null }>();
+    .maybeSingle<{ id: string; title: string; brand_id: string | null; payload: unknown; status: string; kind: string; target_record_id?: string | null; created_by: string }>();
   if (error || !data || data.status !== "pending") return null;
   if (data.kind !== "product_template" && data.kind !== "template_price_update") return null;
   // Image hints travel beside the product JSON, never inside what Smart Setup validates.
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
-  return { id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
+  const images = data.kind === "product_template" ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
+  return { images, id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
+}
+
+/** Photos Claude cropped for this draft: short-lived private links, newest file per row. Missing images never block the draft. */
+async function loadMcpDraftImages(supabase: Awaited<ReturnType<typeof createClient>>, ownerId: string, draftId: string): Promise<Array<{ rowId: string; url: string }>> {
+  try {
+    const folder = mcpDraftImageFolder(ownerId, draftId);
+    const { data: files, error } = await supabase.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(folder, { limit: 1000 });
+    if (error || !files?.length) return [];
+    const latest = latestMcpDraftImages(files.map((file) => file.name));
+    if (!latest.length) return [];
+    const { data: signed } = await supabase.storage.from(MCP_DRAFT_IMAGE_BUCKET).createSignedUrls(latest.map((image) => `${folder}/${image.name}`), 3600);
+    return latest.flatMap((image, index) => { const url = signed?.[index]?.signedUrl; return url ? [{ rowId: image.rowId, url }] : []; });
+  } catch (error) {
+    console.error("MCP DRAFT IMAGES LOAD ERROR", error);
+    return [];
+  }
 }
 
 function stringParam(value: string | string[] | undefined) {
