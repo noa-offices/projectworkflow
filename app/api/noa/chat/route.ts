@@ -15,6 +15,7 @@ import { drillDownNoaAggregate, resolveNoaRelation } from "@/lib/noa/noa-relatio
 import { noaSessionId } from "@/lib/noa/noa-turn-state";
 import { isNoaRouteDiagnosticsEnabled } from "@/lib/noa/noa-intent-router";
 import { runNoaAgentLoop } from "@/lib/noa/v2/noa-agent-loop.server";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 export const maxDuration = 60;
 
@@ -52,9 +53,7 @@ export async function POST(request: Request) {
   // requireActiveUser()'s redirect() escape as an actual HTTP redirect (the JSON caller can't
   // follow it usefully) - authentication here is a direct, manual Supabase check instead.
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
 
   if (!user) {
     return errorResponse("You need to be signed in to use NOA.", 401);

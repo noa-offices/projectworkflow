@@ -52,10 +52,10 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_product_template",
-    description: "Use to see how one product is set up: which pricing sections it has, matrix column labels, row names, option and material groups and specification text. Price amounts are not included. Long lists show 25 entries; pass row_offset for the next ones.",
+    description: "Use to see how one product is set up: which pricing sections it has, matrix column labels, row names, option and material groups and specification text. Price amounts are included only for roles that can see prices in the app. Long lists show 25 entries; pass row_offset for the next ones.",
     input: z.object({ template_id: id, row_offset: z.number().int().min(0).optional() }),
     allowed: canManageProductLibrary,
-    run: getProductTemplate,
+    run: (client, args, user) => getProductTemplate(client, args, canManageProductLibrary(user.role)),
   },
   {
     name: "get_product_setup_guide",

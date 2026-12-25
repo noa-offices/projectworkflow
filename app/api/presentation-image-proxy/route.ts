@@ -1,6 +1,7 @@
 import { isWarehouseStaffRequest } from "@/lib/auth";
 import { isIP } from "node:net";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 const ALLOWED_IMAGE_CONTENT_TYPES = new Set([
   "image/png",
@@ -79,9 +80,7 @@ async function requireProxyAccess() {
   if (process.env.NODE_ENV !== "production") return true;
 
   const supabase = await createSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
 
   if (!user) return false;
 

@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { isWarehouseStaffRequest, redirectWarehouseStaff } from "@/lib/auth";
 import { loginPath, signedInDestination } from "@/lib/auth-redirect";
+import { getBrowserUser } from "@/lib/auth-connector";
 import { createClient } from "@/lib/supabase/server";
 import type { AccountStatus, AppRole } from "@/lib/supabase/types";
 
@@ -58,13 +59,10 @@ export async function login(formData: FormData) {
     redirect(loginPath("Invalid email or password.", next));
   }
 
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
 
-  if (userError || !user) {
-    console.error("AUTH USER ERROR", userError?.message);
+  if (!user) {
+    console.error("AUTH USER ERROR", "session could not be verified");
     redirectWithMessage("/login", "Signed in, but the session could not be verified.");
   }
 

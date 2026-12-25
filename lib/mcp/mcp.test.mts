@@ -6,7 +6,7 @@ mock.module("server-only", { defaultExport: {} });
 const { handleMcpRequest } = await import("./handler");
 const { isAllowedRedirectUri, isAllowedRedirectUrl, ALLOWED_REDIRECT_URIS, mcpEnabled } = await import("./config");
 const { toolsForRole } = await import("./tools");
-const { splitIntoParts, setupGuide } = await import("./products");
+const { splitIntoParts, setupGuide, getProductTemplate } = await import("./products");
 const { checkProductJson } = await import("./product-json");
 const { signedInDestination, loginPath } = await import("../auth-redirect");
 
@@ -148,6 +148,39 @@ test("the setup guide returns one focus in parts, never whole", () => {
   assert.throws(() => setupGuide({}), /focus/i);
   assert.throws(() => setupGuide({ focus: "modular", part: 99 }), /part/i);
   assert.match(setupGuide({ planning_focus: "general" }), /^PART 1 OF \d+/);
+});
+
+const TEMPLATE = {
+  id: "11111111-1111-4111-8111-111111111111", template_name: "Test Chair", brand_id: "b1", is_active: true, currency: "AED",
+  variant_pricing: { columns: ["A", "B"], base_price: 1200, rows: [{ label: "Chair", price: 950, unit_cost: "700" }] },
+};
+
+test("get_product_template includes price amounts only when the role may see prices", async () => {
+  const client = fakeClient({ product_templates: [TEMPLATE] });
+  const without = await getProductTemplate(client as never, { template_id: TEMPLATE.id });
+  assert.equal(without.prices_included, false);
+  assert.doesNotMatch(JSON.stringify(without.pricing), /950|1200|700/);
+
+  const withPrices = await getProductTemplate(client as never, { template_id: TEMPLATE.id }, true);
+  assert.equal(withPrices.prices_included, true);
+  assert.match(JSON.stringify(withPrices.pricing), /1200/);
+  assert.match(JSON.stringify(withPrices.pricing), /950/);
+});
+
+test("get_product_template through the endpoint shows prices to price-visible roles and refuses the rest", async () => {
+  const call = async (role: string) => {
+    const roleDeps = { ...deps(role), createClient: () => fakeClient({ profiles: [profile(role)], product_templates: [TEMPLATE] }) as never };
+    return result(await handleMcpRequest(rpc("tools/call", { name: "get_product_template", arguments: { template_id: TEMPLATE.id } }), roleDeps));
+  };
+  for (const role of ["system_owner", "admin_manager", "procurement_manager", "sales_designer", "sales_coordinator", "designer"]) {
+    const body = await call(role);
+    assert.match(JSON.stringify(body), /950/, role);
+  }
+  for (const role of ["warehouse_staff", "viewer"]) {
+    const body = await call(role);
+    assert.ok(body.error || body.result.isError, role);
+    assert.doesNotMatch(JSON.stringify(body), /950/, role);
+  }
 });
 
 const goodJson = JSON.stringify({

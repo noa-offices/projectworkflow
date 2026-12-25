@@ -6,6 +6,7 @@ import type { AccountStatus, AppRole } from "@/lib/supabase/types";
 import { isClientPaymentAttachmentManager } from "@/lib/projects/client-payment-attachment-permissions";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
 import { activeUserRedirect } from "@/lib/auth-access";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 export type UserProfile = {
   id: string;
@@ -30,10 +31,7 @@ export type AuthenticatedUser = {
 // Per-request memoisation (React cache): one render/request does each lookup once, nothing is shared across requests.
 export const getRequestUser = cache(async () => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return user;
+  return getBrowserUser(supabase);
 });
 
 export const getProfileForUser = cache(async function getProfileForUser(userId: string) {

@@ -3,6 +3,7 @@
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { formatSafeActionError, logServerActionError } from "@/lib/action-errors";
 import { createAuditLog } from "@/lib/audit-log";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 type ItemSnapshot = {
   id: string;
@@ -28,9 +29,7 @@ export async function generatePoAction(
 ): Promise<GeneratePoResult> {
   const supabase = await createSupabaseClient();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
 
   if (!user) {
     return { ok: false, error: "Unauthorized." };

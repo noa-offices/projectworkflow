@@ -102,29 +102,30 @@ export async function searchProductTemplates(client: SupabaseClient, args: { tex
 const MONEY_KEY = /price|cost|markup|margin|amount|discount/i;
 const isNumberLike = (value: unknown) => typeof value === "number" || (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim()));
 
-/** Keeps the shape and names of the saved pricing JSON, drops money values, and shows 25 entries of long lists. */
-export function structureOnly(value: unknown, offset = 0, depth = 0): unknown {
+/** Keeps the shape and names of the saved pricing JSON, drops money values unless keepMoney, and shows 25 entries of long lists. */
+export function structureOnly(value: unknown, offset = 0, depth = 0, keepMoney = false): unknown {
   if (typeof value === "string") return trim(value);
   if (Array.isArray(value)) {
     const start = value.length > MAX_ROWS ? offset : 0;
-    const shown = value.slice(start, start + MAX_ROWS).map((entry) => structureOnly(entry, offset, depth + 1));
+    const shown = value.slice(start, start + MAX_ROWS).map((entry) => structureOnly(entry, offset, depth + 1, keepMoney));
     return value.length > MAX_ROWS ? { total: value.length, shown_from: start, entries: shown } : shown;
   }
   if (!value || typeof value !== "object") return value;
   if (depth > 8) return "(nested deeper)";
   return Object.fromEntries(Object.entries(value).flatMap(([key, entry]) => {
-    if (MONEY_KEY.test(key)) {
+    if (!keepMoney && MONEY_KEY.test(key)) {
       if (isNumberLike(entry) || entry === null) return [];
       // { "Column A": 100 }: keep the column names only.
       if (entry && typeof entry === "object" && !Array.isArray(entry) && Object.values(entry).every((item) => item === null || isNumberLike(item))) {
         return [[`${key}_columns`, Object.keys(entry)]];
       }
     }
-    return [[key, structureOnly(entry, offset, depth + 1)]];
+    return [[key, structureOnly(entry, offset, depth + 1, keepMoney)]];
   }));
 }
 
-export async function getProductTemplate(client: SupabaseClient, args: { template_id: string; row_offset?: number }) {
+/** includePrices: the caller decides it from the role (same rule as the Product Gallery price rows). */
+export async function getProductTemplate(client: SupabaseClient, args: { template_id: string; row_offset?: number }, includePrices = false) {
   const template = unwrap(await client.from("product_templates")
     .select("id,brand_id,main_category_id,sub_category_id,template_name,internal_selection_name,template_code,item_code,description,default_specification,material_suggestions,origin,supplier_name,unit_label,currency,is_active,lifecycle_status,last_price_checked_at,desking_size_pricing,variant_pricing,category_pricing,accessory_pricing")
     .eq("id", args.template_id)
@@ -154,7 +155,8 @@ export async function getProductTemplate(client: SupabaseClient, args: { templat
     description: trim(template.description as string | null, 2000),
     specification: trim(template.default_specification as string | null, 4000),
     pricing_sections: sections,
-    pricing: Object.fromEntries(sections.map((key) => [key, structureOnly(template[key], args.row_offset ?? 0)])),
-    material_groups: structureOnly(template.material_suggestions, args.row_offset ?? 0),
+    prices_included: includePrices,
+    pricing: Object.fromEntries(sections.map((key) => [key, structureOnly(template[key], args.row_offset ?? 0, 0, includePrices)])),
+    material_groups: structureOnly(template.material_suggestions, args.row_offset ?? 0, 0, includePrices),
   };
 }

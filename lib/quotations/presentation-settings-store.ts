@@ -1,6 +1,7 @@
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { formatSafeActionError, logServerActionError } from "@/lib/action-errors";
 import { normalizePresentationSettings } from "@/lib/quotations/presentation-settings";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 type ProfileRecord = {
   role: string | null;
@@ -54,9 +55,7 @@ function supabaseErrorDetails(error: SupabaseLikeError | null | undefined) {
 
 async function activeRecordsManager(): Promise<AuthFailure | AuthSuccess> {
   const supabase = await createSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
 
   if (!user) {
     return { supabase, error: "Unauthorized.", status: 401 } satisfies AuthFailure;

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canManageProductLibrary } from "@/lib/auth";
+import { isConnectorSession } from "@/lib/auth-connector";
 import { entities, minimizedRows, type ReadEntity, type ReadRow } from "@/lib/local-read-cache/types";
 import { projectSummaries, quotationGroupCondition, quotationGroupKey, quotationSummaries, type SummaryQuotation } from "@/lib/local-read-cache/projections";
 import { managementRows, brandRows, materialRows } from "./product-projections";
@@ -14,7 +15,7 @@ export async function readProjection(request: Request, entity: string, createDb:
     const db = await createDb();
     const { data: { user }, error: authError } = await db.auth.getUser();
     if (authError && authError.status !== 401 && authError.status !== 403) return failure(503, "UNAVAILABLE");
-    if (!user) return failure(401, "UNAUTHORIZED");
+    if (!user || await isConnectorSession(db)) return failure(401, "UNAUTHORIZED");
     const { data: profile, error: profileError } = await db.from("profiles").select("role,account_status").eq("id", user.id).single();
     if (profileError) return failure(503, "UNAVAILABLE");
     if (profile?.account_status !== "active" || profile.role === "warehouse_staff") return failure(403, "FORBIDDEN");
