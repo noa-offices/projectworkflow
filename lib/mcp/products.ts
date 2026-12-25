@@ -1,3 +1,4 @@
+import { finishGroupsSummary } from "./finishes";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   buildProductTemplateSetupPlanningPrompt,
@@ -159,6 +160,8 @@ export async function getProductTemplate(client: SupabaseClient, args: { templat
     pricing: Object.fromEntries(sections.map((key) => [key, structureOnly(template[key], args.row_offset ?? 0, 0, includePrices)])),
     material_groups: structureOnly(template.material_suggestions, args.row_offset ?? 0, 0, includePrices),
     linked_products: await linkedProducts(client, template.id as string, includePrices),
+    // Finishes the person can pick for this product (same brand only); list them with find_finishes.
+    finish_groups: await finishGroupsSummary(client, template.id as string, (template.brand_id as string | null) ?? null),
   };
 }
 
