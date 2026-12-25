@@ -33,17 +33,22 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
     throw new Error("Could not read the draft.");
   }
   if (!data || data.created_by !== userId) throw new Error("Draft not found, or it is not yours.");
-  if (data.kind !== "product_template") throw new Error("Images can only be added to new product drafts.");
+  if (data.kind !== "product_template" && data.kind !== "material_batch") throw new Error("Images can only be added to new product drafts and new material drafts.");
   if (data.status !== "pending") throw new Error("This draft is no longer pending, so images can't be added. Save a new draft.");
+  if (data.kind === "material_batch") {
+    // A material draft's rows are its materials; each key gets one swatch.
+    const materials = Array.isArray((data.payload as { materials?: unknown } | null)?.materials) ? (data.payload as { materials: Array<{ key?: unknown }> }).materials : [];
+    return { id: data.id as string, kind: "material_batch" as const, rowIds: new Set(materials.map((item) => item.key).filter((key): key is string => typeof key === "string")) };
+  }
   const { imageHints: _hints, ...productJson } = (data.payload && typeof data.payload === "object" ? data.payload : {}) as Record<string, unknown>;
   void _hints;
   const ids = new Set<string>();
   collectIds(productJson, ids);
-  return { id: data.id as string, rowIds: ids };
+  return { id: data.id as string, kind: "product_template" as const, rowIds: ids };
 }
 
-function unknownRows(rowIds: string[], known: Set<string>): string[] {
-  return rowIds.filter((rowId) => !known.has(rowId) && !isMcpDraftProductImage(rowId));
+function unknownRows(rowIds: string[], known: Set<string>, kind: "product_template" | "material_batch" = "product_template"): string[] {
+  return rowIds.filter((rowId) => !known.has(rowId) && (kind === "material_batch" || !isMcpDraftProductImage(rowId)));
 }
 
 export async function getDraftImageUploadLinks(
@@ -52,8 +57,8 @@ export async function getDraftImageUploadLinks(
   userId: string,
 ) {
   const draft = await ownPendingProductDraft(client, args.draft_id, userId);
-  const missing = unknownRows(args.images.map((image) => image.row_id), draft.rowIds);
-  if (missing.length) return { ok: false as const, reason: "These row ids are not in the draft's JSON. Use the exact id of each row or option item, or @product-1 to @product-20 for the product's own reference images.", unknown_row_ids: missing.slice(0, 50) };
+  const missing = unknownRows(args.images.map((image) => image.row_id), draft.rowIds, draft.kind);
+  if (missing.length) return { ok: false as const, reason: draft.kind === "material_batch" ? "These row ids are not material keys of the draft. Use each material's key." : "These row ids are not in the draft's JSON. Use the exact id of each row or option item, or @product-1 to @product-20 for the product's own reference images.", unknown_row_ids: missing.slice(0, 50) };
   const folder = mcpDraftImageFolder(userId, draft.id);
   const links = [];
   const wanted = args.images.slice(0, MAX_LINKS);
@@ -81,7 +86,7 @@ export async function attachDraftImage(
   userId: string,
 ) {
   const draft = await ownPendingProductDraft(client, args.draft_id, userId);
-  if (!draft.rowIds.has(args.row_id) && !isMcpDraftProductImage(args.row_id)) return { attached: false as const, reason: "This row id is not in the draft's JSON. Use the exact id of the row or option item." };
+  if (!draft.rowIds.has(args.row_id) && (draft.kind === "material_batch" || !isMcpDraftProductImage(args.row_id))) return { attached: false as const, reason: draft.kind === "material_batch" ? "This row id is not a material key of the draft." : "This row id is not in the draft's JSON. Use the exact id of the row or option item." };
   const cleaned = args.image_base64.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
   const bytes = new Uint8Array(Buffer.from(cleaned, "base64"));
   if (!bytes.length) return { attached: false as const, reason: "The image data is empty or not base64." };

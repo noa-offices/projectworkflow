@@ -1,3 +1,5 @@
+import { quotePicksLink } from "./quote-picks";
+import { materialDraftLink } from "./materials";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_ROWS, trim } from "./format";
 import { checkProductJson } from "./product-json";
@@ -84,6 +86,8 @@ function openLink(row: { id: string; kind: string; status: string; target_record
   if (row.status !== "pending") return null;
   if (row.kind === "brand_price_check") return row.brand_id ? brandPriceCheckLink(row.brand_id, row.id) : null;
   if (row.kind === "template_price_update") return row.target_record_id ? priceDraftLink(row.target_record_id, row.id) : null;
+  if (row.kind === "quote_picks") return quotePicksLink(row.id, row.target_record_id);
+  if (row.kind === "material_batch") return materialDraftLink(row.id);
   return draftLink(row.id);
 }
 
@@ -128,7 +132,7 @@ export async function getProductDraft(client: SupabaseClient, args: { draft_id: 
   if (!data) throw new Error("Draft not found, or it is not yours.");
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
   const json = data.kind === "product_template" ? productJson : data.payload;
-  const images = data.kind === "product_template" && userId ? await listDraftImages(client, userId, data.id) : [];
+  const images = (data.kind === "product_template" || data.kind === "material_batch") && userId ? await listDraftImages(client, userId, data.id) : [];
   return { ...data, json: JSON.stringify(json), image_hints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [], images, payload: undefined, open_link: openLink(data) };
 }
 

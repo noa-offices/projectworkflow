@@ -111,9 +111,9 @@ test("an inactive account is refused", async () => {
 test("tools are gated by role", async () => {
   const all = [
     "apply_brand_price_check", "attach_draft_image", "check_price_update_json", "check_product_json", "discard_draft", "find_clients", "find_finishes", "find_quote_products", "get_brand_price_lines", "get_draft_image_upload_links", "get_price_update_kit", "get_product_draft", "get_product_setup_guide", "get_product_template", "get_project_payment_status",
-    "get_quotation_guide", "get_quotation_summary", "list_brands", "list_claude_changes", "list_my_drafts", "list_price_list_files", "list_price_update_status", "list_product_categories", "preview_brand_price_check_apply", "price_quote_item", "save_brand_price_check_draft", "save_price_update_draft", "save_product_draft", "save_quote_picks_draft", "search_price_list", "search_product_templates", "search_quotations", "undo_claude_change", "whoami",
+    "get_quotation_guide", "get_quotation_summary", "link_material_group", "list_brands", "list_claude_changes", "list_material_groups", "list_my_drafts", "list_price_list_files", "list_price_update_status", "list_product_categories", "preview_brand_price_check_apply", "preview_material_link", "price_quote_item", "save_brand_price_check_draft", "save_material_batch_draft", "save_price_update_draft", "save_product_draft", "save_quote_picks_draft", "search_price_list", "search_product_templates", "search_quotations", "undo_claude_change", "whoami",
   ];
-  const applyTools = ["apply_brand_price_check", "list_claude_changes", "preview_brand_price_check_apply", "undo_claude_change"];
+  const applyTools = ["apply_brand_price_check", "link_material_group", "list_claude_changes", "preview_brand_price_check_apply", "preview_material_link", "undo_claude_change"];
   const priceTools = ["check_price_update_json", "get_brand_price_lines", "get_price_update_kit", "list_price_update_status", "save_brand_price_check_draft", "save_price_update_draft"];
   const withoutPayments = all.filter((name) => name !== "get_project_payment_status" && !applyTools.includes(name));
   const withoutPaymentsOrPrices = withoutPayments.filter((name) => !priceTools.includes(name));

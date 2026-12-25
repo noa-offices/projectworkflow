@@ -124,18 +124,23 @@ export async function applyBrandPriceCheck(client: SupabaseClient, args: { draft
   };
 }
 
-type LogRow = { id: string; created_at: string; template_id: string; version_after: number | string; changes: Array<{ key: string; oldPrice: number; newPrice: number; row?: string; column?: string; currency?: string }>; undone_at: string | null };
+type LogRow = { id: string; created_at: string; action?: string; template_id: string; version_after: number | string | null; changes: Array<{ key: string; oldPrice: number; newPrice: number; row?: string; column?: string; currency?: string }>; undone_at: string | null };
+type LinkChange = { link_id: string; group_id: string; selection_mode: string; items: number };
 
 export async function listClaudeChanges(client: SupabaseClient, args: { offset?: number }) {
   const offset = args.offset ?? 0;
-  const { data, error } = await client.from("mcp_change_log").select("id,created_at,template_id,changes,undone_at,product_templates(template_name)")
+  const { data, error } = await client.from("mcp_change_log").select("id,created_at,action,template_id,changes,undone_at,product_templates(template_name)")
     .order("created_at", { ascending: false }).range(offset, offset + MAX_ROWS - 1);
   if (error) throw new Error("Could not read the change log.");
   return {
     offset,
     changes: (data ?? []).map((row) => {
       const item = row as unknown as LogRow & { product_templates: { template_name: string } | null };
-      return { change_id: item.id, when: item.created_at, product: item.product_templates?.template_name ?? item.template_id, new_prices: item.changes.length, undone: Boolean(item.undone_at),
+      if (item.action === "material_group_link") {
+        const link = (item.changes as unknown as LinkChange[])[0];
+        return { change_id: item.id, when: item.created_at, kind: "material_group_link", product: item.product_templates?.template_name ?? item.template_id, material_group_id: link?.group_id ?? null, finishes_linked: link?.selection_mode === "full_group" ? "whole group" : link?.items ?? 0, undone: Boolean(item.undone_at) };
+      }
+      return { kind: "price_change", change_id: item.id, when: item.created_at, product: item.product_templates?.template_name ?? item.template_id, new_prices: item.changes.length, undone: Boolean(item.undone_at),
         prices: item.changes.slice(0, 20).map((change) => ({ row: change.row, column: change.column, old_price: change.oldPrice, new_price: change.newPrice })) };
     }),
   };
@@ -143,9 +148,14 @@ export async function listClaudeChanges(client: SupabaseClient, args: { offset?:
 
 export async function undoClaudeChange(client: SupabaseClient, args: { change_id: string; confirmed: boolean }) {
   if (args.confirmed !== true) throw new Error("Tell the person which product and prices go back, and call again with confirmed true only after their yes in the chat.");
-  const { data, error } = await client.from("mcp_change_log").select("id,template_id,version_after,changes,undone_at").eq("id", args.change_id).maybeSingle<LogRow>();
+  const { data, error } = await client.from("mcp_change_log").select("id,action,template_id,version_after,changes,undone_at").eq("id", args.change_id).maybeSingle<LogRow>();
   if (error || !data) throw new Error("Change not found.");
   if (data.undone_at) throw new Error("This change was already undone.");
+  if (data.action === "material_group_link") {
+    const result = await client.rpc("mcp_undo_material_link", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    return { undone: true, change_id: data.id, note: "The material group link was switched off (nothing was deleted). Quotation lines that already use its finishes keep them." };
+  }
   if (!data.changes.length) throw new Error("No prices changed here; only the checked mark was set, so there is nothing to put back.");
   const { data: template } = await client.from("product_templates").select("brand_id,pricing_version").eq("id", data.template_id).maybeSingle<{ brand_id: string; pricing_version: number | string }>();
   if (!template) throw new Error("This product is unavailable.");
