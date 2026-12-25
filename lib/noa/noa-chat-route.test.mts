@@ -6,7 +6,7 @@ import { installNoaGoldenFixtures } from "./testing/noa-golden-harness";
 installNoaGoldenFixtures(mock, { mockDatabase: false });
 let authenticated = true;
 mock.module("@/lib/supabase/server", { namedExports: { createClient: async () => ({
-  auth: { getUser: async () => ({ data: { user: authenticated ? { id: "fixture-user" } : null } }) },
+  auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: authenticated ? { id: "fixture-user" } : null } }) },
   from: (table: string) => {
     assert.equal(table, "profiles");
     const profile = { data: { full_name: null, role: "viewer", account_status: "active" } };

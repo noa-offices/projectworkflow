@@ -34,7 +34,7 @@ function selectShape(row: FakeRow) {
 
 function createFakeSupabaseClient() {
   return {
-    auth: { getUser: async () => ({ data: { user: currentUserId ? { id: currentUserId } : null } }) },
+    auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: currentUserId ? { id: currentUserId } : null } }) },
     from(table: string) {
       if (table === "profiles") {
         return { select: () => ({ eq: (_k: string, id: string) => ({

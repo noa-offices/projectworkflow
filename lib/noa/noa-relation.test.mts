@@ -24,7 +24,7 @@ function applyFilters(rows: Row[], filters: Array<["eq" | "in", string, unknown]
 
 function createFakeSupabaseClient() {
   return {
-    auth: { getUser: async () => ({ data: { user: currentUserId ? { id: currentUserId, user_metadata: {} } : null } }) },
+    auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: currentUserId ? { id: currentUserId, user_metadata: {} } : null } }) },
     from(table: string) {
       if (table === "profiles") {
         return { select: () => ({ eq: () => ({ async single() { return { data: currentUserId ? PROFILE : null, error: null }; } }) }) };

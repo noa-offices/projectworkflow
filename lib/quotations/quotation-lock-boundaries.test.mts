@@ -19,7 +19,7 @@ let rpcRequests: Array<{ name: string; args: Record<string, unknown> }>;
 let uploadedFiles: Array<{ path: string; contents: Buffer }>;
 function db() {
   return {
-    auth: { getUser: async () => ({ data: { user: { id: userId } } }) },
+    auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: { id: userId } } }) },
     from(table: string) {
       let operation = "select";
       const row = () => table === "profiles" ? { role: "system_owner", account_status: "active" }
