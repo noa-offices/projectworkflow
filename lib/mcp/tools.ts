@@ -143,11 +143,11 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_draft_image_upload_links",
-    description: "Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Returns one upload link per row id of the draft; PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
+    description: "Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Use row ids for each row or accessory item photo, and @product-1, @product-2 ... for the product's main reference images (a clean full product photo first). Returns one upload link per row id; PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
     input: z.object({
       draft_id: id,
       images: z.array(z.object({
-        row_id: z.string().describe("The id of the row or option item in the draft's JSON that the photo belongs to."),
+        row_id: z.string().describe("The id of the row or option item in the draft's JSON that the photo belongs to, or @product-1, @product-2 ... (up to @product-20) for the product's own reference images, main photo first."),
         content_type: z.enum(MCP_DRAFT_IMAGE_TYPES).describe("The file's type."),
       })).min(1).max(100),
     }),
@@ -160,7 +160,7 @@ const TOOLS: Tool[] = [
     description: "Fallback when your code environment can't reach the upload links: adds one cropped product photo to a pending product draft as base64 (WebP, PNG or JPEG, max 3 MB; keep it small, about 800 px on the long side, since the data goes through the chat). Same private, draft-only folder as get_draft_image_upload_links.",
     input: z.object({
       draft_id: id,
-      row_id: z.string().describe("The id of the row or option item in the draft's JSON."),
+      row_id: z.string().describe("The id of the row or option item in the draft's JSON, or @product-1 ... @product-20 for the product's own reference images."),
       image_base64: z.string().max(4_500_000).describe("The image file as base64, with or without a data: prefix."),
     }),
     allowed: canManageProductLibrary,

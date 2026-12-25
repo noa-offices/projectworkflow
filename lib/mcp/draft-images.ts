@@ -3,6 +3,7 @@ import {
   MCP_DRAFT_IMAGE_BUCKET,
   MCP_DRAFT_IMAGE_MAX_BYTES,
   detectMcpDraftImageType,
+  isMcpDraftProductImage,
   latestMcpDraftImages,
   mcpDraftImageFolder,
   mcpDraftImageObjectName,
@@ -42,7 +43,7 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
 }
 
 function unknownRows(rowIds: string[], known: Set<string>): string[] {
-  return rowIds.filter((rowId) => !known.has(rowId));
+  return rowIds.filter((rowId) => !known.has(rowId) && !isMcpDraftProductImage(rowId));
 }
 
 export async function getDraftImageUploadLinks(
@@ -52,7 +53,7 @@ export async function getDraftImageUploadLinks(
 ) {
   const draft = await ownPendingProductDraft(client, args.draft_id, userId);
   const missing = unknownRows(args.images.map((image) => image.row_id), draft.rowIds);
-  if (missing.length) return { ok: false as const, reason: "These row ids are not in the draft's JSON. Use the exact id of each row or option item.", unknown_row_ids: missing.slice(0, 50) };
+  if (missing.length) return { ok: false as const, reason: "These row ids are not in the draft's JSON. Use the exact id of each row or option item, or @product-1 to @product-20 for the product's own reference images.", unknown_row_ids: missing.slice(0, 50) };
   const folder = mcpDraftImageFolder(userId, draft.id);
   const links = [];
   const wanted = args.images.slice(0, MAX_LINKS);
@@ -80,7 +81,7 @@ export async function attachDraftImage(
   userId: string,
 ) {
   const draft = await ownPendingProductDraft(client, args.draft_id, userId);
-  if (!draft.rowIds.has(args.row_id)) return { attached: false as const, reason: "This row id is not in the draft's JSON. Use the exact id of the row or option item." };
+  if (!draft.rowIds.has(args.row_id) && !isMcpDraftProductImage(args.row_id)) return { attached: false as const, reason: "This row id is not in the draft's JSON. Use the exact id of the row or option item." };
   const cleaned = args.image_base64.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
   const bytes = new Uint8Array(Buffer.from(cleaned, "base64"));
   if (!bytes.length) return { attached: false as const, reason: "The image data is empty or not base64." };
