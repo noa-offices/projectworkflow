@@ -40,6 +40,15 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
       material_suggestions: draft.materialSuggestions.length,
     };
 
+    if (!draft.template.specification?.trim()) warnings.push(note("template.specification", "No template specification. Add the product's main specification; it fills Technical Specification."));
+    const subs = draft.subCategories ?? [];
+    if (!subs.length) warnings.push(note("subCategories", "No sub categories. Ask the person which sub category is the primary one and which extras also fit (a chair can be both a visitor chair and a pantry chair), using the exact names from list_product_categories for this brand. Put them in subCategories, primary first."));
+    else if (args.brand_id) {
+      const known = (unwrap(await client.from("product_categories").select("name").eq("brand_id", args.brand_id).eq("is_active", true).not("parent_id", "is", null).limit(1000), "categories") ?? []) as Array<{ name: string }>;
+      const names = new Set(known.map((row) => row.name.trim().toLowerCase()));
+      for (const sub of subs) if (!names.has(sub.trim().toLowerCase())) warnings.push(note("subCategories", `"${sub}" is not a sub category of this brand. Use an exact name from list_product_categories, or ask the person.`));
+    }
+
     const name = draft.template.templateName?.trim();
     if (!args.brand_id) warnings.push(note("duplicate check", "Skipped: give brand_id to check for an existing product with this name."));
     else if (name) {
