@@ -128,6 +128,16 @@ test("linked-product recipe charges 2 x EUR 75 and its one USD 9 accessory", () 
   assert.deepEqual(priceRecipe(template, recipe, { links }), { status: "needs_configure", reason: "unresolved_linked_product" });
 });
 
+test("a linked screen with both fabric (matrix) and melamine (model) rows prices the picked melamine row", () => {
+  const screen = { ...template, id: "screen", default_unit_price: 0, variant_pricing: model(62), category_pricing: [matrixGroup] };
+  const links = [{ id: "link", parent_template_id: id, linked_template_id: screen.id, is_required: false, allow_multiple: true, add_to_parent_price: true }];
+  const price = (choice: Record<string, unknown>) => priceRecipe(template, saved({ linkedSelections: { "link:one": { quantity: 2, ...choice } } }), { links, linkedTemplates: new Map([[screen.id, screen]]) });
+  assert.deepEqual(price({ variantRowId: "model" }), eur(1124), "1000 + 2 x the EUR 62 melamine row");
+  assert.deepEqual(price({ categoryId: "shell", fabricCategory: "Cat B" }), eur(1900), "1000 + 2 x EUR 450 fabric");
+  assert.deepEqual(price({}), eur(1800), "nothing picked keeps the first matrix row, as before");
+  assert.equal(price({ variantRowId: "deleted" }).status, "needs_configure");
+});
+
 test("implicit default component options use the same default selection as the quote form", () => {
   const first = { id: "arm", template_id: id, option_type: "component_option", component_group: "Arms", qty: 2, unit_price: 15, currency: "EUR", is_default_selected: true, sort_order: 1 };
   const second = { ...first, id: "arm2", qty: 1, unit_price: 10, sort_order: 2 };

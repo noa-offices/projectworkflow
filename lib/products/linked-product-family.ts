@@ -53,13 +53,3 @@ export function linkedProductFamilyChange<V extends Row, G extends CategoryGroup
   const items = variantGroups.find((group) => group.id === option.id)?.items ?? [];
   return { ...cleared, variantRowId: variantRows.find((row) => items.some((item) => item.id === row.id))?.id };
 }
-
-export const LINKED_LOCAL_BUILDER_MESSAGE = "A linked Base / Model choice can only be added in the local quotation builder. Open the local builder, or choose a \"price by category\" family.";
-
-/**
- * The older server Add prices a linked line from the first Category / Matrix row when no matrix row is sent, which would
- * differ from the price shown for a Base / Model choice. Only the local builder keeps the shown price.
- */
-export function linkedProductNeedsLocalBuilder(lines: ReadonlyArray<{ qty: number; family: { mixed: boolean; variantRow: unknown } }>) {
-  return lines.some((line) => line.qty > 0 && line.family.mixed && Boolean(line.family.variantRow));
-}

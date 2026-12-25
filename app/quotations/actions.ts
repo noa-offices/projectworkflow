@@ -6914,13 +6914,22 @@ export async function addProductTemplateToQuotation(formData: FormData) {
 
       if (!link || !linkedTemplate) return null;
 
-      const categoryRow = activeCategoryRows(linkedTemplate.category_pricing)
-        .find((row) => row.id === selection.categoryRowId) ??
-        activeCategoryRows(linkedTemplate.category_pricing)[0] ??
-        null;
+      // A Base / Model pick (e.g. a melamine screen) on a product that also has a Category / Matrix comes with no matrix row.
+      // Use that row as the shown price does; with no such pick the first matrix row stays the default, as before.
+      const pickedVariantRow = !selection.categoryRowId && selection.variantRowId &&
+        !nativeSystemState(activeBaseModelPricingGroups<VariantPricingRow>(linkedTemplate.variant_pricing)).active
+        ? activeVariantRows(linkedTemplate.variant_pricing).find((row) => row.id === selection.variantRowId) ?? null
+        : null;
+      const categoryRow = pickedVariantRow
+        ? null
+        : activeCategoryRows(linkedTemplate.category_pricing)
+            .find((row) => row.id === selection.categoryRowId) ??
+          activeCategoryRows(linkedTemplate.category_pricing)[0] ??
+          null;
       const variantRow = categoryRow
         ? null
-        : activeVariantRows(linkedTemplate.variant_pricing)
+        : pickedVariantRow ??
+          activeVariantRows(linkedTemplate.variant_pricing)
             .find((row) => row.id === selection.variantRowId) ??
           activeVariantRows(linkedTemplate.variant_pricing)[0] ??
           null;

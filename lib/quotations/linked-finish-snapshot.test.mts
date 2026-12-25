@@ -62,7 +62,7 @@ test("selector sends linked swatches only in the local item source and guards se
   assert.ok(selector.includes("finish_selections_snapshot: selectedFinishes,"));
   assert.ok(selector.includes("finish_snapshot: finishSnapshotValue(selectedFinishes)"));
   assert.ok(selector.includes("onSubmit={reconfigure || blockServerFinishAdd ? (event) => event.preventDefault()"));
-  assert.ok(selector.includes("|| linkedNeedsLocalBuilder || blockServerFinishAdd}"));
+  assert.ok(selector.includes("|| hasUnavailableSelectedPrice || blockServerFinishAdd}"));
   assert.ok(selector.includes("Use the local quotation builder to add linked screens with finishes."));
 });
 

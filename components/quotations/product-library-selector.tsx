@@ -75,7 +75,7 @@ import { accessoryItemPrice, evaluateAccessoryRules, resolveAccessoryCategory, t
 import { accessoryApplicabilityTargetKey } from "@/lib/products/accessory-conditional-configuration";
 import { flattenBaseModelPricingRows, type BaseModelPricingGroup } from "@/lib/products/base-model-pricing-groups";
 import { MATRIX_FAMILY_MISSING_MESSAGE, mixedProductFamilies, productFamilyOptions, selectedProductFamily, type ProductFamilyOption } from "@/lib/products/product-family-options";
-import { LINKED_LOCAL_BUILDER_MESSAGE, linkedProductFamilyChange, linkedProductNeedsLocalBuilder } from "@/lib/products/linked-product-family";
+import { linkedProductFamilyChange } from "@/lib/products/linked-product-family";
 import { baseModelPricingSubgroupForRow, baseModelSubgroupReferenceKey } from "@/lib/products/base-model-pricing-subgroups";
 import { guidedBaseModelSelection } from "@/lib/quotations/guided-base-model-selection";
 import { requiredComponentOverrideReport, requiredCompanionItems, withRequiredOverride, withoutRequiredOverride, type RequiredComponentOverrides } from "@/lib/quotations/required-component-overrides";
@@ -2972,7 +2972,6 @@ export function ProductLibrarySelector({
                     : formatRuleMoney(pricingRule, previewCurrency, amount);
                   const hasReconfigurationChanges = Object.values(changes).some(Boolean);
                   const blockServerFinishAdd = blockLinkedFinishServerAdd(isLocalMode, Boolean(reconfigure), selectedLinkedProducts, linkedFinishesByInstance);
-                  const linkedNeedsLocalBuilder = !isLocalMode && !reconfigure && linkedProductNeedsLocalBuilder(selectedLinkedProducts);
                   const existingAddBlocked = missingExchangeRate || price.status === "needs" || needsUpdatedPriceDecision;
                   const reconfigureBlocked = !reconfigureBaseline || ((changes.configuration || changes.price || changes.specification || changes.dimension || changes.image) && (
                     existingAddBlocked || wouldChangeDiscount || (requiresCurrentPrice && !applyCurrentPrice) ||
@@ -5252,7 +5251,6 @@ export function ProductLibrarySelector({
                         ) : null}
                         {!accessoryConfiguration.valid ? <AccessoryBlockedList entries={accessoryBlockedEntries(accessoryConfiguration.blockingRequirements, allAccessoryGroups, accessoryConfiguration.groups)} onOpen={openBlockedAccessoryGroup} /> : null}
                         {blockServerFinishAdd ? <p className="text-xs leading-5 text-amber-700">Use the local quotation builder to add linked screens with finishes.</p> : null}
-                        {linkedNeedsLocalBuilder ? <p className="text-xs leading-5 text-amber-700">{LINKED_LOCAL_BUILDER_MESSAGE}</p> : null}
                         {hasUnavailableSelectedPrice ? <p className="text-xs leading-5 text-amber-700">The selected category is unavailable for one or more selected modular items.</p> : null}
                         {missingConditionalModelSelection ? (
                           <p className="text-xs leading-5 text-amber-700">
@@ -5302,7 +5300,7 @@ export function ProductLibrarySelector({
                               ) : (
                                 <button
                                   type="submit"
-                                  disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || needsUpdatedPriceDecision || hasUnavailableSelectedPrice || linkedNeedsLocalBuilder || blockServerFinishAdd}
+                                  disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || needsUpdatedPriceDecision || hasUnavailableSelectedPrice || blockServerFinishAdd}
                                   className="h-10 w-full bg-emerald-900 px-3 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
                                 >
                                   Add
