@@ -221,17 +221,27 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
   };
 }
 
-export function quotePicksLink(draftId: string): string {
-  return `https://erp.noaoffices.com/quotations/claude-picks/${draftId}`;
+export function quotePicksLink(draftId: string, quotationId?: string | null): string {
+  return quotationId
+    ? `https://erp.noaoffices.com/quotations/${quotationId}/local-builder?claude_picks=${draftId}`
+    : `https://erp.noaoffices.com/quotations/claude-picks/${draftId}`;
 }
 
 type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; linked?: QuotePickLinked[]; note?: string };
 
 /** Saves the picks the person agreed to as ONE draft. Every item is priced again first; one that cannot be priced is listed as "add by hand" and the rest are saved. */
-export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string }) {
+export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; quotation_no?: string; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string }) {
   const items = args.sections.flatMap((section) => section.items);
   if (!items.length) return { saved: false as const, reason: "Add at least one product." };
   if (args.sections.length > MAX_PICK_SECTIONS || items.length > MAX_PICK_ITEMS) return { saved: false as const, reason: `At most ${MAX_PICK_SECTIONS} sections and ${MAX_PICK_ITEMS} products in one draft.` };
+  let quotation: { id: string; quotation_no: string; title: string | null } | null = null;
+  if (args.quotation_no?.trim()) {
+    const { data } = await client.from("quotations").select("id,quotation_no,title,status,is_active").ilike("quotation_no", args.quotation_no.trim()).eq("is_active", true).limit(2);
+    const rows = (data ?? []) as Array<{ id: string; quotation_no: string; title: string | null; status: string }>;
+    if (rows.length !== 1) return { saved: false as const, reason: `No single active quotation numbered ${args.quotation_no.trim()} is visible to you. Ask the person for the exact number, or save without quotation_no.` };
+    if (rows[0].status !== "draft") return { saved: false as const, reason: `${rows[0].quotation_no} is not a draft any more, so picks cannot be added to it. Ask for a draft quotation.` };
+    quotation = rows[0];
+  }
   const problems: string[] = [];
   const skipped: QuotePickSkipped[] = [];
   const names = new Map<string, string>();
@@ -266,7 +276,7 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
   const { data, error } = await client.rpc("mcp_save_draft", {
     p_kind: "quote_picks", p_title: payload.title, p_payload: payload,
     p_check_report: { sections: sections.length, products: items.length - skipped.length, add_by_hand: skipped.length, approx_total_aed: Math.round(totalAed) },
-    p_brand_id: null, p_focus: null, p_draft_id: args.draft_id ?? null, p_target_record_id: null,
+    p_brand_id: null, p_focus: null, p_draft_id: args.draft_id ?? null, p_target_record_id: quotation?.id ?? null,
   });
   if (error || typeof data !== "string") throw new Error(error?.message && /^Draft not found/.test(error.message) ? error.message : "Could not save the quote picks.");
   return {
@@ -276,7 +286,10 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
     products: items.length - skipped.length,
     approx_total_aed: Math.round(totalAed),
     ...(skipped.length ? { add_by_hand: skipped.map((item) => `${item.section} – ${item.name} × ${item.qty}`), add_by_hand_note: "These could not be priced, so they are listed on the picks page to add by hand; they are not in approx_total_aed. Tell the person." } : {}),
-    open_link: quotePicksLink(data),
-    next_step: "Give the person open_link. There they choose one of their quotations (or create one first) and press Add to this quotation; the app adds the sections and products with its normal pricing. Nothing is added before that.",
+    open_link: quotePicksLink(data, quotation?.id),
+    ...(quotation ? { quotation: `${quotation.quotation_no}${quotation.title ? ` · ${quotation.title}` : ""}` } : {}),
+    next_step: quotation
+      ? `Give the person open_link. It opens ${quotation.quotation_no} in the quotation builder and adds the products there with the app's normal pricing, then shows what was added. Nothing is added before they open it.`
+      : "Give the person open_link. There they choose one of their draft quotations and press Add to this quotation; the app adds the sections and products with its normal pricing. Nothing is added before that.",
   };
 }

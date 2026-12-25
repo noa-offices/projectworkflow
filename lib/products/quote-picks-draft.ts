@@ -91,3 +91,12 @@ export function redirectMessage(error: unknown): { url: string; message: string 
     return { url, message: "" };
   }
 }
+
+/** One short line for the builder's notice. */
+export function quotePicksSummary(run: { added: number; problems: Array<{ name: string; reason: string }> }, addByHand: string[]): string {
+  const manual = [...run.problems.map((problem) => `${problem.name} (${problem.reason})`), ...addByHand];
+  const head = `Claude's picks: ${run.added} product${run.added === 1 ? "" : "s"} added.`;
+  if (!manual.length) return head;
+  const list = manual.slice(0, 6).join("; ");
+  return `${head} Add by hand: ${list}${manual.length > 6 ? ` and ${manual.length - 6} more` : ""}.`.slice(0, 900);
+}
