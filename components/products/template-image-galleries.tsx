@@ -155,7 +155,7 @@ export function TemplateReferenceImageFieldManager({
     draftImagesStarted.current = true;
     void (async () => {
       setDraftImageStatus(`Adding ${draftImageUrls.length} product image${draftImageUrls.length === 1 ? "" : "s"} from Claude...`);
-      const paths: string[] = [];
+      const uploads: Array<{ path: string; info: NonNullable<ImageSlotState["sessionUploadInfo"]> }> = [];
       for (const [index, url] of draftImageUrls.entries()) {
         try {
           const response = await fetch(url);
@@ -164,18 +164,23 @@ export function TemplateReferenceImageFieldManager({
           const file = new File([blob], `claude-product-${index + 1}.${blob.type === "image/png" ? "png" : blob.type === "image/jpeg" ? "jpg" : "webp"}`, { type: blob.type || "image/webp" });
           const compressed = await compressProductImage(file);
           const upload = await uploadProductTemplateImage({ file: compressed.compressedFile, templateId });
-          paths.push(upload.path);
+          uploads.push({ path: upload.path, info: { compressionApplied: compressed.compressionApplied, optimizedSizeBytes: compressed.compressedSizeBytes, originalSizeBytes: compressed.originalSizeBytes } });
         } catch (error) {
           console.error("CLAUDE DRAFT PRODUCT IMAGE ERROR", error);
         }
       }
-      if (paths.length) {
+      if (uploads.length) {
+        // Same compression as a pasted image; the size note shows under each image as it does for a manual upload.
         setSlots((current) => {
-          const queue = [...paths];
-          return current.map((slot) => (!slot.value && queue.length ? { ...slot, sessionUploadInfo: null, value: queue.shift() ?? null } : slot));
+          const queue = [...uploads];
+          return current.map((slot) => {
+            if (slot.value || !queue.length) return slot;
+            const next = queue.shift()!;
+            return { ...slot, sessionUploadInfo: next.info, value: next.path };
+          });
         });
       }
-      setDraftImageStatus(paths.length === draftImageUrls.length ? `${paths.length} product image${paths.length === 1 ? "" : "s"} from Claude added. They are saved with the template.` : `${paths.length} of ${draftImageUrls.length} product images from Claude added.`);
+      setDraftImageStatus(uploads.length === draftImageUrls.length ? `${uploads.length} product image${uploads.length === 1 ? "" : "s"} from Claude added and compressed. They are saved with the template.` : `${uploads.length} of ${draftImageUrls.length} product images from Claude added.`);
     })();
   }, [draftImageUrls, templateId]);
   const filledImageCount = slots.filter((slot) => slot.value).length;

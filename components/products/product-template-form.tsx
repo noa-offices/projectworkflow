@@ -601,7 +601,26 @@ export function ProductTemplateForm({
     const appliedAny = workstation.rows.length || baseModel.rows.length || baseModel.groups.length || category.groups.length || modular.compatible && modular.groups.length || accessories.groups.length;
     setExpandedSections((current) => ({ ...current, pricing: true }));
     const importedSubs = resolveImportedSubCategories(applyDraft.subCategories, subCategoryImportContext); if (importedSubs.ids.length) setAppendSubRequest((current) => ({ nonce: current.nonce + 1, ids: importedSubs.ids })); const subCategoryNotice = importedSubs.warnings.length ? ` ${importedSubs.warnings.join(" ")}` : importedSubs.ids.length ? " Sub categories from the file were added to the form." : "";
-    setApprovedSmartDraft(applyDraft); setSmartSetupNotice(`${appliedAny ? "AI draft applied to supported Product Template pricing. Review all values before saving." : "No pricing data was applied."}${modularMessage}${modularWarnings}${accessoryMessage}${mappingWarnings}${manualSuggestions}${subCategoryNotice}`); return true;
+    const filledDetails = template ? 0 : fillEmptyTemplateDetails(applyDraft);
+    setApprovedSmartDraft(applyDraft); setSmartSetupNotice((filledDetails ? `Product details from the file filled ${filledDetails} empty field${filledDetails === 1 ? "" : "s"}. ` : "") + `${appliedAny ? "AI draft applied to supported Product Template pricing. Review all values before saving." : "No pricing data was applied."}${modularMessage}${modularWarnings}${accessoryMessage}${mappingWarnings}${manualSuggestions}${subCategoryNotice}`); return true;
+  }
+  /** A new template takes the file's name, code, specification and other details, but only into fields that are still empty. */
+  function fillEmptyTemplateDetails(draft: ProductTemplateDraft): number {
+    const form = pricingRef.current?.closest("form");
+    if (!form) return 0;
+    const values: Record<string, string | null | undefined> = {
+      template_name: draft.template.templateName, item_code: draft.template.itemCode, template_code: draft.template.templateCode,
+      default_specification: draft.template.specification, description: draft.template.description, origin: draft.template.origin,
+      supplier_name: draft.template.supplierName, internal_selection_name: draft.template.internalSelectionName,
+    };
+    let filled = 0;
+    for (const [name, value] of Object.entries(values)) {
+      const field = form.elements.namedItem(name);
+      if (!value?.trim() || !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.value.trim()) continue;
+      field.value = value.trim(); field.dispatchEvent(new Event("input", { bubbles: true })); filled += 1;
+    }
+    if (filled) setExpandedSections((current) => ({ ...current, details: true }));
+    return filled;
   }
   function currentFormSnapshot() {
     const form = pricingRef.current?.closest("form");
@@ -698,7 +717,8 @@ export function ProductTemplateForm({
   const updatePricingData = useCallback((section: keyof SmartSetupSectionPresence, hasData: boolean) => {
     setCurrentPricingData((current) => current[section] === hasData ? current : { ...current, [section]: hasData });
   }, []);
-  const imageCount = proposedImageSlots.filter((slot) => Boolean(templateImageValue(template, slot.field))).length;
+  // Counts the images in the form, including ones added but not saved yet.
+  const imageCount = liveImageSlots.filter((slot) => Boolean(slot.value)).length;
   useEffect(() => {
     if (focusSection !== "pricing") {
       return;
