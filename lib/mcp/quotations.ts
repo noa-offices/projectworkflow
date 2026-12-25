@@ -48,7 +48,8 @@ export async function searchQuotations(client: SupabaseClient, args: { text?: st
     offset,
     quotations: rows.map((row) => ({
       id: row.id,
-      number: quotationDisplayReference(row, projectNames.get(row.project_id ?? "") ?? null),
+      number: row.quotation_no,
+      reference: quotationDisplayReference(row, projectNames.get(row.project_id ?? "") ?? null),
       client: clientNames.get(row.client_id ?? "") ?? null,
       status: status(row.status),
       total: row.grand_total,
@@ -101,7 +102,8 @@ export async function getQuotationSummary(client: SupabaseClient, args: { quotat
 
   return {
     id: quotation.id,
-    number: quotationDisplayReference(quotation, projectName),
+    number: quotation.quotation_no,
+    reference: quotationDisplayReference(quotation, projectName),
     title: trim(quotation.title),
     client: clientNames.get(quotation.client_id ?? "") ?? null,
     project: projectName,

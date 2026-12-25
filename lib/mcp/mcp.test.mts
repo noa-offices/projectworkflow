@@ -8,6 +8,7 @@ const { isAllowedRedirectUri, isAllowedRedirectUrl, ALLOWED_REDIRECT_URIS, mcpEn
 const { toolsForRole } = await import("./tools");
 const { splitIntoParts, setupGuide, getProductTemplate } = await import("./products");
 const { checkProductJson } = await import("./product-json");
+const { saveProductDraft, discardDraft } = await import("./drafts");
 const { signedInDestination, loginPath } = await import("../auth-redirect");
 
 type Row = Record<string, unknown>;
@@ -97,8 +98,8 @@ test("an inactive account is refused", async () => {
 
 test("tools are gated by role", async () => {
   const all = [
-    "check_product_json", "get_product_setup_guide", "get_product_template", "get_project_payment_status",
-    "get_quotation_summary", "list_brands", "list_product_categories", "search_product_templates", "search_quotations", "whoami",
+    "check_product_json", "discard_draft", "get_product_draft", "get_product_setup_guide", "get_product_template", "get_project_payment_status",
+    "get_quotation_summary", "list_brands", "list_my_drafts", "list_product_categories", "save_product_draft", "search_product_templates", "search_quotations", "whoami",
   ];
   const withoutPayments = all.filter((name) => name !== "get_project_payment_status");
   assert.deepEqual(await listNames("system_owner"), all);
@@ -205,6 +206,36 @@ test("check_product_json blocks broken JSON and an invalid draft", async () => {
   const invalid = await checkProductJson(fakeClient({}) as never, { json: "{\"version\":99}" });
   assert.equal(invalid.status, "blocked");
   assert.ok(invalid.blocking.length > 0);
+});
+
+test("save_product_draft refuses JSON that fails the checks and never calls the database write", async () => {
+  const calls: unknown[] = [];
+  const client = { ...fakeClient({}), rpc: async (...args: unknown[]) => { calls.push(args); return { data: "d1", error: null }; } };
+  const saved = await saveProductDraft(client as never, { json: "{\"version\":99}" });
+  assert.equal(saved.saved, false);
+  assert.equal(calls.length, 0);
+});
+
+test("save_product_draft saves good JSON through the draft function only and returns the link", async () => {
+  const calls: Array<[string, Row]> = [];
+  const client = { ...fakeClient({}), rpc: async (name: string, params: Row) => { calls.push([name, params]); return { data: "11111111-2222-4333-8444-555555555555", error: null }; } };
+  const saved = await saveProductDraft(client as never, { json: goodJson, brand_id: "b1" });
+  assert.equal(saved.saved, true, JSON.stringify(saved));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "mcp_save_draft");
+  assert.equal(calls[0][1].p_kind, "product_template");
+  assert.equal(calls[0][1].p_title, "Test Chair");
+  assert.deepEqual(calls[0][1].p_payload, JSON.parse(goodJson));
+  assert.ok(saved.saved && saved.open_link.endsWith("mcpDraft=11111111-2222-4333-8444-555555555555"));
+});
+
+test("discard_draft only ever asks for discarded, and passes on the database's refusal plainly", async () => {
+  const calls: Array<[string, Row]> = [];
+  const ok = { rpc: async (name: string, params: Row) => { calls.push([name, params]); return { data: "d1", error: null }; } };
+  assert.deepEqual(await discardDraft(ok as never, { draft_id: "d1" }), { discarded: true, draft_id: "d1" });
+  assert.deepEqual(calls[0], ["mcp_set_draft_status", { p_draft_id: "d1", p_status: "discarded" }]);
+  const refused = { rpc: async () => ({ data: null, error: { message: "Draft not found, not yours, or no longer pending.", code: "P0001" } }) };
+  await assert.rejects(discardDraft(refused as never, { draft_id: "d2" }), /Draft not found/);
 });
 
 test("sign-in returns to a safe next path and otherwise goes to the dashboard as before", () => {

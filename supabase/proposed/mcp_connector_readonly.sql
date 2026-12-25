@@ -110,7 +110,7 @@ begin
   for t in
     select tablename from pg_tables
     where schemaname = 'public'
-      and tablename <> 'product_import_drafts'   -- PHASE 2: this table gets its own rules
+      and tablename <> 'mcp_drafts'   -- PHASE 2: drafts table has its own rules (see mcp_drafts.sql)
   loop
     execute format('drop policy if exists mcp_connector_no_insert on public.%I', t.tablename);
     execute format('drop policy if exists mcp_connector_no_update on public.%I', t.tablename);

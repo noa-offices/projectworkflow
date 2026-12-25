@@ -1,0 +1,120 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { MAX_ROWS, trim } from "./format";
+import { checkProductJson } from "./product-json";
+
+/** Drafts are saved through two database functions only; every other connector request stays read-only. */
+const DRAFT_PAGE = "https://erp.noaoffices.com/products/manage?addTemplate=1&mcpDraft=";
+const MAX_JSON_CHARS = 1_500_000;
+
+export type DraftKind = "product_template";
+
+function failed(what: string, error: { message?: string; code?: string } | null): never {
+  console.error("[mcp] draft write failed", { what, code: error?.code });
+  // Messages raised by our own functions are plain and safe to pass on; anything else stays generic.
+  const own = error?.message && /^(Draft not found|Only discarded)/.test(error.message);
+  throw new Error(own ? error!.message! : `Could not ${what}.`);
+}
+
+export function draftLink(id: string): string {
+  return `${DRAFT_PAGE}${id}`;
+}
+
+export async function saveProductDraft(
+  client: SupabaseClient,
+  args: { json: string; title?: string; brand_id?: string; category_id?: string; focus?: string; draft_id?: string },
+) {
+  if (args.json.length > MAX_JSON_CHARS) throw new Error("The JSON is too large to save as one draft. Split the product into smaller drafts.");
+  const report = await checkProductJson(client, { json: args.json, brand_id: args.brand_id, category_id: args.category_id });
+  if (report.status !== "ok") {
+    const { saved: _notSaved, ...checks } = report;
+    void _notSaved;
+    return { saved: false as const, reason: "The JSON does not pass the app's checks yet. Fix the blocking problems and save again.", ...checks };
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(args.json);
+  } catch {
+    return { saved: false as const, reason: "Send the final JSON exactly as it should be imported, with no text around it." };
+  }
+  const draftTitle = (trim(args.title?.trim() || templateNameOf(payload) || "Product draft", 200) ?? "Product draft").slice(0, 200);
+
+  const { data, error } = await client.rpc("mcp_save_draft", {
+    p_kind: "product_template",
+    p_title: draftTitle,
+    p_payload: payload,
+    p_check_report: { warnings_total: report.warnings_total, warnings: report.warnings, summary: report.summary ?? null },
+    p_brand_id: args.brand_id ?? null,
+    p_focus: args.focus ?? null,
+    p_draft_id: args.draft_id ?? null,
+  });
+  if (error || typeof data !== "string") failed("save the draft", error);
+
+  return {
+    saved: true as const,
+    draft_id: data,
+    title: draftTitle,
+    open_link: draftLink(data),
+    next_step: "Give the person open_link. It opens Smart Setup with this draft pasted in; they review it, apply it and press Save Template. Nothing is in the Product Library until they save.",
+    warnings_total: report.warnings_total,
+    warnings: report.warnings,
+    summary: report.summary,
+  };
+}
+
+function templateNameOf(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const root = payload as Record<string, unknown>;
+  const draft = (root.draft && typeof root.draft === "object" ? root.draft : root) as Record<string, unknown>;
+  const template = draft.template as Record<string, unknown> | undefined;
+  return typeof template?.templateName === "string" ? template.templateName : null;
+}
+
+type DraftRow = { id: string; kind: string; title: string; status: string; brand_id: string | null; focus: string | null; applied_record_id: string | null; created_at: string; updated_at: string };
+
+export async function listMyDrafts(client: SupabaseClient, args: { status?: "pending" | "applied" | "discarded"; offset?: number }, userId: string) {
+  const offset = args.offset ?? 0;
+  let query = client.from("mcp_drafts")
+    .select("id,kind,title,status,brand_id,focus,applied_record_id,created_at,updated_at", { count: "exact" })
+    .eq("created_by", userId);
+  if (args.status) query = query.eq("status", args.status);
+  const { data, error, count } = await query.order("created_at", { ascending: false }).range(offset, offset + MAX_ROWS - 1);
+  if (error) {
+    console.error("[mcp] read failed", { what: "drafts", code: error.code });
+    throw new Error("Could not read drafts.");
+  }
+  return {
+    total: count,
+    offset,
+    drafts: ((data ?? []) as DraftRow[]).map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      title: row.title,
+      status: row.status,
+      brand_id: row.brand_id,
+      focus: row.focus,
+      applied_template_id: row.applied_record_id,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      open_link: row.status === "pending" ? draftLink(row.id) : null,
+    })),
+  };
+}
+
+export async function getProductDraft(client: SupabaseClient, args: { draft_id: string }) {
+  const { data, error } = await client.from("mcp_drafts")
+    .select("id,kind,title,status,brand_id,focus,payload,check_report,applied_record_id,created_at,updated_at")
+    .eq("id", args.draft_id).maybeSingle();
+  if (error) {
+    console.error("[mcp] read failed", { what: "draft", code: error.code });
+    throw new Error("Could not read the draft.");
+  }
+  if (!data) throw new Error("Draft not found, or it is not yours.");
+  return { ...data, json: JSON.stringify(data.payload), payload: undefined, open_link: data.status === "pending" ? draftLink(data.id) : null };
+}
+
+export async function discardDraft(client: SupabaseClient, args: { draft_id: string }) {
+  const { data, error } = await client.rpc("mcp_set_draft_status", { p_draft_id: args.draft_id, p_status: "discarded" });
+  if (error || typeof data !== "string") failed("discard the draft", error);
+  return { discarded: true, draft_id: data };
+}

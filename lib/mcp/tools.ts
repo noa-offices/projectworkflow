@@ -5,6 +5,7 @@ import { canManageProductLibrary, canUseQuotations, canViewClientPayments } from
 import type { AppRole } from "../supabase/types";
 import { getProductTemplate, listBrands, listProductCategories, searchProductTemplates, setupGuide, EXTRACTION_FOCUSES, PLANNING_FOCUSES } from "./products";
 import { checkProductJson } from "./product-json";
+import { discardDraft, getProductDraft, listMyDrafts, saveProductDraft } from "./drafts";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
 
 export type McpUser = { id: string; name: string; role: AppRole | null };
@@ -15,6 +16,8 @@ type Tool = {
   input: z.ZodObject;
   allowed: (role: AppRole | null) => boolean;
   run: (client: SupabaseClient, args: never, user: McpUser) => Promise<unknown> | unknown;
+  /** True only for tools that save a draft. Nothing else can write. */
+  writes?: boolean;
 };
 
 const everyone = () => true;
@@ -27,7 +30,7 @@ const TOOLS: Tool[] = [
     description: "Use first. Returns the signed-in staff member's name, role and the tools that role may use.",
     input: z.object({}),
     allowed: everyone,
-    run: (_client, _args, user) => ({ name: user.name, role: user.role, tools: toolsForRole(user.role).map((tool) => tool.name), access: "read-only" }),
+    run: (_client, _args, user) => ({ name: user.name, role: user.role, tools: toolsForRole(user.role).map((tool) => tool.name), access: "read-only, except saving and discarding your own drafts for a person to review" }),
   },
   {
     name: "list_brands",
@@ -72,8 +75,45 @@ const TOOLS: Tool[] = [
     run: checkProductJson,
   },
   {
+    name: "save_product_draft",
+    description: "Use when product JSON passes check_product_json and the person wants it in the app. Runs the same checks again and, only if they pass, saves it as a draft owned by the signed-in person. Returns open_link: give it to them; it opens Smart Setup with the JSON pasted in, and they review, apply and press Save Template. Nothing reaches the Product Library until they save. Give draft_id to replace one of your pending drafts instead of making a new one.",
+    input: z.object({
+      json: z.string().describe("The final product JSON, exactly as it should be imported, with no text around it."),
+      title: z.string().max(200).optional().describe("A short name for the draft. Defaults to the template name in the JSON."),
+      brand_id: id.optional().describe("The brand, from list_brands. Also enables the duplicate-name check."),
+      category_id: id.optional(),
+      focus: z.string().max(60).optional().describe("The setup guide focus the JSON was written for."),
+      draft_id: id.optional(),
+    }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: saveProductDraft,
+  },
+  {
+    name: "list_my_drafts",
+    description: "Use to see the drafts the signed-in person saved through Claude: pending, applied (saved as a template) or discarded. 25 at a time.",
+    input: z.object({ status: z.enum(["pending", "applied", "discarded"]).optional(), offset }),
+    allowed: canManageProductLibrary,
+    run: (client, args, user) => listMyDrafts(client, args, user.id),
+  },
+  {
+    name: "get_product_draft",
+    description: "Use to read back one of your drafts, including its JSON, for example to fix it and save it again with draft_id.",
+    input: z.object({ draft_id: id }),
+    allowed: canManageProductLibrary,
+    run: getProductDraft,
+  },
+  {
+    name: "discard_draft",
+    description: "Use only when the person asks to drop a pending draft. It stays in the list as discarded; nothing is deleted.",
+    input: z.object({ draft_id: id }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: discardDraft,
+  },
+  {
     name: "search_quotations",
-    description: "Use to find quotations by quotation number, title or client name. Returns number, client, status, total, date and owner. 25 at a time.",
+    description: "Use to find quotations by quotation number, title or client name. Returns the quotation number, its project reference, client, status, total, date and owner. 25 at a time.",
     input: z.object({ text: z.string().optional(), offset }),
     allowed: canUseQuotations,
     run: searchQuotations,
@@ -105,7 +145,7 @@ export function buildMcpServer(client: SupabaseClient, user: McpUser): McpServer
   for (const tool of toolsForRole(user.role)) {
     server.registerTool(
       tool.name,
-      { description: tool.description, inputSchema: tool.input, annotations: { readOnlyHint: true } },
+      { description: tool.description, inputSchema: tool.input, annotations: tool.writes ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false } : { readOnlyHint: true } },
       async (args: unknown) => {
         let ok = false;
         try {
