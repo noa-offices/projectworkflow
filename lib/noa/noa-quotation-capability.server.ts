@@ -472,7 +472,7 @@ async function buildQuotationStatusAnswer(
 // (QuotationStatusRow) - one reference implementation, never a duplicate.
 type QuotationReferenceSource = { layout_settings: unknown; legacy_reference: string | null; quotation_no: string | null; title: string | null };
 
-function quotationDisplayReference(quotation: QuotationReferenceSource, projectName: string | null): string {
+export function quotationDisplayReference(quotation: QuotationReferenceSource, projectName: string | null): string {
   const projectFileReference = projectFileFromLayoutSettings(quotation.layout_settings)?.reference?.trim() || null;
   return (
     projectFileReference ||

@@ -248,18 +248,21 @@ export async function requireRecordsManager(): Promise<AuthenticatedUser> {
   return authenticatedUser;
 }
 
+export function canUseQuotations(role: AppRole | null | undefined): boolean {
+  return (
+    role === "system_owner" ||
+    role === "admin_manager" ||
+    role === "procurement_manager" ||
+    role === "sales_designer" ||
+    role === "sales_coordinator" ||
+    role === "designer"
+  );
+}
+
 export async function requireQuotationActionUser(): Promise<AuthenticatedUser> {
   const authenticatedUser = await requireActiveUser();
-  const role = authenticatedUser.profile?.role;
 
-  if (
-    role !== "system_owner" &&
-    role !== "admin_manager" &&
-    role !== "procurement_manager" &&
-    role !== "sales_designer" &&
-    role !== "sales_coordinator" &&
-    role !== "designer"
-  ) {
+  if (!canUseQuotations(authenticatedUser.profile?.role)) {
     redirect("/dashboard");
   }
 
