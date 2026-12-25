@@ -286,7 +286,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "price_quote_item",
-    description: "Prices ONE exact product configuration for a quotation picks table: give template_id and the ids from get_product_template (variant_row_id for a model row; or category_row_id and price_column, the grade or category label or id, for a price matrix; or workstation_size_id; optional accessory_quantities by accessory row id), or a gallery_item_id of an already-quoted configuration. Returns the unit price in the product currency and approximately in AED. Uses the same pricing code as the app. Read only.",
+    description: "Prices ONE exact product configuration for a quotation picks table: give template_id and the ids from get_product_template (variant_row_id for a model row; or category_row_id and price_column, the grade or category label or id, for a price matrix; or modular_quantities (row id to quantity) for a product built from parts, like a bench of 1 starter plus intermediates; or workstation_size_id; optional accessory_quantities by accessory row id), or a gallery_item_id of an already-quoted configuration. Returns the unit price in the product currency and approximately in AED. Uses the same pricing code as the app. Read only.",
     input: z.object({
       template_id: id,
       variant_row_id: z.string().max(200).optional(),
@@ -294,6 +294,7 @@ const TOOLS: Tool[] = [
       price_column: z.string().max(100).optional(),
       workstation_size_id: z.string().max(200).optional(),
       accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+      modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
       gallery_item_id: id.optional(),
     }),
     allowed: canManageProductLibrary,
@@ -301,7 +302,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_quote_picks_draft",
-    description: "Use ONLY after the person agreed to the picks table in the chat. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). Every product is priced again; nothing is saved if one cannot be priced. Returns open_link: there the person picks one of their quotations and presses Add to this quotation, and the app adds the lines with its normal pricing. Nothing is added to a quotation before that. Give draft_id to replace one of your pending picks drafts.",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: there the person picks one of their quotations and presses Add to this quotation, and the app adds the lines with its normal pricing. Nothing is added to a quotation before that. Give draft_id to replace one of your pending picks drafts.",
     input: z.object({
       title: z.string().min(1).max(200),
       budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),
@@ -313,6 +314,7 @@ const TOOLS: Tool[] = [
           price_column: z.string().max(100).optional(),
           workstation_size_id: z.string().max(200).optional(),
           accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+          modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
           note: z.string().max(300).optional(),
         })).max(200) })).min(1).max(40),
       draft_id: id.optional(),

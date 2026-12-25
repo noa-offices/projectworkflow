@@ -11,13 +11,17 @@ export type QuotePickItem = {
   price_column?: string;
   workstation_size_id?: string;
   accessory_quantities?: Record<string, number>;
+  /** Parts of a build (starter / intermediate row id to quantity). */
+  modular_quantities?: Record<string, number>;
   /** What Claude saw, for the review table only. */
   unit_price_aed?: number | null;
   unit_price?: string;
   note?: string;
 };
 export type QuotePickSection = { title: string; kind: "main" | "sub"; items: QuotePickItem[] };
-export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[] };
+/** A product Claude picked that could not be priced; the person adds it by hand. */
+export type QuotePickSkipped = { section: string; name: string; qty: number; reason: string; note?: string };
+export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[]; skipped?: QuotePickSkipped[] };
 
 export const MAX_PICK_SECTIONS = 40;
 export const MAX_PICK_ITEMS = 200;
@@ -33,7 +37,7 @@ export function parseQuotePicksPayload(value: unknown): QuotePicksPayload | null
 }
 
 /** The fields the app's "add product" action reads, for one pick (quantity is set afterwards). */
-export function addProductFormFields(pick: QuotePickItem, input: { quotationId: string; sectionId: string; variantGroupId?: string | null; categoryGroupId?: string | null; defaultComponentIds: string[] }): Array<[string, string]> {
+export function addProductFormFields(pick: QuotePickItem, input: { quotationId: string; sectionId: string; variantGroupId?: string | null; categoryGroupId?: string | null; modularGroupOf?: (rowId: string) => string | null; defaultComponentIds: string[] }): Array<[string, string]> {
   const fields: Array<[string, string]> = [
     ["quotation_id", input.quotationId],
     ["section_id", input.sectionId],
@@ -49,6 +53,11 @@ export function addProductFormFields(pick: QuotePickItem, input: { quotationId: 
   }
   if (pick.price_column) fields.push(["category_pricing_category", pick.price_column]);
   if (pick.workstation_size_id) fields.push(["desking_size_id", pick.workstation_size_id]);
+  for (const [id, qty] of Object.entries(pick.modular_quantities ?? {})) {
+    if (!Number.isInteger(qty) || qty <= 0) continue;
+    const group = input.modularGroupOf?.(id);
+    fields.push(["modular_item_selection", group ? `${group}:${id}:${qty}` : `${id}:${qty}`]);
+  }
   for (const [id, qty] of Object.entries(pick.accessory_quantities ?? {})) if (Number.isInteger(qty) && qty > 0) fields.push(["accessory_pricing_qty", `${id}:${qty}`]);
   for (const id of input.defaultComponentIds) fields.push(["selected_component_id", id]);
   return fields;

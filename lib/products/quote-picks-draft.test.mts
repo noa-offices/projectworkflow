@@ -16,3 +16,9 @@ test("helpers read groups, payloads and redirect messages", () => {
   assert.deepEqual(redirectMessage({ digest: "NEXT_REDIRECT;replace;/quotations/q1?message=Product%20added%20to%20quotation.;307;" }), { url: "/quotations/q1?message=Product%20added%20to%20quotation.", message: "Product added to quotation." });
   assert.equal(redirectMessage(new Error("x")), null);
 });
+
+test("a build of parts sends each part with its group", () => {
+  const fields = addProductFormFields({ template_id: "t1", name: "Bench", qty: 1, modular_quantities: { s1: 1, i1: 2, x: 0 } },
+    { quotationId: "q1", sectionId: "s1", modularGroupOf: (id) => (id === "s1" || id === "i1" ? "g1" : null), defaultComponentIds: [] });
+  assert.deepEqual(fields.filter(([key]) => key === "modular_item_selection"), [["modular_item_selection", "g1:s1:1"], ["modular_item_selection", "g1:i1:2"]]);
+});

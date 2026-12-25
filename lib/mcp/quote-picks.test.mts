@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fromPrice, priceBands, priceColumnId } from "./quote-picks";
+import { fromPrice, modularBuild, priceBands, priceColumnId } from "./quote-picks";
 
 test("price bands split a list into thirds; short lists are mid", () => {
   assert.deepEqual(priceBands([100, 200, 300, 400, 500, 600, null]), ["entry", "entry", "mid", "mid", "premium", "premium", null]);
@@ -27,4 +27,9 @@ test("a grade can be given by its label or its id", () => {
   assert.equal(priceColumnId(pricing, "Grade A"), "grade-a");
   assert.equal(priceColumnId(pricing, "grade-a"), "grade-a");
   assert.equal(priceColumnId(pricing, "Cat B"), "Cat B");
+});
+
+test("a product built from parts is marked", () => {
+  assert.equal(modularBuild([{ id: "g", pricing_type: "modular_group", is_active: true, items: [] }]), true);
+  assert.equal(modularBuild([{ id: "g", items: [] }]), false);
 });
