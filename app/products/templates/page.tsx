@@ -545,11 +545,12 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
   if (!MCP_DRAFT_ID.test(draftId)) return null;
   const { data, error } = await supabase
     .from("mcp_drafts")
-    .select("id,title,brand_id,payload,status,kind")
+    .select("*")
     .eq("id", draftId)
-    .maybeSingle<{ id: string; title: string; brand_id: string | null; payload: unknown; status: string; kind: string }>();
-  if (error || !data || data.status !== "pending" || data.kind !== "product_template") return null;
-  return { id: data.id, title: data.title, brandId: data.brand_id, json: JSON.stringify(data.payload, null, 2) };
+    .maybeSingle<{ id: string; title: string; brand_id: string | null; payload: unknown; status: string; kind: string; target_record_id?: string | null }>();
+  if (error || !data || data.status !== "pending") return null;
+  if (data.kind !== "product_template" && data.kind !== "template_price_update") return null;
+  return { id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.payload, null, 2) };
 }
 
 function stringParam(value: string | string[] | undefined) {
@@ -1666,7 +1667,8 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   const quoteImportMode = stringParam(params.quoteImportMode);
   const quoteImportDraft = parseQuotationRowImportDraft(stringParam(params.quoteImportDraft));
   const supabase = await createClient();
-  const mcpDraft = showAddTemplate ? await loadPendingMcpDraft(supabase, stringParam(params.mcpDraft)) : null;
+  const mcpDraft = showAddTemplate || editTemplateId ? await loadPendingMcpDraft(supabase, stringParam(params.mcpDraft)) : null;
+  const newTemplateMcpDraft = showAddTemplate && mcpDraft?.kind === "product_template" ? mcpDraft : null;
 
   const { data: brands, error: brandsError } = await supabase
     .from("brands")
@@ -2265,7 +2267,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   const selectedSubCategory =
     subCategories.find((category) => category.id === selectedPanelSubId) ?? null;
   const selectedCategory = selectedSubCategory ?? selectedMainCategory ?? null;
-  const templateFormDefaultBrandId = mcpDraft?.brandId || selectedBrandFilter || selectedBrand?.id || "";
+  const templateFormDefaultBrandId = newTemplateMcpDraft?.brandId || selectedBrandFilter || selectedBrand?.id || "";
   const templateFormDefaultMainCategoryId = selectedMainFilter || selectedMainCategory?.id || "";
   const templateFormDefaultSubCategoryId = selectedSubFilter || selectedSubCategory?.id || "";
   const selectedBrandCategories = selectedBrand
@@ -2618,7 +2620,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                     importDraft={quoteImportMode === "new" ? quoteImportDraft : null}
                     importMode={quoteImportMode === "new" ? "new" : ""}
                     initialMessage={message}
-                    mcpDraft={mcpDraft}
+                    mcpDraft={newTemplateMcpDraft}
                     returnTo={returnTo || templatesHref(params, { addTemplate: "1" })}
                   />
                 </div>
@@ -3033,6 +3035,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                           defaultSubCategoryId={templateFormDefaultSubCategoryId}
                           existingImportDraft={quoteImportMode === "existing" ? quoteImportDraft as ClientQuotationRowImportDraft | null : null}
                           key={template.pricing_version}
+                          mcpDraft={editTemplateId === template.id && mcpDraft?.kind === "template_price_update" && mcpDraft.targetId === template.id ? mcpDraft : null}
                           importDraft={quoteImportMode === "existing" ? quoteImportDraft : null}
                           importMode={quoteImportMode === "existing" ? "existing" : ""}
                           returnTo={returnTo || withHash(

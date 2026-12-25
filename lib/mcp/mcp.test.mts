@@ -9,6 +9,7 @@ const { toolsForRole } = await import("./tools");
 const { splitIntoParts, setupGuide, getProductTemplate } = await import("./products");
 const { checkProductJson } = await import("./product-json");
 const { saveProductDraft, discardDraft } = await import("./drafts");
+const { getPriceUpdateKit, checkPriceUpdateJson, savePriceUpdateDraft } = await import("./prices");
 const { signedInDestination, loginPath } = await import("../auth-redirect");
 
 type Row = Record<string, unknown>;
@@ -103,13 +104,16 @@ test("an inactive account is refused", async () => {
 
 test("tools are gated by role", async () => {
   const all = [
-    "check_product_json", "discard_draft", "get_product_draft", "get_product_setup_guide", "get_product_template", "get_project_payment_status",
-    "get_quotation_summary", "list_brands", "list_my_drafts", "list_product_categories", "save_product_draft", "search_product_templates", "search_quotations", "whoami",
+    "check_price_update_json", "check_product_json", "discard_draft", "get_price_update_kit", "get_product_draft", "get_product_setup_guide", "get_product_template", "get_project_payment_status",
+    "get_quotation_summary", "list_brands", "list_my_drafts", "list_price_update_status", "list_product_categories", "save_price_update_draft", "save_product_draft", "search_product_templates", "search_quotations", "whoami",
   ];
+  const priceTools = ["check_price_update_json", "get_price_update_kit", "list_price_update_status", "save_price_update_draft"];
   const withoutPayments = all.filter((name) => name !== "get_project_payment_status");
+  const withoutPaymentsOrPrices = withoutPayments.filter((name) => !priceTools.includes(name));
   assert.deepEqual(await listNames("system_owner"), all);
   assert.deepEqual(await listNames("admin_manager"), all);
-  for (const role of ["procurement_manager", "sales_designer", "sales_coordinator", "designer"]) assert.deepEqual(await listNames(role), withoutPayments, role);
+  for (const role of ["procurement_manager", "designer"]) assert.deepEqual(await listNames(role), withoutPayments, role);
+  for (const role of ["sales_designer", "sales_coordinator"]) assert.deepEqual(await listNames(role), withoutPaymentsOrPrices, role);
   for (const role of ["warehouse_staff", "viewer"]) assert.deepEqual(await listNames(role), ["whoami"], role);
   assert.equal(toolsForRole(null).length, 1);
 });
@@ -241,6 +245,34 @@ test("discard_draft only ever asks for discarded, and passes on the database's r
   assert.deepEqual(calls[0], ["mcp_set_draft_status", { p_draft_id: "d1", p_status: "discarded" }]);
   const refused = { rpc: async () => ({ data: null, error: { message: "Draft not found, not yours, or no longer pending.", code: "P0001" } }) };
   await assert.rejects(discardDraft(refused as never, { draft_id: "d2" }), /Draft not found/);
+});
+
+const pricedTemplate = {
+  id: "11111111-1111-4111-8111-111111111111", brand_id: "b1", template_name: "Desk", currency: "AED", pricing_version: 3,
+  variant_pricing: [{ id: "desks", pricing_type: "base_model_group", group_name: "Desks", is_active: true, sort_order: 0, items: [{ id: "1AF003", variant_name: "Desk", price: 100 }] }],
+  desking_size_pricing: [], category_pricing: [], accessory_pricing: [],
+};
+
+test("price tools: the kit round-trips, a changed price is reported old to new, and only a passing change is saved as a draft", async () => {
+  const client = fakeClient({ product_templates: [pricedTemplate] });
+  const kit = await getPriceUpdateKit(client as never, { template_id: pricedTemplate.id });
+  const unchanged = await checkPriceUpdateJson(client as never, { template_id: pricedTemplate.id, json: kit.current_template_json });
+  assert.equal(unchanged.status, "blocked", JSON.stringify(unchanged));
+  const raised = kit.current_template_json.replace('"price":100', '"price":120');
+  assert.notEqual(raised, kit.current_template_json, kit.current_template_json);
+  const checked = await checkPriceUpdateJson(client as never, { template_id: pricedTemplate.id, json: raised });
+  assert.equal(checked.status, "ok", JSON.stringify(checked));
+  assert.ok("changed_prices" in checked && checked.changed_prices.some((line) => line.old_price === 100 && line.new_price === 120), JSON.stringify(checked));
+  const calls: Array<[string, Row]> = [];
+  const writer = { ...client, rpc: async (name: string, params: Row) => { calls.push([name, params]); return { data: "22222222-2222-4222-8222-222222222222", error: null }; } };
+  const saved = await savePriceUpdateDraft(writer as never, { template_id: pricedTemplate.id, json: raised });
+  assert.equal(saved.saved, true, JSON.stringify(saved));
+  assert.equal(calls[0][0], "mcp_save_draft");
+  assert.equal(calls[0][1].p_kind, "template_price_update");
+  assert.equal(calls[0][1].p_target_record_id, pricedTemplate.id);
+  const refused = await savePriceUpdateDraft(writer as never, { template_id: pricedTemplate.id, json: kit.current_template_json });
+  assert.equal(refused.saved, false);
+  assert.equal(calls.length, 1);
 });
 
 test("sign-in returns to a safe next path and otherwise goes to the dashboard as before", () => {

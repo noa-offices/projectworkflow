@@ -27,8 +27,8 @@ function countFields(diff: ManufacturerUpdateDiff) {
   return [...counts.entries()];
 }
 
-export function ManufacturerPriceUpdateDialog({ current, historyBrandId, onApply, onClose }: { current: ManufacturerUpdateWorkspace & { idGaps?: ProductTemplatePricingIdGaps }; historyBrandId?: string; onApply: (patches: ManufacturerPriceDifference[], checkRelease: string | null) => ApplyResult; onClose: () => void }) {
-  const [rawJson, setRawJson] = useState("");
+export function ManufacturerPriceUpdateDialog({ current, historyBrandId, initialRawJson, onApply, onClose }: { initialRawJson?: string; current: ManufacturerUpdateWorkspace & { idGaps?: ProductTemplatePricingIdGaps }; historyBrandId?: string; onApply: (patches: ManufacturerPriceDifference[], checkRelease: string | null) => ApplyResult; onClose: () => void }) {
+  const [rawJson, setRawJson] = useState(initialRawJson ?? "");
   const [result, setResult] = useState<SmartProductJsonImportResult | null>(null);
   const [diff, setDiff] = useState<ReturnType<typeof compareManufacturerUpdate> | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -78,6 +78,9 @@ export function ManufacturerPriceUpdateDialog({ current, historyBrandId, onApply
     setDiff(comparison);
     setSelected(defaultManufacturerPriceSelection(comparison));
   };
+  const initialValidated = useRef(false);
+  // A price draft from Claude arrives pasted: show its old-vs-new review straight away. Nothing applies until the person chooses.
+  useEffect(() => { if (initialValidated.current || !initialRawJson) return; initialValidated.current = true; validate(); });
   const apply = () => {
     const patches = diff ? selectedManufacturerPricePatches(diff, selected) : [];
     const response = onApply(patches, markChecked && release ? release.id : null);
