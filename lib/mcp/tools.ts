@@ -8,6 +8,7 @@ import { checkProductJson } from "./product-json";
 import { discardDraft, getProductDraft, listMyDrafts, saveProductDraft } from "./drafts";
 import { attachDraftImage, getDraftImageUploadLinks } from "./draft-images";
 import { getBrandPriceLines, saveBrandPriceCheckDraft } from "./brand-price-check";
+import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
@@ -127,6 +128,27 @@ const TOOLS: Tool[] = [
     allowed: canUseMcpPriceTools,
     writes: true,
     run: savePriceUpdateDraft,
+  },
+  {
+    name: "list_price_list_files",
+    description: "Use to see which supplier price lists were uploaded as PDF Extractor JSON (per brand, with title, list date and item count). Prefer these prices over reading them yourself from a PDF; the person gives you the PDF in the chat for photos and to check the JSON.",
+    input: z.object({ brand_id: id.optional(), offset }),
+    allowed: canManageProductLibrary,
+    run: listPriceListFiles,
+  },
+  {
+    name: "search_price_list",
+    description: "Use to read items of one uploaded price list JSON (from list_price_list_files), 50 at a time: filter by code, section, page number, or words in the code, name or section. Each item has its code, name, section, price, currency, page and all original fields from PDF Extractor. Read only what the task needs.",
+    input: z.object({
+      file_id: id,
+      text: z.string().max(200).optional().describe("Words that must all appear in the code, name or section."),
+      code: z.string().max(100).optional(),
+      section: z.string().max(200).optional(),
+      page: z.number().int().min(0).optional(),
+      offset,
+    }),
+    allowed: canManageProductLibrary,
+    run: searchPriceList,
   },
   {
     name: "get_brand_price_lines",

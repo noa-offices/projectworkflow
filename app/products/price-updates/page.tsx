@@ -13,6 +13,7 @@ import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/produc
 import { buildSupplierPriceUpdatesView, loadSupplierPriceUpdatesInputs, summarizePriceUpdates, supplierBrandStateLabels } from "@/lib/products/supplier-price-updates-view";
 import { readProductPages, supplierBusinessDate, supplierPriceListLifecycleCounts } from "@/lib/products/supplier-price-repository";
 import { createClient } from "@/lib/supabase/server";
+import { PriceListJsonPanel, type PriceListJsonFileRow } from "@/components/products/price-list-json-panel";
 
 export const dynamic = "force-dynamic";
 type PriceUpdatesSearchParams = { q?: string | string[]; state?: string | string[]; status?: string | string[]; method?: string | string[] };
@@ -89,6 +90,8 @@ async function PriceUpdatesContent({ searchParams, auth }: PriceUpdatesPageProps
         {canReview ? <Link href="/products/price-updates/supplier-sources?tab=import" className="inline-flex h-10 items-center justify-center rounded-md bg-emerald-900 px-4 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800">Import new price list</Link> : null}
       </div>
 
+      <PriceListJsonPanel brands={brandList} files={await loadPriceListJsonFiles(supabase, brandList)} canManage={canManageManual} />
+
       <Suspense fallback={
         // Pending: every Brand matching the search, without a status; the chips and filters appear once the data arrives.
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" aria-label="Brands" aria-busy="true">
@@ -105,6 +108,15 @@ async function PriceUpdatesContent({ searchParams, auth }: PriceUpdatesPageProps
       </Suspense>
     </div>
   );
+}
+
+/** Uploaded PDF Extractor JSON files, newest first. A missing table (before its SQL runs) just shows none. */
+async function loadPriceListJsonFiles(supabase: Awaited<ReturnType<typeof createClient>>, brands: Brand[]): Promise<PriceListJsonFileRow[]> {
+  const { data, error } = await supabase.from("price_list_json_files").select("id,brand_id,title,list_date,record_count,status,created_at").order("created_at", { ascending: false }).limit(50)
+    .returns<Array<{ id: string; brand_id: string; title: string; list_date: string | null; record_count: number; status: string; created_at: string }>>();
+  if (error || !data) return [];
+  const names = new Map(brands.map((brand) => [brand.id, brand.name]));
+  return data.map((row) => ({ id: row.id, brandName: names.get(row.brand_id) ?? "", title: row.title, listDate: row.list_date, recordCount: row.record_count, status: row.status, createdAt: row.created_at }));
 }
 
 type PriceUpdatesResult = { failedBrands: Set<string>; summaries: PriceUpdatesBrandSummary[]; totals: ReturnType<typeof summarizePriceUpdates> };
