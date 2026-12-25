@@ -6,6 +6,8 @@ import type { AppRole } from "../supabase/types";
 import { getProductTemplate, listBrands, listProductCategories, searchProductTemplates, setupGuide, EXTRACTION_FOCUSES, PLANNING_FOCUSES } from "./products";
 import { checkProductJson } from "./product-json";
 import { discardDraft, getProductDraft, listMyDrafts, saveProductDraft } from "./drafts";
+import { attachDraftImage, getDraftImageUploadLinks } from "./draft-images";
+import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
 
@@ -31,7 +33,7 @@ const TOOLS: Tool[] = [
     description: "Use first. Returns the signed-in staff member's name, role and the tools that role may use.",
     input: z.object({}),
     allowed: everyone,
-    run: (_client, _args, user) => ({ name: user.name, role: user.role, tools: toolsForRole(user.role).map((tool) => tool.name), access: "read-only, except saving and discarding your own drafts for a person to review" }),
+    run: (_client, _args, user) => ({ name: user.name, role: user.role, tools: toolsForRole(user.role).map((tool) => tool.name), access: "read-only, except saving and discarding your own drafts, and adding product photos to them, for a person to review" }),
   },
   {
     name: "list_brands",
@@ -77,7 +79,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_product_draft",
-    description: "Use when product JSON passes check_product_json and the person wants it in the app. Runs the same checks again and, only if they pass, saves it as a draft owned by the signed-in person. Returns open_link: give it to them; it opens Smart Setup with the JSON pasted in, and they review, apply and press Save Template. Nothing reaches the Product Library until they save. Give draft_id to replace one of your pending drafts instead of making a new one.",
+    description: "Use when product JSON passes check_product_json and the person wants it in the app. Runs the same checks again and, only if they pass, saves it as a draft owned by the signed-in person. Returns open_link: give it to them once any cropped product photos are added (get_draft_image_upload_links); it opens Smart Setup with the draft already checked, images in place and applied when nothing blocks it, and they press Add template. Nothing reaches the Product Library until they save. Give draft_id to replace one of your pending drafts instead of making a new one.",
     input: z.object({
       json: z.string().describe("The final product JSON, exactly as it should be imported, with no text around it."),
       title: z.string().max(200).optional().describe("A short name for the draft. Defaults to the template name in the JSON."),
@@ -134,10 +136,36 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_product_draft",
-    description: "Use to read back one of your drafts, including its JSON and any image hints, for example to fix it and save it again with draft_id (save_product_draft or save_price_update_draft, by its kind).",
+    description: "Use to read back one of your drafts, including its JSON, any image hints and which rows already have uploaded images, for example to fix it and save it again with draft_id (save_product_draft or save_price_update_draft, by its kind).",
     input: z.object({ draft_id: id }),
     allowed: canManageProductLibrary,
-    run: getProductDraft,
+    run: (client, args, user) => getProductDraft(client, args, user.id),
+  },
+  {
+    name: "get_draft_image_upload_links",
+    description: "Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Returns one upload link per row id of the draft; PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
+    input: z.object({
+      draft_id: id,
+      images: z.array(z.object({
+        row_id: z.string().describe("The id of the row or option item in the draft's JSON that the photo belongs to."),
+        content_type: z.enum(MCP_DRAFT_IMAGE_TYPES).describe("The file's type."),
+      })).min(1).max(100),
+    }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: (client, args, user) => getDraftImageUploadLinks(client, args, user.id),
+  },
+  {
+    name: "attach_draft_image",
+    description: "Fallback when your code environment can't reach the upload links: adds one cropped product photo to a pending product draft as base64 (WebP, PNG or JPEG, max 3 MB; keep it small, about 800 px on the long side, since the data goes through the chat). Same private, draft-only folder as get_draft_image_upload_links.",
+    input: z.object({
+      draft_id: id,
+      row_id: z.string().describe("The id of the row or option item in the draft's JSON."),
+      image_base64: z.string().max(4_500_000).describe("The image file as base64, with or without a data: prefix."),
+    }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: (client, args, user) => attachDraftImage(client, args, user.id),
   },
   {
     name: "discard_draft",

@@ -108,7 +108,7 @@ import { SMART_OPTION_RELATIONSHIP_LABELS, SMART_OPTION_SECTION_LABELS, describe
 import { describeSmartSetupApplyError, previewSmartSetupApply, runGuardedSmartSetupApply, type SmartSetupApplyProblem } from "@/lib/products/smart-setup-apply-preview";
 import { SmartSetupErrorBoundary } from "@/components/products/smart-setup-error-boundary";
 import { revealSmartSetupGroup, smartRouteElementId, smartSetupBlockingIssues } from "@/lib/products/smart-product-review-issues";
-import { editSourceCropTargets } from "@/lib/products/source-qa-crop";
+import { editSourceCropTargets, sourceCropTargets } from "@/lib/products/source-qa-crop";
 import type { SourceImageHint } from "@/lib/products/source-image-hints";
 import { matrixImageScope, modularImageScope, optionImageScope, UNGROUPED_BASE_MODEL_IMAGE_SCOPE, WORKSTATION_IMAGE_SCOPE } from "@/lib/products/review-paste-rows";
 import { canonicalSubgroupsForSmartSetupApply, disposeStagedReviewedRowImages, pendingRowImagesForSmartSetupApply, pendingSubgroupImagesForSmartSetupApply, reviewedRowImageKey, reviewedSubgroupImageKey, updateStagedReviewedRowImage, type PendingProductTemplateRowImage, type PendingProductTemplateSubgroupImage, type SmartAppliedPricingSubgroups, type SmartReviewedPricingSubgroups, type StagedReviewedRowImage } from "@/lib/products/smart-product-row-images";
@@ -1084,7 +1084,7 @@ export function SmartProductJsonImport(props: Parameters<typeof SmartProductJson
   return <SmartSetupErrorBoundary><SmartProductJsonImportInner {...props} /></SmartSetupErrorBoundary>;
 }
 
-function SmartProductJsonImportInner({ selectedBrandId = "", brands = [], savedBrandId, onBrandChange, buttonLabel = "* Import from AI JSON", mode = "import", templateId, templateName, focus = null, loadInitialWorkspace, onApplyManufacturerFields, onApplyManufacturerPrices, priceHistoryBrandId, onRequestApply, restoreAppliedJson, saveFeedback, subCategoryContext, initialRawJson, initialPricesOnlyJson, imageHints }: { restoreAppliedJson?: boolean; /** Where Claude saw each row's photo in the price list; offered as a one-step crop in PDF Crop. */ imageHints?: SourceImageHint[]; /** Opens Prices Only once on first render with these new prices already pasted (a price draft Claude saved). Review and Apply stay with the person. */ initialPricesOnlyJson?: string; /** Opens the importer once on first render with this JSON already pasted (a draft Claude saved). Still goes through Validate JSON and review as usual. */ initialRawJson?: string; /** Used to check sub category names in the file against the form's selected main category (warning only). */ subCategoryContext?: SubCategoryImportContext; /** Edit-existing only: the form's report of the running Save Changes (the form does the saving). */ saveFeedback?: SmartSetupSaveFeedback; /** Brand of the Product Template being set up; enables the read-only Supplier Price Verification. */ selectedBrandId?: string; /** Brand options of the template editor; enables the Manufacturer / Brand selector. */ brands?: Array<{ id: string; name: string }>; /** Brand already saved on the template being edited; changing away from it needs confirmation. */ savedBrandId?: string | null; /** Receives the chosen brand only when Apply succeeds. */ onBrandChange?: (brandId: string) => void; buttonLabel?: string; mode?: "import" | "edit_existing"; /** Edit-existing only: loads the template's saved row pictures for read-only display. */ templateId?: string; templateName?: string | null; /** The extraction/planning focus the pasted JSON was generated for, when already known by the caller (for example "accessories"). Purely a UI-presentation hint; omitted/null preserves current behavior. */ focus?: ExtractionPromptFocus | null; loadInitialWorkspace?: () => SmartSetupWorkspace | null; onApplyManufacturerFields?: (patches: ManufacturerFieldPatch[], actions: ManufacturerItemAction[]) => { ok: true } | { ok: false; message: string }; priceHistoryBrandId?: string; onApplyManufacturerPrices?: (patches: ManufacturerPriceDifference[], checkRelease: string | null) => { ok: true } | { ok: false; message: string }; onRequestApply?: (draft: ProductTemplateDraft, routingPlan: SmartSetupReviewRoutingPlan, confirmed?: boolean, pendingImages?: PendingProductTemplateRowImage[], subgroupAssignments?: SmartAppliedPricingSubgroups[], pendingSubgroupImages?: PendingProductTemplateSubgroupImage[], sourcePdfMeta?: SmartSetupSourcePdfMeta) => true | "pending" | SmartSetupPricingSection[] }) {
+function SmartProductJsonImportInner({ selectedBrandId = "", brands = [], savedBrandId, onBrandChange, buttonLabel = "* Import from AI JSON", mode = "import", templateId, templateName, focus = null, loadInitialWorkspace, onApplyManufacturerFields, onApplyManufacturerPrices, priceHistoryBrandId, onRequestApply, restoreAppliedJson, saveFeedback, subCategoryContext, initialRawJson, initialPricesOnlyJson, imageHints, draftImages }: { /** Photos Claude cropped and uploaded for this draft (short-lived private links), placed on their rows after the automatic check. */ draftImages?: Array<{ rowId: string; url: string }>; restoreAppliedJson?: boolean; /** Where Claude saw each row's photo in the price list; offered as a one-step crop in PDF Crop. */ imageHints?: SourceImageHint[]; /** Opens Prices Only once on first render with these new prices already pasted (a price draft Claude saved). Review and Apply stay with the person. */ initialPricesOnlyJson?: string; /** Opens the importer once on first render with this JSON already pasted (a draft Claude saved), checks it right away, and applies it to the form when nothing blocks it. */ initialRawJson?: string; /** Used to check sub category names in the file against the form's selected main category (warning only). */ subCategoryContext?: SubCategoryImportContext; /** Edit-existing only: the form's report of the running Save Changes (the form does the saving). */ saveFeedback?: SmartSetupSaveFeedback; /** Brand of the Product Template being set up; enables the read-only Supplier Price Verification. */ selectedBrandId?: string; /** Brand options of the template editor; enables the Manufacturer / Brand selector. */ brands?: Array<{ id: string; name: string }>; /** Brand already saved on the template being edited; changing away from it needs confirmation. */ savedBrandId?: string | null; /** Receives the chosen brand only when Apply succeeds. */ onBrandChange?: (brandId: string) => void; buttonLabel?: string; mode?: "import" | "edit_existing"; /** Edit-existing only: loads the template's saved row pictures for read-only display. */ templateId?: string; templateName?: string | null; /** The extraction/planning focus the pasted JSON was generated for, when already known by the caller (for example "accessories"). Purely a UI-presentation hint; omitted/null preserves current behavior. */ focus?: ExtractionPromptFocus | null; loadInitialWorkspace?: () => SmartSetupWorkspace | null; onApplyManufacturerFields?: (patches: ManufacturerFieldPatch[], actions: ManufacturerItemAction[]) => { ok: true } | { ok: false; message: string }; priceHistoryBrandId?: string; onApplyManufacturerPrices?: (patches: ManufacturerPriceDifference[], checkRelease: string | null) => { ok: true } | { ok: false; message: string }; onRequestApply?: (draft: ProductTemplateDraft, routingPlan: SmartSetupReviewRoutingPlan, confirmed?: boolean, pendingImages?: PendingProductTemplateRowImage[], subgroupAssignments?: SmartAppliedPricingSubgroups[], pendingSubgroupImages?: PendingProductTemplateSubgroupImage[], sourcePdfMeta?: SmartSetupSourcePdfMeta) => true | "pending" | SmartSetupPricingSection[] }) {
   const [open, setOpen] = useState(false);
   const [editCropReady, setEditCropReady] = useState(false);
   const [pendingBrandId, setPendingBrandId] = useState<string | null>(null);
@@ -1229,6 +1229,45 @@ function SmartProductJsonImportInner({ selectedBrandId = "", brands = [], savedB
   const addMoreTargetLabel = addMoreTargetRoute ? (addMoreTargetSubgroup ? `${addMoreTargetRoute.groupName} - ${addMoreTargetSubgroup.subgroup_name}` : addMoreTargetRoute.groupName) : undefined;
   const overrideCurrency = (currency: ProductTemplateDraftCurrency) => { if (!reviewedDraft) return; setReviewedDraft(applySmartProductReviewCurrencyOverride(reviewedDraft, currency)); setReviewIsDirty(true); setConflicts([]); };
 
+  // A draft Claude saved: check it as soon as it is pasted, place Claude's photos on their rows, then apply it to the
+  // form once if nothing blocks it. The person still reviews the form and presses Add template; nothing is saved here.
+  const draftAuto = useRef<{ validated: boolean; imagesPlaced: boolean; applied: boolean }>({ validated: false, imagesPlaced: false, applied: false });
+  const [draftImagesState, setDraftImagesState] = useState<{ done: boolean; placed: number; failed: number }>({ done: false, placed: 0, failed: 0 });
+  useEffect(() => {
+    if (draftAuto.current.validated || !initialRawJson || !open || rawJson !== initialRawJson) return;
+    draftAuto.current.validated = true;
+    validate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialRawJson, open, rawJson]);
+  useEffect(() => {
+    if (!draftAuto.current.validated || draftAuto.current.imagesPlaced || !reviewedDraft) return;
+    draftAuto.current.imagesPlaced = true;
+    const wanted = draftImages ?? [];
+    if (!wanted.length) { setDraftImagesState({ done: true, placed: 0, failed: 0 }); return; }
+    const targets = sourceCropTargets(reviewedDraft, reviewedSubgroups);
+    void Promise.all(wanted.map(async (image) => {
+      const target = targets.find((item) => item.rowId === image.rowId);
+      if (!target) return false;
+      try {
+        const response = await fetch(image.url);
+        if (!response.ok) return false;
+        const blob = await response.blob();
+        const extension = blob.type === "image/png" ? "png" : blob.type === "image/jpeg" ? "jpg" : "webp";
+        const file = new File([blob], `claude-${target.rowId}.${extension}`, { type: blob.type || "image/webp" });
+        changeStagedImage(target.sourceKey, target.rowId, { file, previewUrl: URL.createObjectURL(file), sourceKey: target.sourceKey, sourceRowId: target.rowId });
+        return true;
+      } catch {
+        return false;
+      }
+    })).then((results) => setDraftImagesState({ done: true, placed: results.filter(Boolean).length, failed: results.filter((ok) => !ok).length }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewedDraft, reviewedSubgroups, draftImages]);
+  useEffect(() => {
+    if (draftAuto.current.applied || !draftAuto.current.imagesPlaced || !draftImagesState.done || !reviewedDraft || !routingPlan || blockingIssues.length || applyProblem) return;
+    draftAuto.current.applied = true;
+    pressApply();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftImagesState.done, reviewedDraft, routingPlan, blockingIssues.length]);
   const editMode = mode === "edit_existing";
   const [savedRowPictures, setSavedRowPictures] = useState<Record<string, ProductTemplateRowReferencePreview>>({});
   useEffect(() => {

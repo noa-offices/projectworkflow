@@ -3,6 +3,7 @@ import { MAX_ROWS, trim } from "./format";
 import { checkProductJson } from "./product-json";
 import { priceDraftLink } from "./prices";
 import { parseSourceImageHints } from "../products/source-image-hints";
+import { listDraftImages } from "./draft-images";
 
 /** Drafts are saved through two database functions only; every other connector request stays read-only. */
 const DRAFT_PAGE = "https://erp.noaoffices.com/products/manage?addTemplate=1&mcpDraft=";
@@ -61,7 +62,7 @@ export async function saveProductDraft(
     open_link: draftLink(data),
     image_hints_saved: hints.length,
     image_hints_dropped: (args.image_hints?.length ?? 0) - hints.length,
-    next_step: "Give the person open_link. It opens Smart Setup with this draft pasted in; they review it, apply it and press Save Template. Nothing is in the Product Library until they save.",
+    next_step: "If you cropped the product photos, add them now with get_draft_image_upload_links (or attach_draft_image), one per row id. Then give the person open_link. It opens Smart Setup with the draft already checked, the images in place and applied to the form when nothing blocks it; they look it over and press Add template. Nothing is in the Product Library until they save.",
     warnings_total: report.warnings_total,
     warnings: report.warnings,
     summary: report.summary,
@@ -114,7 +115,7 @@ export async function listMyDrafts(client: SupabaseClient, args: { status?: "pen
   };
 }
 
-export async function getProductDraft(client: SupabaseClient, args: { draft_id: string }) {
+export async function getProductDraft(client: SupabaseClient, args: { draft_id: string }, userId?: string) {
   const { data, error } = await client.from("mcp_drafts")
     .select("id,kind,title,status,brand_id,focus,target_record_id,payload,check_report,applied_record_id,created_at,updated_at")
     .eq("id", args.draft_id).maybeSingle();
@@ -125,7 +126,8 @@ export async function getProductDraft(client: SupabaseClient, args: { draft_id: 
   if (!data) throw new Error("Draft not found, or it is not yours.");
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
   const json = data.kind === "product_template" ? productJson : data.payload;
-  return { ...data, json: JSON.stringify(json), image_hints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [], payload: undefined, open_link: openLink(data) };
+  const images = data.kind === "product_template" && userId ? await listDraftImages(client, userId, data.id) : [];
+  return { ...data, json: JSON.stringify(json), image_hints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [], images, payload: undefined, open_link: openLink(data) };
 }
 
 export async function discardDraft(client: SupabaseClient, args: { draft_id: string }) {
