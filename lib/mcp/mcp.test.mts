@@ -90,6 +90,11 @@ test("production refuses a browser session token; local development accepts it",
   assert.equal((await handleMcpRequest(rpc("tools/list", {}, BROWSER), deps("system_owner", { requireClientId: false }))).status, 200);
 });
 
+test("a signed-in GET is answered at once with 405, not held open", async () => {
+  const response = await handleMcpRequest(new Request("http://localhost/api/mcp", { method: "GET", headers: { authorization: `Bearer ${CONNECTOR}`, accept: "text/event-stream" } }), deps());
+  assert.equal(response.status, 405);
+});
+
 test("an inactive account is refused", async () => {
   for (const status of ["disabled", "pending"]) {
     assert.equal((await handleMcpRequest(rpc("tools/list"), deps("system_owner", { status }))).status, 403);

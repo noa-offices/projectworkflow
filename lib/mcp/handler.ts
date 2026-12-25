@@ -36,5 +36,8 @@ export async function handleMcpRequest(request: Request, deps: McpDeps): Promise
   if (profile?.account_status !== "active") return refuse(403, "This ProjectWorkflow account is not active.");
 
   const user: McpUser = { id: data.user.id, name: profile.full_name ?? profile.email ?? "User", role: profile.role };
+  // Stateless server: there is no server-to-client stream to listen on. Without this, a GET held the
+  // function open until Vercel's 300-second limit. The MCP spec allows 405 here.
+  if (request.method === "GET") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST, DELETE" } });
   return createMcpHandler(() => buildMcpServer(client, user)).fetch(request);
 }
