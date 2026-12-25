@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import {
+  BookOpen,
   Building2,
   BarChart3,
   BadgeDollarSign,
@@ -121,6 +122,14 @@ export default async function SettingsPage() {
             description="Set the default notes used in quotation documents and exports."
             badge={canManageCompany ? "Editable" : "Read only"}
           />
+          {canManagePeople ? (
+            <SettingsItem
+              href="/settings/quotation-guide"
+              icon={BookOpen}
+              title="Quotation Guide for Claude"
+              description="Upload the guide Claude follows when it makes quotations through the connector."
+            />
+          ) : null}
           {canManageClientBrandNames(profile?.role) ? (
             <SettingsItem
               href="/settings/client-brands"

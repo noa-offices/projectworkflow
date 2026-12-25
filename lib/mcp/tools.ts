@@ -13,6 +13,7 @@ import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
+import { getQuotationGuide } from "./quotation-guide";
 
 export type McpUser = { id: string; name: string; role: AppRole | null };
 
@@ -267,6 +268,13 @@ const TOOLS: Tool[] = [
     input: z.object({ quotation_id: id.optional(), quotation_no: z.string().optional() }),
     allowed: canUseQuotations,
     run: getQuotationSummary,
+  },
+  {
+    name: "get_quotation_guide",
+    description: "Use FIRST whenever the person asks for a quotation, a BOQ answer, a proposal or a product list for a project, or asks how NOA writes quotes. Returns NOA's quotation guide: structure, grouping by room or floor, how to word each item, which products go together and how many, project types, options (Rate only), terms templates, common mistakes and a step-by-step checklist. Patterns only: every price, code and size still comes from ProjectWorkflow. Give section (1-10) to read one part again.",
+    input: z.object({ section: z.number().int().min(1).max(30).optional() }),
+    allowed: canUseQuotations,
+    run: getQuotationGuide,
   },
   {
     name: "get_project_payment_status",
