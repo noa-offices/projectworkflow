@@ -4,12 +4,13 @@ import { checkProductJson } from "./product-json";
 import { priceDraftLink } from "./prices";
 import { parseSourceImageHints } from "../products/source-image-hints";
 import { listDraftImages } from "./draft-images";
+import { brandPriceCheckLink } from "./brand-price-check";
 
 /** Drafts are saved through two database functions only; every other connector request stays read-only. */
 const DRAFT_PAGE = "https://erp.noaoffices.com/products/manage?addTemplate=1&mcpDraft=";
 const MAX_JSON_CHARS = 1_500_000;
 
-export type DraftKind = "product_template" | "template_price_update";
+export type DraftKind = "product_template" | "template_price_update" | "brand_price_check";
 
 function failed(what: string, error: { message?: string; code?: string } | null): never {
   console.error("[mcp] draft write failed", { what, code: error?.code });
@@ -79,8 +80,9 @@ function templateNameOf(payload: unknown): string | null {
 
 type DraftRow = { id: string; kind: string; title: string; status: string; brand_id: string | null; focus: string | null; target_record_id: string | null; applied_record_id: string | null; created_at: string; updated_at: string };
 
-function openLink(row: { id: string; kind: string; status: string; target_record_id?: string | null }): string | null {
+function openLink(row: { id: string; kind: string; status: string; target_record_id?: string | null; brand_id?: string | null }): string | null {
   if (row.status !== "pending") return null;
+  if (row.kind === "brand_price_check") return row.brand_id ? brandPriceCheckLink(row.brand_id, row.id) : null;
   if (row.kind === "template_price_update") return row.target_record_id ? priceDraftLink(row.target_record_id, row.id) : null;
   return draftLink(row.id);
 }

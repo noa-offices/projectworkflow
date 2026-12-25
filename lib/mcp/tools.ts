@@ -7,6 +7,7 @@ import { getProductTemplate, listBrands, listProductCategories, searchProductTem
 import { checkProductJson } from "./product-json";
 import { discardDraft, getProductDraft, listMyDrafts, saveProductDraft } from "./drafts";
 import { attachDraftImage, getDraftImageUploadLinks } from "./draft-images";
+import { getBrandPriceLines, saveBrandPriceCheckDraft } from "./brand-price-check";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
@@ -128,8 +129,33 @@ const TOOLS: Tool[] = [
     run: savePriceUpdateDraft,
   },
   {
+    name: "get_brand_price_lines",
+    description: "Use to check a whole brand against a new supplier price list (brands with manual price check, like those checked by hand on the Supplier Sources page). Returns every product's current price lines (row, size, grade column, price, currency, line_key), 25 products at a time; set only_due to skip products already checked for the latest price list. Read all pages, compare with the price list the person gives you, then call save_brand_price_check_draft once.",
+    input: z.object({ brand_id: id, search: z.string().optional(), only_due: z.boolean().optional(), offset }),
+    allowed: canUseMcpPriceTools,
+    run: getBrandPriceLines,
+  },
+  {
+    name: "save_brand_price_check_draft",
+    description: "Use after comparing a brand's price lines (get_brand_price_lines) with the supplier price list. Give every checked product: result matches (every price equal), changed (each changed line_key with its new_price from the price list) or not_found (with a short note). The app checks everything against the live prices and saves ONE draft owned by the signed-in person; returns open_link. On that page the person reviews the summary and presses one button to save the changed prices and mark the products checked. Nothing changes before that. Give draft_id to replace one of your pending price check drafts.",
+    input: z.object({
+      brand_id: id,
+      products: z.array(z.object({
+        template_id: id,
+        result: z.enum(["matches", "changed", "not_found"]),
+        changes: z.array(z.object({ line_key: z.string(), new_price: z.number().min(0) })).max(500).optional().describe("Only for changed: each line whose price differs, with the price list's new price."),
+        note: z.string().max(300).optional(),
+      })).min(1).max(500),
+      title: z.string().max(200).optional(),
+      draft_id: id.optional(),
+    }),
+    allowed: canUseMcpPriceTools,
+    writes: true,
+    run: saveBrandPriceCheckDraft,
+  },
+  {
     name: "list_my_drafts",
-    description: "Use to see the drafts the signed-in person saved through Claude (new products and price updates): pending, applied (saved by the person) or discarded. 25 at a time.",
+    description: "Use to see the drafts the signed-in person saved through Claude (new products, price updates and brand price checks): pending, applied (saved by the person) or discarded. 25 at a time.",
     input: z.object({ status: z.enum(["pending", "applied", "discarded"]).optional(), offset }),
     allowed: canManageProductLibrary,
     run: (client, args, user) => listMyDrafts(client, args, user.id),

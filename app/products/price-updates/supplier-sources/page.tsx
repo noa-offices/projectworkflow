@@ -25,6 +25,8 @@ import { createClient } from "@/lib/supabase/server";
 import { loadManualPriceState } from "@/lib/products/manual-price-check";
 import { loadManualBrandScreenData } from "@/components/products/manual-brand-price-updates-data";
 import { ManualBrandPriceUpdates } from "@/components/products/manual-brand-price-updates";
+import { BrandPriceCheckReview } from "@/components/products/brand-price-check-review";
+import { parseBrandPriceCheckPayload } from "@/lib/products/brand-price-check-draft";
 import { MANUAL_PRODUCT_LIMIT } from "@/lib/products/manual-brand-products";
 import { SUPPLIER_BULK_LIMIT, canManageSupplierCapacity, familySections, supplierBrandMatches, supplierCoverageOverview, supplierFamilyCoverageSetup, supplierPriceListCards, supplierPreviousSources, supplierFamilyOverview, supplierFamilyRows, supplierFamilyUnchangedMatchKeys, supplierMatchProvenance, supplierRows, supplierSourceCoverageSuggestion, type FamilyOverview, type FamilyRow, type FamilySection, type SupplierCoverageOverview, type SupplierFamilyCoverageRow, type SupplierPreviousSource } from "@/lib/products/supplier-price-repository";
 import type { DimensionRule, PriceMatch, ReviewBatch, SourceVersion, SupplierCoverageSuggestionRow, SupplierProfile } from "@/lib/products/supplier-price-contracts";
@@ -39,6 +41,16 @@ const badge = "inline-flex rounded-full border px-2 py-0.5 text-xs font-medium";
 /** Compact coverage summary: healthy coverage stays one line; uncovered or conflicting Families are called out. */
 const familyCoverageSummary = (coverage: SupplierCoverageOverview) => { const families = coverage.definitions.filter((item) => item.isActive).reduce((total, item) => total + item.families.length, 0); return `${families} ${families === 1 ? "Family" : "Families"} · ${families} covered · ${coverage.uncovered.length} uncovered · ${coverage.conflicts.length} ${coverage.conflicts.length === 1 ? "conflict" : "conflicts"}`; };
 
+/** A pending brand price check Claude saved through the connector, for this brand only. */
+async function loadBrandPriceCheckDraft(client: Awaited<ReturnType<typeof createClient>>, draftId: string, brandId: string) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(draftId)) return null;
+  const { data, error } = await client.from("mcp_drafts").select("id,title,kind,status,brand_id,payload").eq("id", draftId).maybeSingle<{ id: string; title: string; kind: string; status: string; brand_id: string | null; payload: unknown }>();
+  if (error || !data || data.kind !== "brand_price_check" || data.status !== "pending" || data.brand_id !== brandId) return null;
+  const payload = parseBrandPriceCheckPayload(data.payload);
+  if (!payload || payload.brandId !== brandId) return null;
+  return { id: data.id, title: data.title, releaseEffectiveFrom: payload.releaseEffectiveFrom, products: payload.products.map(({ templateId, name, result, changes, note }) => ({ templateId, name, result, changes, note })) };
+}
+
 export default async function SupplierSourcesPage({ searchParams }: { searchParams?: Promise<Params> }) {
   const { profile, user, displayName } = await requireBrandPriceReviewer();
   const client = await createClient(); const params = await searchParams ?? {};
@@ -50,6 +62,7 @@ export default async function SupplierSourcesPage({ searchParams }: { searchPara
   const announcementPanel = brand ? <div className="rounded-lg border border-zinc-200 bg-white p-3 shadow-sm empty:hidden"><BrandPriceAnnouncementPanel brandId={brand.id} brandName={brand.name} announcement={announcement} canManage={canApproveBrandPrices(profile?.role, profile?.account_status)} today={supplierBusinessDate()} /></div> : null;
   if (brand && manualBrandState) {
     const manualData = await loadManualBrandScreenData(client, brand.id, manualBrandState);
+    const priceCheckDraft = await loadBrandPriceCheckDraft(client, text(params.mcpDraft), brand.id);
     return <ErpAppShell title="Manual price check" description="Check this Brand's products by hand when a new price list is released." role={profile?.role ?? null} userDisplayName={displayName} userEmail={user.email} userAvatarUrl={profile?.avatar_url ?? null} userRole={profile?.role ?? null}>
       <div className="space-y-4 text-sm">
         <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
@@ -58,6 +71,7 @@ export default async function SupplierSourcesPage({ searchParams }: { searchPara
           <form className="flex flex-wrap items-end gap-2"><label className="grid gap-1 text-xs font-semibold text-zinc-700">Brand <select name="brand" defaultValue={brand.id} className="h-9 min-w-48 rounded-md border border-zinc-200 bg-white px-3 text-sm font-normal outline-none transition focus:border-emerald-800 focus:ring-2 focus:ring-emerald-900/10">{brands.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button className="inline-flex h-9 items-center rounded-md border border-zinc-200 bg-white px-4 text-sm font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-50">Open Brand</button></form>
         </div>
         {announcementPanel}
+        {priceCheckDraft ? <BrandPriceCheckReview draftId={priceCheckDraft.id} title={priceCheckDraft.title} releaseEffectiveFrom={priceCheckDraft.releaseEffectiveFrom} products={priceCheckDraft.products} canManage={canApproveBrandPrices(profile?.role, profile?.account_status)} /> : null}
         <ManualBrandPriceUpdates brandId={brand.id} brandName={brand.name} initialRows={manualData.rows} releases={manualData.releases} latest={manualData.latest} canManage={canApproveBrandPrices(profile?.role, profile?.account_status)} today={manualData.today} truncated={manualData.truncated} limit={MANUAL_PRODUCT_LIMIT} />
       </div>
     </ErpAppShell>;
