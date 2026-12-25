@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_ROWS, trim } from "./format";
 import { checkProductJson } from "./product-json";
 import { priceDraftLink } from "./prices";
+import { parseSourceImageHints } from "../products/source-image-hints";
 
 /** Drafts are saved through two database functions only; every other connector request stays read-only. */
 const DRAFT_PAGE = "https://erp.noaoffices.com/products/manage?addTemplate=1&mcpDraft=";
@@ -22,7 +23,7 @@ export function draftLink(id: string): string {
 
 export async function saveProductDraft(
   client: SupabaseClient,
-  args: { json: string; title?: string; brand_id?: string; category_id?: string; focus?: string; draft_id?: string },
+  args: { json: string; title?: string; brand_id?: string; category_id?: string; focus?: string; draft_id?: string; image_hints?: unknown[] },
 ) {
   if (args.json.length > MAX_JSON_CHARS) throw new Error("The JSON is too large to save as one draft. Split the product into smaller drafts.");
   const report = await checkProductJson(client, { json: args.json, brand_id: args.brand_id, category_id: args.category_id });
@@ -38,6 +39,8 @@ export async function saveProductDraft(
   } catch {
     return { saved: false as const, reason: "Send the final JSON exactly as it should be imported, with no text around it." };
   }
+  const hints = parseSourceImageHints(args.image_hints);
+  if (hints.length && payload && typeof payload === "object" && !Array.isArray(payload)) payload = { ...(payload as Record<string, unknown>), imageHints: hints };
   const draftTitle = (trim(args.title?.trim() || templateNameOf(payload) || "Product draft", 200) ?? "Product draft").slice(0, 200);
 
   const { data, error } = await client.rpc("mcp_save_draft", {
@@ -56,6 +59,8 @@ export async function saveProductDraft(
     draft_id: data,
     title: draftTitle,
     open_link: draftLink(data),
+    image_hints_saved: hints.length,
+    image_hints_dropped: (args.image_hints?.length ?? 0) - hints.length,
     next_step: "Give the person open_link. It opens Smart Setup with this draft pasted in; they review it, apply it and press Save Template. Nothing is in the Product Library until they save.",
     warnings_total: report.warnings_total,
     warnings: report.warnings,
@@ -118,7 +123,9 @@ export async function getProductDraft(client: SupabaseClient, args: { draft_id: 
     throw new Error("Could not read the draft.");
   }
   if (!data) throw new Error("Draft not found, or it is not yours.");
-  return { ...data, json: JSON.stringify(data.payload), payload: undefined, open_link: openLink(data) };
+  const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
+  const json = data.kind === "product_template" ? productJson : data.payload;
+  return { ...data, json: JSON.stringify(json), image_hints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [], payload: undefined, open_link: openLink(data) };
 }
 
 export async function discardDraft(client: SupabaseClient, args: { draft_id: string }) {

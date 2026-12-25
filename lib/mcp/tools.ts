@@ -85,6 +85,12 @@ const TOOLS: Tool[] = [
       category_id: id.optional(),
       focus: z.string().max(60).optional().describe("The setup guide focus the JSON was written for."),
       draft_id: id.optional(),
+      image_hints: z.array(z.object({
+        rowId: z.string().describe("The id of the row or option item in the JSON that the photo belongs to."),
+        page: z.number().int().min(1).describe("Page number in the price list PDF, counting the first page as 1."),
+        box: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), width: z.number().min(0).max(1), height: z.number().min(0).max(1) })
+          .describe("Where the photo is, as fractions of the page width and height from the top-left corner."),
+      })).max(300).optional().describe("Optional. Where each product photo is in the price list PDF. When the person opens the draft and chooses the same PDF, Smart Setup crops all of them in one step; they can redo any image."),
     }),
     allowed: canManageProductLibrary,
     writes: true,
@@ -128,7 +134,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_product_draft",
-    description: "Use to read back one of your drafts, including its JSON, for example to fix it and save it again with draft_id (save_product_draft or save_price_update_draft, by its kind).",
+    description: "Use to read back one of your drafts, including its JSON and any image hints, for example to fix it and save it again with draft_id (save_product_draft or save_price_update_draft, by its kind).",
     input: z.object({ draft_id: id }),
     allowed: canManageProductLibrary,
     run: getProductDraft,

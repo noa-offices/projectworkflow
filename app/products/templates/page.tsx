@@ -47,6 +47,7 @@ import { brandAndCategoryLine, oneLineText, templateCodeLine } from "@/lib/produ
 import { TemplateMaterialGroupSelectionPanel } from "@/components/products/template-material-group-selection-panel";
 import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-template-picker";
 import { ProductTemplateForm } from "@/components/products/product-template-form";
+import { parseSourceImageHints } from "@/lib/products/source-image-hints";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
 import {
@@ -550,7 +551,9 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
     .maybeSingle<{ id: string; title: string; brand_id: string | null; payload: unknown; status: string; kind: string; target_record_id?: string | null }>();
   if (error || !data || data.status !== "pending") return null;
   if (data.kind !== "product_template" && data.kind !== "template_price_update") return null;
-  return { id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.payload, null, 2) };
+  // Image hints travel beside the product JSON, never inside what Smart Setup validates.
+  const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
+  return { id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
 }
 
 function stringParam(value: string | string[] | undefined) {

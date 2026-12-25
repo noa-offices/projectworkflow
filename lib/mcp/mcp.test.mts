@@ -244,6 +244,17 @@ test("save_product_draft saves good JSON through the draft function only and ret
   assert.ok(saved.saved && saved.open_link.endsWith("mcpDraft=11111111-2222-4333-8444-555555555555"));
 });
 
+test("save_product_draft keeps valid image hints beside the product JSON and drops broken ones", async () => {
+  const calls: Array<[string, Row]> = [];
+  const client = { ...fakeClient({}), rpc: async (name: string, params: Row) => { calls.push([name, params]); return { data: "33333333-3333-4333-8333-333333333333", error: null }; } };
+  const saved = await saveProductDraft(client as never, { json: goodJson, image_hints: [{ rowId: "r1", page: 2, box: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } }, { rowId: "r2", page: 0, box: { x: 0, y: 0, width: 1, height: 1 } }] });
+  assert.equal(saved.saved, true, JSON.stringify(saved));
+  assert.ok(saved.saved && saved.image_hints_saved === 1 && saved.image_hints_dropped === 1);
+  const payload = calls[0][1].p_payload as Row;
+  assert.deepEqual(payload.imageHints, [{ rowId: "r1", page: 2, box: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } }]);
+  assert.equal((payload.template as Row).templateName, "Test Chair");
+});
+
 test("discard_draft only ever asks for discarded, and passes on the database's refusal plainly", async () => {
   const calls: Array<[string, Row]> = [];
   const ok = { rpc: async (name: string, params: Row) => { calls.push([name, params]); return { data: "d1", error: null }; } };
