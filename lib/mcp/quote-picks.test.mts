@@ -52,7 +52,7 @@ test("the picks link opens the builder when a quotation was chosen", () => {
 });
 
 test("a fabric finish must match the priced grade; non-grade finishes are not checked", async () => {
-  const { gradeKey, gradeMismatch, priceColumnsOf } = await import("./finishes.ts");
+  const { gradeKey, gradeMismatch, priceColumnsOf } = await import("./finishes");
   assert.equal(gradeKey("Grade A"), "a");
   assert.equal(gradeKey("CAT B"), "b");
   assert.equal(gradeKey("SG 2"), "sg2");

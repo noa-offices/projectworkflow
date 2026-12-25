@@ -36,7 +36,7 @@ test("the builder notice says how many were added and what to add by hand", () =
 });
 
 test("picked finishes become the same finish fields the Product Library sends", async () => {
-  const { finishFormFields } = await import("./quote-picks-draft.ts");
+  const { finishFormFields } = await import("./quote-picks-draft");
   const fields = finishFormFields([
     { link_id: "link-1", material_id: "mat-1", material_group_id: "grp-1", brand_name: "COLAN", group_label: "Fabric Finishes", group_sort_order: 0, material_category: "A", code: "02", name: "Fontaine", description: "", image_url: "product-images:brand-materials/x.webp", show_in_specification: true, show_in_quotation: false },
     { link_id: "link-2", material_id: "mat-2", material_group_id: "grp-2", brand_name: "COLAN", group_label: "Metal Finishes", group_sort_order: null, material_category: "", code: "", name: "Black", description: "", image_url: "", show_in_specification: true, show_in_quotation: true },
