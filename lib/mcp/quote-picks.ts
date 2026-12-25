@@ -55,6 +55,51 @@ export function priceColumnId(categoryPricing: unknown, value: string): string {
   return value.trim();
 }
 
+/** Linked product choice inside one quotation line (one instance per link). */
+export type QuotePickLinked = { link_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; accessory_quantities?: Record<string, number> };
+
+export function linkedInstanceId(linkId: string): string {
+  return `${linkId}-default`;
+}
+
+/** The recipe's linked selections, keyed linkId:instanceId like the Product Gallery. */
+export function linkedRecipeSelections(linked: QuotePickLinked[]) {
+  return Object.fromEntries(linked.filter((choice) => Number.isInteger(choice.qty) && choice.qty > 0).map((choice) => [`${choice.link_id}:${linkedInstanceId(choice.link_id)}`, {
+    ...(choice.variant_row_id ? { variant_row_id: choice.variant_row_id } : {}),
+    ...(choice.category_row_id ? { category_id: choice.category_row_id } : {}),
+    ...(choice.price_column ? { fabric_category: choice.price_column } : {}),
+    instance_quantity: choice.qty,
+    accessory_quantities: Object.fromEntries(Object.entries(choice.accessory_quantities ?? {}).filter(([, qty]) => Number.isInteger(qty) && qty > 0)),
+  }]));
+}
+
+/** "yes" when the chosen row's text says a screen is included, "no" when it says none, otherwise "unknown". */
+export function screenIncluded(texts: string[]): "yes" | "no" | "unknown" {
+  const text = texts.join(" \n ");
+  if (/\b(no|without)\s+(desk\s+|fabric\s+)?screens?\b|screens?\s+not\s+included/i.test(text)) return "no";
+  if (/\b(includes?|including|with|complete with)\b[^.]{0,60}\bscreens?\b|\bscreens?\b[^.]{0,20}\bincluded\b/i.test(text)) return "yes";
+  return "unknown";
+}
+
+function rowText(pricing: unknown, rowId: string | undefined): string[] {
+  if (!rowId) return [];
+  for (const group of Array.isArray(pricing) ? pricing : []) {
+    const items = Array.isArray((group as { items?: unknown }).items) ? (group as { items: Array<Record<string, unknown>> }).items : [];
+    const row = items.find((item) => item.id === rowId);
+    if (row) return [row.specification, row.display_name, row.variant_name].filter((value): value is string => typeof value === "string");
+  }
+  return [];
+}
+
+function chosenRowTexts(template: Record<string, unknown>, args: { variant_row_id?: string; category_row_id?: string; workstation_size_id?: string; modular_quantities?: Record<string, number> }): string[] {
+  return [
+    ...rowText(template.variant_pricing, args.variant_row_id),
+    ...rowText(template.category_pricing, args.category_row_id),
+    ...rowText(template.desking_size_pricing, args.workstation_size_id),
+    ...Object.keys(args.modular_quantities ?? {}).flatMap((id) => rowText(template.category_pricing, id)),
+  ];
+}
+
 /** True when the product is priced as a build of parts (starter / intermediate rows in a modular group). */
 export function modularBuild(categoryPricing: unknown): boolean {
   return (Array.isArray(categoryPricing) ? categoryPricing : []).some((group) => (group as { pricing_type?: unknown; is_active?: unknown })?.pricing_type === "modular_group" && (group as { is_active?: unknown }).is_active !== false);
@@ -111,15 +156,26 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
   workstation_size_id?: string;
   accessory_quantities?: Record<string, number>;
   modular_quantities?: Record<string, number>;
+  linked?: QuotePickLinked[];
   gallery_item_id?: string;
 }) {
   let recipe: unknown;
   const [{ data: template }, { data: components }, { data: links }] = await Promise.all([
     client.from("product_templates").select(PRICE_COLUMNS).eq("id", args.template_id).maybeSingle(),
     client.from("product_components").select("id,template_id,option_type,component_group,qty,unit_price,currency,calculation_data,is_default_selected,sort_order").eq("template_id", args.template_id).eq("is_active", true).eq("is_default_selected", true),
-    client.from("product_template_linked_families").select("id,parent_template_id,linked_template_id,is_required,allow_multiple,add_to_parent_price,default_qty").eq("parent_template_id", args.template_id),
+    client.from("product_template_linked_families").select("id,parent_template_id,linked_template_id,is_required,allow_multiple,add_to_parent_price,default_qty").eq("parent_template_id", args.template_id).eq("is_active", true),
   ]);
   if (!template) throw new Error("No active product with that id is visible to you.");
+  const linkRows = (links ?? []) as GalleryPriceLink[];
+  const unknownLink = (args.linked ?? []).find((choice) => !linkRows.some((link) => link.id === choice.link_id));
+  if (unknownLink) return { priced: false, reason: "unknown_linked_product", what_to_do: `link_id ${unknownLink.link_id} is not linked to this product. Use the link_id values from get_product_template's linked_products.` };
+  const childIds = [...new Set(linkRows.filter((link) => (args.linked ?? []).some((choice) => choice.link_id === link.id)).map((link) => link.linked_template_id))];
+  const { data: children } = childIds.length ? await client.from("product_templates").select(PRICE_COLUMNS).in("id", childIds) : { data: [] };
+  const linkedTemplates = new Map(((children ?? []) as unknown as Array<GalleryPriceTemplate & { id: string }>).map((child) => [child.id, child]));
+  const linked = (args.linked ?? []).map((choice) => {
+    const child = linkedTemplates.get(linkRows.find((link) => link.id === choice.link_id)?.linked_template_id ?? "") as { category_pricing?: unknown } | undefined;
+    return choice.price_column && child ? { ...choice, price_column: priceColumnId(child.category_pricing, choice.price_column) } : choice;
+  });
   const column = args.price_column ? priceColumnId(template.category_pricing, args.price_column) : undefined;
   if (args.gallery_item_id) {
     const { data, error } = await client.from("product_gallery_items").select("template_id,recipe").eq("id", args.gallery_item_id).maybeSingle<{ template_id: string; recipe: unknown }>();
@@ -138,10 +194,10 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
         modular_quantities: args.modular_quantities ?? {}, pricing_accessory_quantities: args.accessory_quantities ?? {}, component_accessory_quantities: {},
         skipped_accessory_group_ids: [], required_overrides: {}, component_option_selections: {}, accessory_category_choices: {},
       },
-      finishes: [], selected_image: null, linked: { instances: {}, selections: {} },
+      finishes: [], selected_image: null, linked: { instances: {}, selections: linkedRecipeSelections(linked) },
     };
   }
-  const price = priceRecipe(template as unknown as GalleryPriceTemplate, recipe, { components: (components ?? []) as GalleryPriceComponent[], links: (links ?? []) as GalleryPriceLink[], linkedTemplates: new Map() });
+  const price = priceRecipe(template as unknown as GalleryPriceTemplate, recipe, { components: (components ?? []) as GalleryPriceComponent[], links: linkRows, linkedTemplates });
   if (price.status !== "priced") {
     return {
       priced: false,
@@ -152,8 +208,12 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
     };
   }
   const aed = galleryAed(price.sourceTotals, await loadRates(client));
+  const screen = screenIncluded(chosenRowTexts(template, args));
   return {
     priced: true,
+    screen_included: screen,
+    ...(linked.length ? { linked } : {}),
+    ...(screen !== "yes" && linkRows.length ? { linked_products: "This product has linked products (for example screens and pedestals); see get_product_template's linked_products and pass them in linked." } : {}),
     unit_price: price.sourceTotals.map((line) => `${line.currency} ${line.amount}`).join(" + "),
     unit_price_aed: aed.totalAed ?? null,
     ...(aed.missing.length ? { no_default_rate_for: aed.missing } : {}),
@@ -165,7 +225,7 @@ export function quotePicksLink(draftId: string): string {
   return `https://erp.noaoffices.com/quotations/claude-picks/${draftId}`;
 }
 
-type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; note?: string };
+type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; linked?: QuotePickLinked[]; note?: string };
 
 /** Saves the picks the person agreed to as ONE draft. Every item is priced again first; one that cannot be priced is listed as "add by hand" and the rest are saved. */
 export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string }) {
@@ -189,7 +249,7 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
         if (!name) return { item, problem: `${item.template_id}: not an active product.` };
         const result = await priceQuoteItem(client, { ...item, price_column });
         if (!result.priced || !("unit_price" in result) || typeof result.unit_price !== "string") return { item, skip: { section: section.title.slice(0, 200), name, qty: item.qty, reason: "reason" in result && result.reason === "unresolved_choices" ? "A choice is missing; add it by hand in the builder." : "Could not be priced; add it by hand in the builder.", ...(item.note ? { note: item.note.slice(0, 300) } : {}) } };
-        return { item: { ...item, price_column }, name, result: { unit_price: result.unit_price, unit_price_aed: result.unit_price_aed ?? null } };
+        return { item: { ...item, price_column, ...("linked" in result && Array.isArray(result.linked) ? { linked: result.linked } : {}) }, name, result: { unit_price: result.unit_price, unit_price_aed: result.unit_price_aed ?? null } };
       }));
       for (const entry of priced) {
         if ("problem" in entry) { problems.push(entry.problem as string); continue; }

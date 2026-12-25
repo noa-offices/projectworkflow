@@ -158,5 +158,51 @@ export async function getProductTemplate(client: SupabaseClient, args: { templat
     prices_included: includePrices,
     pricing: Object.fromEntries(sections.map((key) => [key, structureOnly(template[key], args.row_offset ?? 0, 0, includePrices)])),
     material_groups: structureOnly(template.material_suggestions, args.row_offset ?? 0, 0, includePrices),
+    linked_products: await linkedProducts(client, template.id as string, includePrices),
   };
+}
+
+type LinkRow = { id: string; label: string | null; linked_template_id: string; is_required: boolean; allow_multiple: boolean; add_to_parent_price: boolean; default_qty: number | string | null };
+type ChildRow = { id: string; template_name: string; sub_category_id: string | null; variant_pricing: unknown; category_pricing: unknown; accessory_pricing: unknown };
+
+/** Products linked to this one (screens, pedestals, desk accessories): added inside the same quotation line with price_quote_item's linked. */
+async function linkedProducts(client: SupabaseClient, templateId: string, includePrices: boolean) {
+  const links = (unwrap(await client.from("product_template_linked_families")
+    .select("id,label,linked_template_id,is_required,allow_multiple,add_to_parent_price,default_qty,sort_order")
+    .eq("parent_template_id", templateId).eq("is_active", true).order("sort_order"), "linked products") ?? []) as LinkRow[];
+  if (!links.length) return [];
+  const children = (unwrap(await client.from("product_templates").select("id,template_name,sub_category_id,variant_pricing,category_pricing,accessory_pricing")
+    .in("id", links.map((link) => link.linked_template_id)).eq("is_active", true), "linked products") ?? []) as ChildRow[];
+  const subCategories = await namesById(client, "product_categories", children.map((child) => child.sub_category_id));
+  return links.flatMap((link) => {
+    const child = children.find((row) => row.id === link.linked_template_id);
+    if (!child) return [];
+    const rows = (pricing: unknown, kind: string) => (Array.isArray(pricing) ? pricing : []).flatMap((group) => {
+      const items = Array.isArray((group as { items?: unknown }).items) ? (group as { items: Array<Record<string, unknown>> }).items : [];
+      return items.filter((row) => row.is_active !== false && typeof row.id === "string").map((row) => ({
+        kind, row_id: row.id, name: row.display_name ?? row.variant_name ?? row.item_name ?? null, dimension: row.dimension ?? null,
+        ...(includePrices ? { price: row.price ?? row.prices ?? null, currency: row.currency ?? null } : {}),
+      }));
+    });
+    // Like the app's add action: when the linked product has price-matrix rows, a matrix row (with its price column) is used and model rows are ignored.
+    const matrix = rows(child.category_pricing, "category_row_id");
+    const choices = matrix.length ? matrix : rows(child.variant_pricing, "variant_row_id");
+    const priceColumns = [...new Set((Array.isArray(child.category_pricing) ? child.category_pricing : []).flatMap((group) =>
+      Array.isArray((group as { price_columns?: unknown }).price_columns) ? (group as { price_columns: Array<{ id?: unknown }> }).price_columns.map((column) => column.id).filter((id): id is string => typeof id === "string") : []))];
+    return [{
+      link_id: link.id,
+      label: link.label || child.template_name,
+      product: child.template_name,
+      product_id: child.id,
+      sub_category: subCategories.get(child.sub_category_id ?? "") ?? null,
+      required: link.is_required,
+      several_allowed: link.allow_multiple,
+      price_added_to_line: link.add_to_parent_price,
+      choose_with: matrix.length ? "category_row_id + price_column" : "variant_row_id",
+      ...(matrix.length && priceColumns.length ? { price_columns: priceColumns } : {}),
+      choices: choices.slice(0, 40),
+      ...(choices.length > 40 ? { more_choices: choices.length - 40 } : {}),
+      accessories: rows(child.accessory_pricing, "accessory_id").slice(0, 20),
+    }];
+  });
 }
