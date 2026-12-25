@@ -26,14 +26,16 @@ export async function saveProductDraft(
   if (args.json.length > MAX_JSON_CHARS) throw new Error("The JSON is too large to save as one draft. Split the product into smaller drafts.");
   const report = await checkProductJson(client, { json: args.json, brand_id: args.brand_id, category_id: args.category_id });
   if (report.status !== "ok") {
-    return { saved: false, reason: "The JSON does not pass the app's checks yet. Fix the blocking problems and save again.", ...report };
+    const { saved: _notSaved, ...checks } = report;
+    void _notSaved;
+    return { saved: false as const, reason: "The JSON does not pass the app's checks yet. Fix the blocking problems and save again.", ...checks };
   }
 
   let payload: unknown;
   try {
     payload = JSON.parse(args.json);
   } catch {
-    return { saved: false, reason: "Send the final JSON exactly as it should be imported, with no text around it." };
+    return { saved: false as const, reason: "Send the final JSON exactly as it should be imported, with no text around it." };
   }
   const draftTitle = (trim(args.title?.trim() || templateNameOf(payload) || "Product draft", 200) ?? "Product draft").slice(0, 200);
 
@@ -49,7 +51,7 @@ export async function saveProductDraft(
   if (error || typeof data !== "string") failed("save the draft", error);
 
   return {
-    saved: true,
+    saved: true as const,
     draft_id: data,
     title: draftTitle,
     open_link: draftLink(data),

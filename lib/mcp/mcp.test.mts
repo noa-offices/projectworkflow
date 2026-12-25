@@ -226,7 +226,7 @@ test("save_product_draft saves good JSON through the draft function only and ret
   assert.equal(calls[0][1].p_kind, "product_template");
   assert.equal(calls[0][1].p_title, "Test Chair");
   assert.deepEqual(calls[0][1].p_payload, JSON.parse(goodJson));
-  assert.ok("open_link" in saved && saved.open_link.endsWith("mcpDraft=11111111-2222-4333-8444-555555555555"));
+  assert.ok(saved.saved && saved.open_link.endsWith("mcpDraft=11111111-2222-4333-8444-555555555555"));
 });
 
 test("discard_draft only ever asks for discarded, and passes on the database's refusal plainly", async () => {
