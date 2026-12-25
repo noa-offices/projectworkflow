@@ -14,7 +14,7 @@ import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
 import { getQuotationGuide } from "./quotation-guide";
-import { findQuoteProducts, priceQuoteItem } from "./quote-picks";
+import { findQuoteProducts, priceQuoteItem, saveQuotePicksDraft } from "./quote-picks";
 
 export type McpUser = { id: string; name: string; role: AppRole | null };
 
@@ -298,6 +298,28 @@ const TOOLS: Tool[] = [
     }),
     allowed: canManageProductLibrary,
     run: priceQuoteItem,
+  },
+  {
+    name: "save_quote_picks_draft",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). Every product is priced again; nothing is saved if one cannot be priced. Returns open_link: there the person picks one of their quotations and presses Add to this quotation, and the app adds the lines with its normal pricing. Nothing is added to a quotation before that. Give draft_id to replace one of your pending picks drafts.",
+    input: z.object({
+      title: z.string().min(1).max(200),
+      budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),
+      sections: z.array(z.object({ title: z.string().min(1).max(200), kind: z.enum(["main", "sub"]).optional(), items: z.array(z.object({
+          template_id: id,
+          qty: z.number().int().min(1).max(9999),
+          variant_row_id: z.string().max(200).optional(),
+          category_row_id: z.string().max(200).optional(),
+          price_column: z.string().max(100).optional(),
+          workstation_size_id: z.string().max(200).optional(),
+          accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+          note: z.string().max(300).optional(),
+        })).max(200) })).min(1).max(40),
+      draft_id: id.optional(),
+    }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: saveQuotePicksDraft,
   },
   {
     name: "get_project_payment_status",
