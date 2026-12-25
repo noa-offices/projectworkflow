@@ -4,7 +4,7 @@ import { priceRecipe, type GalleryPriceComponent, type GalleryPriceLink, type Ga
 import { brandPriceTargets } from "../products/supplier-price-targets";
 import type { ProductPriceInput } from "../products/supplier-price-contracts";
 import { searchTerm } from "./format";
-import { MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickItem, type QuotePickSection, type QuotePicksPayload } from "../products/quote-picks-draft";
+import { groupOfRow, MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickItem, type QuotePickSection, type QuotePickSkipped, type QuotePicksPayload } from "../products/quote-picks-draft";
 
 /**
  * Phase 2, step 1: help Claude pick products for a quotation. Read only; nothing is saved.
@@ -55,6 +55,11 @@ export function priceColumnId(categoryPricing: unknown, value: string): string {
   return value.trim();
 }
 
+/** True when the product is priced as a build of parts (starter / intermediate rows in a modular group). */
+export function modularBuild(categoryPricing: unknown): boolean {
+  return (Array.isArray(categoryPricing) ? categoryPricing : []).some((group) => (group as { pricing_type?: unknown; is_active?: unknown })?.pricing_type === "modular_group" && (group as { is_active?: unknown }).is_active !== false);
+}
+
 const toAed = (price: { currency: string; amount: number } | null, rates: CurrencyRates) => price ? galleryAed([price], rates).totalAed ?? null : null;
 
 export async function findQuoteProducts(client: SupabaseClient, args: { sub_category_id?: string; category_id?: string; brand_id?: string; search?: string; offset?: number }) {
@@ -93,6 +98,7 @@ export async function findQuoteProducts(client: SupabaseClient, args: { sub_cate
       from_price: from ? `${from.currency} ${from.amount}` : null,
       from_price_aed: aed,
       band,
+      ...(modularBuild(template.category_pricing) ? { build: "parts: price with modular_quantities (starter + intermediates)" } : {}),
     })),
   };
 }
@@ -104,6 +110,7 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
   price_column?: string;
   workstation_size_id?: string;
   accessory_quantities?: Record<string, number>;
+  modular_quantities?: Record<string, number>;
   gallery_item_id?: string;
 }) {
   let recipe: unknown;
@@ -125,10 +132,10 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
       template_id: args.template_id,
       selections: {
         ...(args.variant_row_id ? { variant_row_id: args.variant_row_id } : {}),
-        ...(args.category_row_id ? { category_row_id: args.category_row_id } : {}),
+        ...(args.category_row_id ? { category_row_id: args.category_row_id, ...(groupOfRow(template.category_pricing, args.category_row_id) ? { category_group_id: groupOfRow(template.category_pricing, args.category_row_id) } : {}) } : {}),
         ...(column ? { fabric_category: column } : {}),
         ...(args.workstation_size_id ? { workstation_size_id: args.workstation_size_id } : {}),
-        modular_quantities: {}, pricing_accessory_quantities: args.accessory_quantities ?? {}, component_accessory_quantities: {},
+        modular_quantities: args.modular_quantities ?? {}, pricing_accessory_quantities: args.accessory_quantities ?? {}, component_accessory_quantities: {},
         skipped_accessory_group_ids: [], required_overrides: {}, component_option_selections: {}, accessory_category_choices: {},
       },
       finishes: [], selected_image: null, linked: { instances: {}, selections: {} },
@@ -139,7 +146,9 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
     return {
       priced: false,
       reason: price.reason,
-      what_to_do: "A choice is missing or no longer valid. Read get_product_template and pass the ids exactly: variant_row_id for a model row, or category_row_id plus price_column (the grade or category label) for a price matrix, or workstation_size_id. Required accessories follow the product's rules.",
+      what_to_do: modularBuild(template.category_pricing) && !Object.values(args.modular_quantities ?? {}).some((qty) => qty > 0)
+        ? "This product is built from parts (for example a bench run of 1 starter plus intermediates). Read get_product_template and pass modular_quantities by row id (starter and intermediate rows), plus accessory_quantities for trays or covers."
+        : "A choice is missing or no longer valid. Read get_product_template and pass the ids exactly: variant_row_id for a model row; or category_row_id plus price_column (the grade or size column) for a price matrix; or modular_quantities (row id to quantity) for a product built from starter and intermediate parts; or workstation_size_id. Required accessories follow the product's rules.",
     };
   }
   const aed = galleryAed(price.sourceTotals, await loadRates(client));
@@ -156,14 +165,15 @@ export function quotePicksLink(draftId: string): string {
   return `https://erp.noaoffices.com/quotations/claude-picks/${draftId}`;
 }
 
-type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; note?: string };
+type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; note?: string };
 
-/** Saves the picks the person agreed to as ONE draft. Every item is priced again first; nothing is saved if one cannot be priced. */
+/** Saves the picks the person agreed to as ONE draft. Every item is priced again first; one that cannot be priced is listed as "add by hand" and the rest are saved. */
 export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string }) {
   const items = args.sections.flatMap((section) => section.items);
   if (!items.length) return { saved: false as const, reason: "Add at least one product." };
   if (args.sections.length > MAX_PICK_SECTIONS || items.length > MAX_PICK_ITEMS) return { saved: false as const, reason: `At most ${MAX_PICK_SECTIONS} sections and ${MAX_PICK_ITEMS} products in one draft.` };
   const problems: string[] = [];
+  const skipped: QuotePickSkipped[] = [];
   const names = new Map<string, string>();
   const templateIds = [...new Set(items.map((item) => item.template_id))];
   const { data: templates } = await client.from("product_templates").select("id,template_name,category_pricing").in("id", templateIds).eq("is_active", true);
@@ -178,22 +188,24 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
         const name = names.get(item.template_id);
         if (!name) return { item, problem: `${item.template_id}: not an active product.` };
         const result = await priceQuoteItem(client, { ...item, price_column });
-        if (!result.priced || !("unit_price" in result) || typeof result.unit_price !== "string") return { item, problem: `${section.title} – ${name}: cannot be priced (${"reason" in result ? result.reason : "no price"}).` };
+        if (!result.priced || !("unit_price" in result) || typeof result.unit_price !== "string") return { item, skip: { section: section.title.slice(0, 200), name, qty: item.qty, reason: "reason" in result && result.reason === "unresolved_choices" ? "A choice is missing; add it by hand in the builder." : "Could not be priced; add it by hand in the builder.", ...(item.note ? { note: item.note.slice(0, 300) } : {}) } };
         return { item: { ...item, price_column }, name, result: { unit_price: result.unit_price, unit_price_aed: result.unit_price_aed ?? null } };
       }));
       for (const entry of priced) {
         if ("problem" in entry) { problems.push(entry.problem as string); continue; }
+        if ("skip" in entry) { skipped.push(entry.skip as QuotePickSkipped); continue; }
         picks.push({ ...entry.item, name: entry.name as string, unit_price: entry.result.unit_price, unit_price_aed: entry.result.unit_price_aed ?? null, ...(entry.item.note ? { note: entry.item.note.slice(0, 300) } : {}) });
       }
     }
     sections.push({ title: section.title.slice(0, 200), kind: section.kind ?? "sub", items: picks });
   }
   if (problems.length) return { saved: false as const, reason: "Fix these and save again. Nothing was saved.", problems: problems.slice(0, 50) };
-  const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections };
+  if (!sections.some((section) => section.items.length)) return { saved: false as const, reason: "None of the products could be priced, so nothing was saved. Check the choice ids with price_quote_item.", skipped };
+  const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections, ...(skipped.length ? { skipped } : {}) };
   const totalAed = sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.unit_price_aed ?? 0) * item.qty, 0);
   const { data, error } = await client.rpc("mcp_save_draft", {
     p_kind: "quote_picks", p_title: payload.title, p_payload: payload,
-    p_check_report: { sections: sections.length, products: items.length, approx_total_aed: Math.round(totalAed) },
+    p_check_report: { sections: sections.length, products: items.length - skipped.length, add_by_hand: skipped.length, approx_total_aed: Math.round(totalAed) },
     p_brand_id: null, p_focus: null, p_draft_id: args.draft_id ?? null, p_target_record_id: null,
   });
   if (error || typeof data !== "string") throw new Error(error?.message && /^Draft not found/.test(error.message) ? error.message : "Could not save the quote picks.");
@@ -201,8 +213,9 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
     saved: true as const,
     draft_id: data,
     sections: sections.length,
-    products: items.length,
+    products: items.length - skipped.length,
     approx_total_aed: Math.round(totalAed),
+    ...(skipped.length ? { add_by_hand: skipped.map((item) => `${item.section} – ${item.name} × ${item.qty}`), add_by_hand_note: "These could not be priced, so they are listed on the picks page to add by hand; they are not in approx_total_aed. Tell the person." } : {}),
     open_link: quotePicksLink(data),
     next_step: "Give the person open_link. There they choose one of their quotations (or create one first) and press Add to this quotation; the app adds the sections and products with its normal pricing. Nothing is added before that.",
   };

@@ -25,10 +25,15 @@ export default async function ClaudeQuotePicksPage({ params }: { params: Promise
             {payload.sections.map((section, index) => <div key={index}>
               <h3 className={section.kind === "main" ? "text-sm font-bold uppercase text-zinc-900" : "pl-3 text-sm font-semibold text-zinc-800"}>{section.title}</h3>
               {section.items.length ? <table className="mt-1 w-full text-xs"><thead className="text-left text-zinc-500"><tr><th className="py-1">Product</th><th>Choice</th><th className="text-right">Qty</th><th className="text-right">Unit (approx AED)</th></tr></thead><tbody>
-                {section.items.map((item, itemIndex) => <tr key={itemIndex} className="border-t border-zinc-100"><td className="py-1.5 font-medium text-zinc-900">{item.name}{item.note ? <span className="block font-normal text-zinc-500">{item.note}</span> : null}</td><td>{[item.variant_row_id, item.category_row_id, item.price_column, item.workstation_size_id].filter(Boolean).join(" · ") || "-"}</td><td className="text-right">{item.qty}</td><td className="text-right">{item.unit_price_aed ? money(item.unit_price_aed) : item.unit_price ?? "-"}</td></tr>)}
+                {section.items.map((item, itemIndex) => <tr key={itemIndex} className="border-t border-zinc-100"><td className="py-1.5 font-medium text-zinc-900">{item.name}{item.note ? <span className="block font-normal text-zinc-500">{item.note}</span> : null}</td><td>{[item.variant_row_id, item.category_row_id, item.price_column, item.workstation_size_id, ...Object.entries(item.modular_quantities ?? {}).filter(([, qty]) => qty > 0).map(([id, qty]) => `${id} × ${qty}`)].filter(Boolean).join(" · ") || "-"}</td><td className="text-right">{item.qty}</td><td className="text-right">{item.unit_price_aed ? money(item.unit_price_aed) : item.unit_price ?? "-"}</td></tr>)}
               </tbody></table> : null}
             </div>)}
           </div>
+          {payload.skipped?.length ? <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3">
+            <h3 className="text-sm font-semibold text-amber-900">Add these by hand ({payload.skipped.length})</h3>
+            <p className="text-xs text-amber-800">Claude picked these but they could not be priced, so they are not added and not in the total.</p>
+            <ul className="mt-1 list-disc pl-5 text-xs text-amber-900">{payload.skipped.map((item, index) => <li key={index}>{item.section}: {item.name} × {item.qty}. {item.reason}{item.note ? ` (${item.note})` : ""}</li>)}</ul>
+          </div> : null}
         </section>
         {draft.status === "pending" ? <QuotePicksApply draftId={draft.id} sections={payload.sections.map((section) => ({ title: section.title, kind: section.kind }))} quotations={((quotations ?? []) as Array<{ id: string; quotation_no: string | null; title: string | null; revision_no: number | null }>).map((row) => ({ id: row.id, label: [row.quotation_no, row.title].filter(Boolean).join(" · ") || "Untitled quotation" }))} /> : <p className="text-sm text-zinc-500">These picks were already {draft.status}.</p>}
       </>}

@@ -63,6 +63,7 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
       quotationId, sectionId: newSection.id,
       variantGroupId: groupOfRow(template.variant_pricing, pick.variant_row_id),
       categoryGroupId: groupOfRow(template.category_pricing, pick.category_row_id),
+      modularGroupOf: (rowId) => groupOfRow(template.category_pricing, rowId),
       defaultComponentIds: ((components ?? []) as Array<{ id: string }>).map((row) => row.id),
     });
     const message = await run(addProductTemplateToQuotation, [...fields, ["return_to", returnTo]]);
