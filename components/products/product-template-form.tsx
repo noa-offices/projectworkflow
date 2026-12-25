@@ -237,7 +237,7 @@ type ProductTemplateFormProps = {
   defaultSubCategoryId?: string;
   extraHiddenFields?: ReactNode;
   /** A pending draft Claude saved through the connector: opens Smart Setup with its JSON, and is marked applied when this new template saves. */
-  mcpDraft?: { id: string; title: string; json: string; kind?: string; imageHints?: SourceImageHint[]; images?: Array<{ rowId: string; url: string }> } | null;
+  mcpDraft?: { id: string; title: string; json: string; kind?: string; imageHints?: SourceImageHint[]; images?: Array<{ rowId: string; url: string }>; productImages?: string[] } | null;
   existingImportDraft?: QuotationRowImportDraft | null;
   focusSection?: FocusSection;
   importDraft?: QuotationRowImportDraft | null;
@@ -505,7 +505,7 @@ export function ProductTemplateForm({
     smartSetup: (Boolean(template?.id) && submitMode === "update") || Boolean(mcpDraft),
     details: !compactAccordionMode,
     advanced: false,
-    gallery: false,
+    gallery: Boolean(mcpDraft?.productImages?.length),
     pricing: false,
   });
   const [currentPricingData, setCurrentPricingData] = useState<SmartSetupSectionPresence>({ workstation: false, baseModel: false, category: false, modular: false, accessory: false });
@@ -1118,6 +1118,7 @@ export function ProductTemplateForm({
               }))}
               templateExists={Boolean(template)}
               templateId={templateId}
+              draftImageUrls={mcpDraft && !template ? mcpDraft.productImages : undefined}
             />
           </div>
         </FormSection>

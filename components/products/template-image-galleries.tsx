@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ProductTemplateImageUploader } from "@/components/products/product-template-image-uploader";
+import { compressProductImage } from "@/lib/images/compress-product-image";
+import { uploadProductTemplateImage } from "@/lib/quotation-image-upload";
 import {
   TEMPLATE_IMPORT_APPLY_EVENT,
   TEMPLATE_IMPORT_RESET_EVENT,
@@ -126,7 +128,10 @@ export function TemplateReferenceImageFieldManager({
   templateExists,
   templateId,
   onSlotsChange,
+  draftImageUrls,
 }: {
+  /** Product photos Claude uploaded for this draft (short-lived private links). Copied once into the product's images, in order. */
+  draftImageUrls?: string[];
   /** Reports the live slot values (including pending, unsaved images) to the form. */
   onSlotsChange?: (slots: Array<{ field: string; value: string | null }>) => void;
   initialSlots: ImageSlotState[];
@@ -143,6 +148,36 @@ export function TemplateReferenceImageFieldManager({
   useEffect(() => {
     onSlotsChange?.(slots.map((slot) => ({ field: slot.field, value: slot.value })));
   }, [onSlotsChange, slots]);
+  const [draftImageStatus, setDraftImageStatus] = useState("");
+  const draftImagesStarted = useRef(false);
+  useEffect(() => {
+    if (draftImagesStarted.current || !draftImageUrls?.length) return;
+    draftImagesStarted.current = true;
+    void (async () => {
+      setDraftImageStatus(`Adding ${draftImageUrls.length} product image${draftImageUrls.length === 1 ? "" : "s"} from Claude...`);
+      const paths: string[] = [];
+      for (const [index, url] of draftImageUrls.entries()) {
+        try {
+          const response = await fetch(url);
+          if (!response.ok) continue;
+          const blob = await response.blob();
+          const file = new File([blob], `claude-product-${index + 1}.${blob.type === "image/png" ? "png" : blob.type === "image/jpeg" ? "jpg" : "webp"}`, { type: blob.type || "image/webp" });
+          const compressed = await compressProductImage(file);
+          const upload = await uploadProductTemplateImage({ file: compressed.compressedFile, templateId });
+          paths.push(upload.path);
+        } catch (error) {
+          console.error("CLAUDE DRAFT PRODUCT IMAGE ERROR", error);
+        }
+      }
+      if (paths.length) {
+        setSlots((current) => {
+          const queue = [...paths];
+          return current.map((slot) => (!slot.value && queue.length ? { ...slot, sessionUploadInfo: null, value: queue.shift() ?? null } : slot));
+        });
+      }
+      setDraftImageStatus(paths.length === draftImageUrls.length ? `${paths.length} product image${paths.length === 1 ? "" : "s"} from Claude added. They are saved with the template.` : `${paths.length} of ${draftImageUrls.length} product images from Claude added.`);
+    })();
+  }, [draftImageUrls, templateId]);
   const filledImageCount = slots.filter((slot) => slot.value).length;
   const hasReachedImageLimit = filledImageCount >= maxTemplateImages;
 
@@ -274,6 +309,7 @@ export function TemplateReferenceImageFieldManager({
 
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {draftImageStatus ? <p className="text-xs font-semibold text-emerald-800 md:col-span-2 xl:col-span-4">{draftImageStatus}</p> : null}
       {slots.map((slot) => (
         <input
           key={`hidden-${slot.field}`}

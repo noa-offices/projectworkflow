@@ -48,7 +48,7 @@ import { TemplateMaterialGroupSelectionPanel } from "@/components/products/templ
 import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-template-picker";
 import { ProductTemplateForm } from "@/components/products/product-template-form";
 import { parseSourceImageHints } from "@/lib/products/source-image-hints";
-import { MCP_DRAFT_IMAGE_BUCKET, latestMcpDraftImages, mcpDraftImageFolder } from "@/lib/products/mcp-draft-images";
+import { MCP_DRAFT_IMAGE_BUCKET, isMcpDraftProductImage, latestMcpDraftImages, mcpDraftImageFolder, mcpDraftProductImageOrder } from "@/lib/products/mcp-draft-images";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
 import {
@@ -554,8 +554,10 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
   if (data.kind !== "product_template" && data.kind !== "template_price_update") return null;
   // Image hints travel beside the product JSON, never inside what Smart Setup validates.
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
-  const images = data.kind === "product_template" ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
-  return { images, id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
+  const allImages = data.kind === "product_template" ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
+  const images = allImages.filter((image) => !isMcpDraftProductImage(image.rowId));
+  const productImages = allImages.filter((image) => isMcpDraftProductImage(image.rowId)).sort((a, b) => mcpDraftProductImageOrder(a.rowId) - mcpDraftProductImageOrder(b.rowId)).map((image) => image.url);
+  return { images, productImages, id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
 }
 
 /** Photos Claude cropped for this draft: short-lived private links, newest file per row. Missing images never block the draft. */

@@ -62,3 +62,12 @@ export function detectMcpDraftImageType(bytes: Uint8Array): McpDraftImageType | 
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
   return null;
 }
+
+/** Row ids "@product-1" .. "@product-20" are the product's own reference images (main photo first), not a pricing row. */
+export function isMcpDraftProductImage(rowId: string): boolean {
+  return /^@product-([1-9]|1\d|20)$/.test(rowId);
+}
+
+export function mcpDraftProductImageOrder(rowId: string): number {
+  return Number(rowId.slice("@product-".length)) || 99;
+}
