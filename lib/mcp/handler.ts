@@ -1,4 +1,4 @@
-import { createMcpHandler } from "@modelcontextprotocol/server";
+import { createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { connectorClientId } from "@/lib/auth-connector";
 import { MCP_METADATA_URL } from "./config";
@@ -39,5 +39,19 @@ export async function handleMcpRequest(request: Request, deps: McpDeps): Promise
   // Stateless server: there is no server-to-client stream to listen on. Without this, a GET held the
   // function open until Vercel's 300-second limit. The MCP spec allows 405 here.
   if (request.method === "GET") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST, DELETE" } });
-  return createMcpHandler(() => buildMcpServer(client, user)).fetch(request);
+  const factory = () => buildMcpServer(client, user);
+  // Plain JSON responses, never an SSE stream: on Vercel an SSE response could keep the function running until the
+  // 300-second limit after the answer was already sent. Our tools send no progress messages, so nothing is lost.
+  if (await isLegacyRequest(request)) {
+    const server = factory();
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    await server.connect(transport);
+    try {
+      return await transport.handleRequest(request);
+    } finally {
+      await transport.close().catch(() => {});
+      await server.close().catch(() => {});
+    }
+  }
+  return createMcpHandler(factory, { legacy: "reject", responseMode: "json", keepAliveMs: 0 }).fetch(request);
 }

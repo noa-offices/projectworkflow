@@ -96,6 +96,12 @@ test("a signed-in GET is answered at once with 405, not held open", async () => 
   assert.equal(response.status, 405);
 });
 
+test("answers are plain JSON, not an event stream that can stay open", async () => {
+  const response = await handleMcpRequest(rpc("tools/list"), deps());
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /application\/json/);
+});
+
 test("an inactive account is refused", async () => {
   for (const status of ["disabled", "pending"]) {
     assert.equal((await handleMcpRequest(rpc("tools/list"), deps("system_owner", { status }))).status, 403);
