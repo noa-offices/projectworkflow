@@ -34,3 +34,22 @@ test("the builder notice says how many were added and what to add by hand", () =
   assert.equal(quotePicksSummary({ added: 5, problems: [] }, []), "Claude's picks: 5 products added.");
   assert.equal(quotePicksSummary({ added: 1, problems: [{ name: "Juno", reason: "Could not be added." }] }, ["Pedestal × 6"]), "Claude's picks: 1 product added. Add by hand: Juno (Could not be added.); Pedestal × 6.");
 });
+
+test("picked finishes become the same finish fields the Product Library sends", async () => {
+  const { finishFormFields } = await import("./quote-picks-draft.ts");
+  const fields = finishFormFields([
+    { link_id: "link-1", material_id: "mat-1", material_group_id: "grp-1", brand_name: "COLAN", group_label: "Fabric Finishes", group_sort_order: 0, material_category: "A", code: "02", name: "Fontaine", description: "", image_url: "product-images:brand-materials/x.webp", show_in_specification: true, show_in_quotation: false },
+    { link_id: "link-2", material_id: "mat-2", material_group_id: "grp-2", brand_name: "COLAN", group_label: "Metal Finishes", group_sort_order: null, material_category: "", code: "", name: "Black", description: "", image_url: "", show_in_specification: true, show_in_quotation: true },
+  ]);
+  const all = (key: string) => fields.filter(([name]) => name === key).map(([, value]) => value);
+  assert.deepEqual(all("finish_brand_material_id[]"), ["mat-1", "mat-2"]);
+  assert.deepEqual(all("finish_product_template_material_group_id[]"), ["link-1", "link-2"]);
+  assert.deepEqual(all("finish_source_scope[]"), ["linked", "linked"]);
+  assert.deepEqual(all("finish_image_url[]"), ["product-images:brand-materials/x.webp", ""]);
+  assert.deepEqual(all("finish_group_sort_order[]"), ["0", ""]);
+  // Every array has one entry per finish, so the add action reads them by index.
+  for (const key of ["finish_id[]", "finish_group_label[]", "finish_code[]", "finish_name[]", "finish_material_category[]", "finish_sort_order[]"]) assert.equal(all(key).length, 2, key);
+  assert.deepEqual(all("finish_show_in_specification_0"), ["on"]);
+  assert.deepEqual(all("finish_show_in_quotation_0"), []);
+  assert.deepEqual(all("finish_show_in_quotation_1"), ["on"]);
+});

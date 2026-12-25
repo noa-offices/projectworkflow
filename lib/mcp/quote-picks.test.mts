@@ -50,3 +50,16 @@ test("the picks link opens the builder when a quotation was chosen", () => {
   assert.equal(quotePicksLink("d1", "q1"), "https://erp.noaoffices.com/quotations/q1/local-builder?claude_picks=d1");
   assert.equal(quotePicksLink("d1"), "https://erp.noaoffices.com/quotations/claude-picks/d1");
 });
+
+test("a fabric finish must match the priced grade; non-grade finishes are not checked", async () => {
+  const { gradeKey, gradeMismatch, priceColumnsOf } = await import("./finishes.ts");
+  assert.equal(gradeKey("Grade A"), "a");
+  assert.equal(gradeKey("CAT B"), "b");
+  assert.equal(gradeKey("SG 2"), "sg2");
+  const columns = priceColumnsOf([{ price_columns: [{ id: "grade-a", label: "Grade A" }, { id: "grade-a-plus", label: "Grade A+" }] }]);
+  assert.equal(gradeMismatch("A", columns, "grade-a"), null);
+  assert.equal(gradeMismatch("A+", columns, "grade-a"), "Grade A+");
+  assert.equal(gradeMismatch("Melamine", columns, "grade-a"), null, "a grade that is no price column is not checked");
+  assert.equal(gradeMismatch("A", columns, undefined), null, "no price column chosen");
+  assert.equal(gradeMismatch("SG 2", [{ id: "sg2", label: "SG2" }, { id: "sg3", label: "SG3" }], "sg3"), "SG2");
+});

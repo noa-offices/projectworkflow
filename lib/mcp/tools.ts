@@ -15,6 +15,8 @@ import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPrice
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
 import { getQuotationGuide } from "./quotation-guide";
 import { findQuoteProducts, priceQuoteItem, saveQuotePicksDraft } from "./quote-picks";
+import { findFinishes } from "./finishes";
+import { findClients } from "./clients";
 
 export type McpUser = { id: string; name: string; role: AppRole | null };
 
@@ -302,12 +304,38 @@ const TOOLS: Tool[] = [
     run: priceQuoteItem,
   },
   {
+    name: "find_finishes",
+    description: "Lists the finishes (fabric, leather, wood, metal swatches) a product offers: only the material groups linked to it in Product Setup, and only materials of the product's own brand. Filter by link_id (a group from get_product_template's finish_groups), search words (name, code, colour) or grade. For a fabric or leather pick the finish grade must match the price_column (Grade A finish with the Grade A price). Use the material_id and link_id in save_quote_picks_draft's finishes. Read only.",
+    input: z.object({ template_id: id, link_id: id.optional(), search: z.string().max(80).optional(), grade: z.string().max(40).optional(), limit: z.number().int().min(1).max(100).optional() }),
+    allowed: canManageProductLibrary,
+    run: findFinishes,
+  },
+  {
+    name: "find_clients",
+    description: "Looks a client up by part of the company name, so a new quotation goes to the right client and no client is made twice. Read only.",
+    input: z.object({ search: z.string().min(2).max(80), limit: z.number().int().min(1).max(25).optional() }),
+    allowed: canManageProductLibrary,
+    run: findClients,
+  },
+  {
     name: "save_quote_picks_draft",
-    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask which of their draft quotations the picks go into (its quotation number, for example QN-0003-002) and pass it as quotation_no; if they have none, they create one in the app first. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines there with the app's normal pricing; without it, a page where the person picks a quotation. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts.",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask where the picks go: an existing draft quotation (its number, for example QN-0003-002, as quotation_no) or a new quotation (new_quote: the client from find_clients as client_id, or client_name for a new client, the project or reference name, and optional contact, city, location and sales person). For a new client, check find_clients first and ask the person when a similar name exists. Optional finishes per product: link_id and material_id from find_finishes, with the fabric or leather grade matching price_column; name the finishes in the picks table. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines (and finishes) there with the app's normal pricing; with new_quote, a page where the person checks the client, reference and sales person and presses one button to create the client (if new) and a Draft quotation with the app's own number and add the lines; with neither, a page where the person picks a quotation. Nothing is created before the person acts on the link. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts.",
     input: z.object({
       title: z.string().min(1).max(200),
       budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),
       quotation_no: z.string().max(40).optional(),
+      new_quote: z.object({
+        client_id: id.optional(),
+        client_name: z.string().min(2).max(200).optional(),
+        confirm_new_client: z.boolean().optional(),
+        reference: z.string().min(1).max(200),
+        contact_person: z.string().max(200).optional(),
+        email: z.string().max(200).optional(),
+        phone: z.string().max(40).optional(),
+        city: z.string().max(80).optional(),
+        location: z.string().max(200).optional(),
+        salesperson: z.string().max(120).optional(),
+      }).optional(),
       sections: z.array(z.object({ title: z.string().min(1).max(200), kind: z.enum(["main", "sub"]).optional(), items: z.array(z.object({
           template_id: id,
           qty: z.number().int().min(1).max(9999),
@@ -318,6 +346,7 @@ const TOOLS: Tool[] = [
           accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
           modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
           linked: z.array(z.object({ link_id: z.string().max(200), qty: z.number().int().min(1).max(999), variant_row_id: z.string().max(200).optional(), category_row_id: z.string().max(200).optional(), price_column: z.string().max(100).optional(), accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional() })).max(10).optional(),
+          finishes: z.array(z.object({ link_id: id, material_id: id })).max(10).optional(),
           note: z.string().max(300).optional(),
         })).max(200) })).min(1).max(40),
       draft_id: id.optional(),

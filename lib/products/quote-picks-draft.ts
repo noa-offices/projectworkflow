@@ -15,6 +15,8 @@ export type QuotePickItem = {
   modular_quantities?: Record<string, number>;
   /** Linked products inside this line (screen, pedestal): link id, quantity and the child's choice. */
   linked?: Array<{ link_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; accessory_quantities?: Record<string, number> }>;
+  /** Finishes picked from the product's linked material groups (same brand only), by link and material id. Names are for the review table. */
+  finishes?: Array<{ link_id: string; material_id: string; group?: string; name?: string; code?: string | null }>;
   /** What Claude saw, for the review table only. */
   unit_price_aed?: number | null;
   unit_price?: string;
@@ -23,7 +25,64 @@ export type QuotePickItem = {
 export type QuotePickSection = { title: string; kind: "main" | "sub"; items: QuotePickItem[] };
 /** A product Claude picked that could not be priced; the person adds it by hand. */
 export type QuotePickSkipped = { section: string; name: string; qty: number; reason: string; note?: string };
-export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[]; skipped?: QuotePickSkipped[] };
+/** A new draft quotation the picks page creates (with the app's own quote number) before adding the picks. */
+export type QuotePickNewQuote = {
+  /** An existing client; when absent, client_name is created as a new client after a duplicate check. */
+  client_id?: string;
+  client_name: string;
+  reference: string;
+  contact_person?: string;
+  email?: string;
+  phone?: string;
+  city?: string;
+  location?: string;
+  /** The sales person's name as said in chat; the page preselects the matching sales manager. */
+  salesperson?: string;
+};
+export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[]; skipped?: QuotePickSkipped[]; new_quote?: QuotePickNewQuote };
+
+/** One finish as the app's add action reads it: the same fields the Product Library sends for a recommended finish. */
+export type FinishFormRow = {
+  link_id: string;
+  material_id: string;
+  material_group_id: string;
+  brand_name: string;
+  group_label: string;
+  group_sort_order?: number | null;
+  material_category: string;
+  code: string;
+  name: string;
+  description: string;
+  image_url: string;
+  show_in_specification: boolean;
+  show_in_quotation: boolean;
+};
+
+export function finishFormFields(rows: FinishFormRow[]): Array<[string, string]> {
+  const fields: Array<[string, string]> = [];
+  rows.forEach((row, index) => {
+    fields.push(
+      ["finish_id[]", `selected-linked-${row.material_id}-${index}`],
+      ["finish_source_type[]", "brand_material"],
+      ["finish_source_scope[]", "linked"],
+      ["finish_brand_material_id[]", row.material_id],
+      ["finish_material_group_id[]", row.material_group_id],
+      ["finish_product_template_material_group_id[]", row.link_id],
+      ["finish_brand_name[]", row.brand_name],
+      ["finish_group_label[]", row.group_label],
+      ["finish_group_sort_order[]", row.group_sort_order == null ? "" : String(row.group_sort_order)],
+      ["finish_material_category[]", row.material_category],
+      ["finish_code[]", row.code],
+      ["finish_name[]", row.name],
+      ["finish_description[]", row.description],
+      ["finish_image_url[]", row.image_url],
+      ["finish_sort_order[]", String(index)],
+    );
+    if (row.show_in_specification) fields.push([`finish_show_in_specification_${index}`, "on"]);
+    if (row.show_in_quotation) fields.push([`finish_show_in_quotation_${index}`, "on"]);
+  });
+  return fields;
+}
 
 export const MAX_PICK_SECTIONS = 40;
 export const MAX_PICK_ITEMS = 200;
