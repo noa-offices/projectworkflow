@@ -179,14 +179,19 @@ async function linkedProducts(client: SupabaseClient, templateId: string, includ
     if (!child) return [];
     const rows = (pricing: unknown, kind: string) => (Array.isArray(pricing) ? pricing : []).flatMap((group) => {
       const items = Array.isArray((group as { items?: unknown }).items) ? (group as { items: Array<Record<string, unknown>> }).items : [];
+      const groupName = (group as { group_name?: unknown }).group_name;
+      if ((group as { is_active?: unknown }).is_active === false) return [];
       return items.filter((row) => row.is_active !== false && typeof row.id === "string").map((row) => ({
-        kind, row_id: row.id, name: row.display_name ?? row.variant_name ?? row.item_name ?? null, dimension: row.dimension ?? null,
+        kind, row_id: row.id, ...(typeof groupName === "string" && groupName ? { group: groupName } : {}),
+        name: row.display_name ?? row.variant_name ?? row.item_name ?? null, dimension: row.dimension ?? null,
         ...(includePrices ? { price: row.price ?? row.prices ?? null, currency: row.currency ?? null } : {}),
       }));
     });
-    // Like the app's add action: when the linked product has price-matrix rows, a matrix row (with its price column) is used and model rows are ignored.
+    // Both kinds can be picked: a price-matrix row with its price column (e.g. a fabric screen and its grade),
+    // or a model row with no matrix row (e.g. a melamine or glass screen). Each row carries its group (family) name.
     const matrix = rows(child.category_pricing, "category_row_id");
-    const choices = matrix.length ? matrix : rows(child.variant_pricing, "variant_row_id");
+    const models = rows(child.variant_pricing, "variant_row_id");
+    const choices = [...matrix, ...models];
     const priceColumns = [...new Set((Array.isArray(child.category_pricing) ? child.category_pricing : []).flatMap((group) =>
       Array.isArray((group as { price_columns?: unknown }).price_columns) ? (group as { price_columns: Array<{ id?: unknown }> }).price_columns.map((column) => column.id).filter((id): id is string => typeof id === "string") : []))];
     return [{
@@ -198,10 +203,10 @@ async function linkedProducts(client: SupabaseClient, templateId: string, includ
       required: link.is_required,
       several_allowed: link.allow_multiple,
       price_added_to_line: link.add_to_parent_price,
-      choose_with: matrix.length ? "category_row_id + price_column" : "variant_row_id",
+      choose_with: matrix.length && models.length ? "category_row_id + price_column, or variant_row_id alone" : matrix.length ? "category_row_id + price_column" : "variant_row_id",
       ...(matrix.length && priceColumns.length ? { price_columns: priceColumns } : {}),
-      choices: choices.slice(0, 40),
-      ...(choices.length > 40 ? { more_choices: choices.length - 40 } : {}),
+      choices: choices.slice(0, 120),
+      ...(choices.length > 120 ? { more_choices: choices.length - 120 } : {}),
       accessory_groups: (Array.isArray(child.accessory_pricing) ? child.accessory_pricing as Array<Record<string, unknown>> : []).filter((group) => group.is_active !== false).slice(0, 15).map((group) => ({
         group: group.group_name ?? group.id,
         required: group.group_is_required === true,

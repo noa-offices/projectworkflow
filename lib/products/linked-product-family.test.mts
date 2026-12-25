@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { baseModelPricingGroups, flattenBaseModelPricingRows } from "./base-model-pricing-groups";
 import { groupedStandardCategoryPricingRows } from "./category-pricing-groups";
-import { linkedProductFamilyChange, linkedProductNeedsLocalBuilder, resolveLinkedProductFamily, type LinkedFamilyStored } from "./linked-product-family";
+import { linkedProductFamilyChange, resolveLinkedProductFamily, type LinkedFamilyStored } from "./linked-product-family";
 import { productFamilyOptions } from "./product-family-options";
 import { baseGroups, CATEGORIES, matrixGroups } from "./testing/universal-screen-fixture";
 
@@ -84,14 +84,6 @@ test("templates without a mixed structure behave exactly as before", () => {
   assert.deepEqual([native.mixed, native.categoryRow?.id, native.variantRow], [false, "mr0", null]);
 });
 
-test("the server builder is blocked only for a linked Base / Model pick on a mixed product (the server would price a matrix row)", () => {
-  const line = (stored: LinkedFamilyStored, qty = 1) => ({ qty, family: resolve(stored) });
-  assert.equal(linkedProductNeedsLocalBuilder([line({})]), false);
-  assert.equal(linkedProductNeedsLocalBuilder([line({ variantRowId: "br0" })]), true);
-  assert.equal(linkedProductNeedsLocalBuilder([line({ variantRowId: "br0" }, 0)]), false);
-  assert.equal(linkedProductNeedsLocalBuilder([{ qty: 1, family: resolveLinkedProductFamily({ ...data, categoryGroups: [], stored: {} }) }]), false);
-});
-
 test("builder wiring: the resolver picks the rows and the existing price, total and snapshot code is untouched", () => {
   const selector = readFileSync(new URL("../../components/quotations/product-library-selector.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const pricing = readFileSync(new URL("./configuration-price.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -112,6 +104,5 @@ test("builder wiring: the resolver picks the rows and the existing price, total 
     "unit_price: line.unitPrice,",
     'categoryRowId: line.childCategoryRow?.id ?? "",',
     'variantRowId: line.childVariantRow?.id ?? "",',
-    "!isLocalMode && !reconfigure && linkedProductNeedsLocalBuilder(",
   ].forEach((expected) => assert.ok(selector.includes(expected), `Expected linked family wiring: ${expected}`));
 });

@@ -278,7 +278,9 @@ export function priceRecipe(template: GalleryPriceTemplate, rawRecipe: unknown, 
         const childMatrix = matrixGroups(child.category_pricing).flatMap((group) => group.items).filter(isMatrixPriceRow).sort(sortRows);
         const childVariants = activeBaseModelPricingGroups<Record<string, unknown> & PricingRow>(child.variant_pricing ?? []).flatMap((group) => group.items)
           .filter((row) => row.variant_name || row.dimension || amount(row.price) > 0).sort(sortRows);
-        const childCategory = choice.categoryId ? childMatrix.find((row) => row.id === choice.categoryId) : childMatrix[0];
+        // A Base / Model pick with no matrix row (e.g. a melamine screen next to fabric ones) prices that row, as the builder does.
+        const basePick = !choice.categoryId && Boolean(choice.variantRowId) && !nativeSystemState(activeBaseModelPricingGroups(child.variant_pricing ?? [])).active;
+        const childCategory = choice.categoryId ? childMatrix.find((row) => row.id === choice.categoryId) : basePick ? null : childMatrix[0];
         const childVariant = childCategory ? null : choice.variantRowId ? childVariants.find((row) => row.id === choice.variantRowId) : childVariants[0];
         if ((choice.categoryId && !childCategory) || (choice.variantRowId && !childVariant) || isSystemBaseRow(childVariant)) return needs("unresolved_linked_product");
         const childColumn = choice.fabricCategory || categories(child)[0] || "Cat A";
