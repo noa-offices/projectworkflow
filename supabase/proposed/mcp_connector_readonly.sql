@@ -10,10 +10,15 @@
 -- -------------------------------------------------------------------------------------
 -- STEP 0. Look before you run. These only read.
 -- -------------------------------------------------------------------------------------
--- 0a. Is a "pre-request" function already configured? If you see pgrst.db_pre_request
+-- 0a. Is a "pre-request" function already configured? If any row shows pgrst.db_pre_request
 --     pointing at something other than mcp_guard.check_request, STOP: this script would
---     replace it. (Part 1 also refuses to run in that case.)
-select rolname, rolconfig from pg_roles where rolname = 'authenticator';
+--     replace it. (Part 1 also refuses to run in that case.) This reads pg_db_role_setting,
+--     which also shows per-database settings that pg_roles.rolconfig leaves out.
+--     Checked on 2026-12-25: no pre-request function was set.
+select coalesce(d.datname, 'all databases') as database, s.setconfig
+from pg_db_role_setting s
+left join pg_database d on d.oid = s.setdatabase
+where s.setrole = 'authenticator'::regrole;
 
 -- 0b. Public tables without row level security. Part 2 has no effect on these;
 --     Part 1 still covers them. (Do not switch RLS on for them just because of this.)
@@ -35,8 +40,8 @@ begin;
 do $$
 begin
   if exists (
-    select 1 from pg_roles r, unnest(coalesce(r.rolconfig, '{}')) as setting
-    where r.rolname = 'authenticator'
+    select 1 from pg_db_role_setting s, unnest(coalesce(s.setconfig, '{}')) as setting
+    where s.setrole = 'authenticator'::regrole
       and setting like 'pgrst.db_pre_request=%'
       and setting <> 'pgrst.db_pre_request=mcp_guard.check_request'
   ) then
@@ -51,6 +56,7 @@ create or replace function mcp_guard.is_connector_token()
 returns boolean
 language sql
 stable
+set search_path = ''
 as $$
   select coalesce(nullif(pg_catalog.current_setting('request.jwt.claims', true), '')::jsonb ->> 'client_id', '') <> ''
 $$;
@@ -58,6 +64,7 @@ $$;
 create or replace function mcp_guard.check_request()
 returns void
 language plpgsql
+set search_path = ''
 as $$
 begin
   if not mcp_guard.is_connector_token() then
@@ -65,7 +72,11 @@ begin
   end if;
 
   -- >>> PHASE 2 GOES HERE <<<
-  -- To let Claude save product drafts, allow exactly that one table and nothing else:
+  -- To let Claude save product drafts, allow exactly that one table and nothing else.
+  -- Before relying on it, test what request.path really holds on this project (with or
+  -- without the leading slash) by logging it once; do not guess.
+  -- Note: Supabase's own example makes the pre-request function SECURITY DEFINER; it is not
+  -- needed here, because these functions only read request settings and touch no table.
   --
   --   if pg_catalog.current_setting('request.path', true) = '/product_import_drafts'
   --      and pg_catalog.current_setting('request.method', true) in ('POST', 'PATCH') then
