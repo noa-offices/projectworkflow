@@ -1,12 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MAX_ROWS, trim } from "./format";
 import { checkProductJson } from "./product-json";
+import { priceDraftLink } from "./prices";
 
 /** Drafts are saved through two database functions only; every other connector request stays read-only. */
 const DRAFT_PAGE = "https://erp.noaoffices.com/products/manage?addTemplate=1&mcpDraft=";
 const MAX_JSON_CHARS = 1_500_000;
 
-export type DraftKind = "product_template";
+export type DraftKind = "product_template" | "template_price_update";
 
 function failed(what: string, error: { message?: string; code?: string } | null): never {
   console.error("[mcp] draft write failed", { what, code: error?.code });
@@ -70,12 +71,18 @@ function templateNameOf(payload: unknown): string | null {
   return typeof template?.templateName === "string" ? template.templateName : null;
 }
 
-type DraftRow = { id: string; kind: string; title: string; status: string; brand_id: string | null; focus: string | null; applied_record_id: string | null; created_at: string; updated_at: string };
+type DraftRow = { id: string; kind: string; title: string; status: string; brand_id: string | null; focus: string | null; target_record_id: string | null; applied_record_id: string | null; created_at: string; updated_at: string };
+
+function openLink(row: { id: string; kind: string; status: string; target_record_id?: string | null }): string | null {
+  if (row.status !== "pending") return null;
+  if (row.kind === "template_price_update") return row.target_record_id ? priceDraftLink(row.target_record_id, row.id) : null;
+  return draftLink(row.id);
+}
 
 export async function listMyDrafts(client: SupabaseClient, args: { status?: "pending" | "applied" | "discarded"; offset?: number }, userId: string) {
   const offset = args.offset ?? 0;
   let query = client.from("mcp_drafts")
-    .select("id,kind,title,status,brand_id,focus,applied_record_id,created_at,updated_at", { count: "exact" })
+    .select("id,kind,title,status,brand_id,focus,target_record_id,applied_record_id,created_at,updated_at", { count: "exact" })
     .eq("created_by", userId);
   if (args.status) query = query.eq("status", args.status);
   const { data, error, count } = await query.order("created_at", { ascending: false }).range(offset, offset + MAX_ROWS - 1);
@@ -93,24 +100,25 @@ export async function listMyDrafts(client: SupabaseClient, args: { status?: "pen
       status: row.status,
       brand_id: row.brand_id,
       focus: row.focus,
+      product_id: row.target_record_id,
       applied_template_id: row.applied_record_id,
       created_at: row.created_at,
       updated_at: row.updated_at,
-      open_link: row.status === "pending" ? draftLink(row.id) : null,
+      open_link: openLink(row),
     })),
   };
 }
 
 export async function getProductDraft(client: SupabaseClient, args: { draft_id: string }) {
   const { data, error } = await client.from("mcp_drafts")
-    .select("id,kind,title,status,brand_id,focus,payload,check_report,applied_record_id,created_at,updated_at")
+    .select("id,kind,title,status,brand_id,focus,target_record_id,payload,check_report,applied_record_id,created_at,updated_at")
     .eq("id", args.draft_id).maybeSingle();
   if (error) {
     console.error("[mcp] read failed", { what: "draft", code: error.code });
     throw new Error("Could not read the draft.");
   }
   if (!data) throw new Error("Draft not found, or it is not yours.");
-  return { ...data, json: JSON.stringify(data.payload), payload: undefined, open_link: data.status === "pending" ? draftLink(data.id) : null };
+  return { ...data, json: JSON.stringify(data.payload), payload: undefined, open_link: openLink(data) };
 }
 
 export async function discardDraft(client: SupabaseClient, args: { draft_id: string }) {

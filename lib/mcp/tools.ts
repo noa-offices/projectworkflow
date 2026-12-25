@@ -6,6 +6,7 @@ import type { AppRole } from "../supabase/types";
 import { getProductTemplate, listBrands, listProductCategories, searchProductTemplates, setupGuide, EXTRACTION_FOCUSES, PLANNING_FOCUSES } from "./products";
 import { checkProductJson } from "./product-json";
 import { discardDraft, getProductDraft, listMyDrafts, saveProductDraft } from "./drafts";
+import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
 
 export type McpUser = { id: string; name: string; role: AppRole | null };
@@ -90,15 +91,44 @@ const TOOLS: Tool[] = [
     run: saveProductDraft,
   },
   {
+    name: "list_price_update_status",
+    description: "Use to see which brands are due for a price list check, when each was last checked, and any supplier price reviews still open. Set only_due to list just the brands that are due. 25 at a time.",
+    input: z.object({ search: z.string().optional(), only_due: z.boolean().optional(), offset }),
+    allowed: canUseMcpPriceTools,
+    run: listPriceUpdateStatus,
+  },
+  {
+    name: "get_price_update_kit",
+    description: "Use before updating one product's prices from a new supplier price list. Returns the app's own price update instructions and the product's current prices as JSON (current_template_json). Change only price values, keep every id, code and label, then run check_price_update_json.",
+    input: z.object({ template_id: id }),
+    allowed: canUseMcpPriceTools,
+    run: getPriceUpdateKit,
+  },
+  {
+    name: "check_price_update_json",
+    description: "Use to compare new prices against the saved product, exactly as the app's Prices Only screen does. Returns ok or blocked, each changed price with old, new and % change (25 at a time, use offset), and rows that did not match. Saves nothing. Show the person the changes before saving a draft.",
+    input: z.object({ template_id: id, json: z.string(), offset }),
+    allowed: canUseMcpPriceTools,
+    run: checkPriceUpdateJson,
+  },
+  {
+    name: "save_price_update_draft",
+    description: "Use after the person has seen the price changes and wants them in the app. Runs the check again and, only if it passes, saves a draft owned by the signed-in person. Returns open_link: it opens that product's Prices Only review with old and new prices; they choose what to apply and press Save. No price changes until they save. Give draft_id to replace one of your pending price drafts.",
+    input: z.object({ template_id: id, json: z.string(), title: z.string().max(200).optional(), draft_id: id.optional() }),
+    allowed: canUseMcpPriceTools,
+    writes: true,
+    run: savePriceUpdateDraft,
+  },
+  {
     name: "list_my_drafts",
-    description: "Use to see the drafts the signed-in person saved through Claude: pending, applied (saved as a template) or discarded. 25 at a time.",
+    description: "Use to see the drafts the signed-in person saved through Claude (new products and price updates): pending, applied (saved by the person) or discarded. 25 at a time.",
     input: z.object({ status: z.enum(["pending", "applied", "discarded"]).optional(), offset }),
     allowed: canManageProductLibrary,
     run: (client, args, user) => listMyDrafts(client, args, user.id),
   },
   {
     name: "get_product_draft",
-    description: "Use to read back one of your drafts, including its JSON, for example to fix it and save it again with draft_id.",
+    description: "Use to read back one of your drafts, including its JSON, for example to fix it and save it again with draft_id (save_product_draft or save_price_update_draft, by its kind).",
     input: z.object({ draft_id: id }),
     allowed: canManageProductLibrary,
     run: getProductDraft,

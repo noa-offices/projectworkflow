@@ -1591,6 +1591,7 @@ async function saveProductTemplateUpdate(formData: FormData, userId: string, dis
   });
 
   const sourceCleanupWarning = await cleanupTemporarySourceAfterSave(supabase, formData);
+  await markMcpDraftApplied(supabase, formData, id);
 
   revalidatePath("/products/templates");
   return {
