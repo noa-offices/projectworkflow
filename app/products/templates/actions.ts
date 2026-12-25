@@ -1342,6 +1342,18 @@ function componentPayload(formData: FormData, userId?: string) {
   return userId ? { ...payload, created_by: userId } : payload;
 }
 
+/** The new template came from a Claude connector draft: record that it was applied. Never blocks the save. */
+async function markMcpDraftApplied(supabase: Awaited<ReturnType<typeof createClient>>, formData: FormData, templateId: string) {
+  const draftId = textValue(formData, "mcp_draft_id");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(draftId)) return;
+  const { error } = await supabase
+    .from("mcp_drafts")
+    .update({ status: "applied", applied_record_id: templateId })
+    .eq("id", draftId)
+    .eq("status", "pending");
+  if (error) console.error("[mcp] could not mark draft applied", { draftId, code: error.code });
+}
+
 export async function createProductTemplate(formData: FormData) {
   const { user, displayName } = await requireProductLibraryManager();
   const templateId = textValue(formData, "id");
@@ -1414,6 +1426,7 @@ export async function createProductTemplate(formData: FormData) {
   });
 
   const sourceCleanupWarning = await cleanupTemporarySourceAfterSave(supabase, formData);
+  await markMcpDraftApplied(supabase, formData, template.id);
 
   revalidatePath("/products/templates");
   // Merge onto the validated return_to origin (Management vs Library, and its manage/panelBrand/etc.

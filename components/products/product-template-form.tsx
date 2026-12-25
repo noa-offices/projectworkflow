@@ -235,6 +235,8 @@ type ProductTemplateFormProps = {
   defaultMainCategoryId?: string;
   defaultSubCategoryId?: string;
   extraHiddenFields?: ReactNode;
+  /** A pending draft Claude saved through the connector: opens Smart Setup with its JSON, and is marked applied when this new template saves. */
+  mcpDraft?: { id: string; title: string; json: string } | null;
   existingImportDraft?: QuotationRowImportDraft | null;
   focusSection?: FocusSection;
   importDraft?: QuotationRowImportDraft | null;
@@ -451,6 +453,7 @@ export function ProductTemplateForm({
   defaultMainCategoryId,
   defaultSubCategoryId,
   extraHiddenFields,
+  mcpDraft = null,
   existingImportDraft,
   focusSection = "details",
   importDraft,
@@ -498,7 +501,7 @@ export function ProductTemplateForm({
   const showExistingImportBanner = Boolean(template && existingImportDraft);
   const submitMode = mode ?? (template ? "update" : "create");
   const [expandedSections, setExpandedSections] = useState({
-    smartSetup: Boolean(template?.id) && submitMode === "update",
+    smartSetup: (Boolean(template?.id) && submitMode === "update") || Boolean(mcpDraft && !template),
     details: !compactAccordionMode,
     advanced: false,
     gallery: false,
@@ -853,6 +856,7 @@ export function ProductTemplateForm({
       {saveError ? <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">{saveError}</p> : null}
       <input type="hidden" name="return_to" value={returnTo} />
       {extraHiddenFields}
+      {mcpDraft && !template ? <input type="hidden" name="mcp_draft_id" value={mcpDraft.id} /> : null}
       <FormSection
         title="Smart Product Setup"
         description="Use external AI to plan, extract, and review manufacturer product data before saving."
@@ -874,7 +878,7 @@ export function ProductTemplateForm({
           <section className="rounded-lg border border-emerald-200 bg-white/80 p-3">
             <div><h3 className="text-xs font-bold tracking-wide text-emerald-950">IMPORT &amp; UPDATE</h3><p className="mt-1 text-xs text-emerald-900">Review AI-generated JSON before applying it to this Product Template.</p></div>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <div className="rounded-md border border-emerald-300 bg-emerald-50 p-3"><div className="flex items-center gap-2"><span className="flex size-5 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-bold text-white">3</span><p className="text-sm font-semibold text-emerald-950">Import &amp; Review JSON</p></div><p className="mt-1 text-xs text-emerald-900">Paste new AI extraction.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Import & Review JSON" restoreAppliedJson={Boolean(saveError)} focus={selectedExtractionFocus} subCategoryContext={subCategoryImportContext} onRequestApply={requestSmartDraftApply} /></div></div>
+              <div className="rounded-md border border-emerald-300 bg-emerald-50 p-3"><div className="flex items-center gap-2"><span className="flex size-5 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-bold text-white">3</span><p className="text-sm font-semibold text-emerald-950">Import &amp; Review JSON</p></div><p className="mt-1 text-xs text-emerald-900">Paste new AI extraction.</p>{mcpDraft && !template ? <p className="mt-2 rounded-md border border-emerald-400 bg-white px-2 py-1.5 text-xs font-semibold text-emerald-950">Draft from Claude: {mcpDraft.title}. Review it, apply it, then press Save Template.</p> : null}<div className="mt-3"><SmartProductJsonImport initialRawJson={mcpDraft && !template ? mcpDraft.json : undefined} selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Import & Review JSON" restoreAppliedJson={Boolean(saveError)} focus={selectedExtractionFocus} subCategoryContext={subCategoryImportContext} onRequestApply={requestSmartDraftApply} /></div></div>
               {template || approvedSmartDraft ? <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3"><p className="text-sm font-semibold text-zinc-900">Update Existing Template</p><p className="mt-1 text-xs text-zinc-600">Add data or update saved content.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} buttonLabel="Update Existing Template" loadInitialWorkspace={currentSmartWorkspace} onApplyManufacturerFields={applyManufacturerFields} onApplyManufacturerPrices={applyManufacturerPrices} priceHistoryBrandId={template && !onSubmitAction ? selectedBrandId : undefined} subCategoryContext={subCategoryImportContext} onRequestApply={requestIncrementalSmartDraftApply} /></div></div> : null}
             </div>
             <p className="mt-3 rounded-md border border-emerald-100 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950"><span className="font-semibold">Information:</span> Nothing is saved until you apply the reviewed data and save the Product Template.</p>
