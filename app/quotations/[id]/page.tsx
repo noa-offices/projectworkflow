@@ -49,6 +49,7 @@ import {
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { profileDisplayName } from "@/lib/user-display";
+import { quotationPeopleSummary } from "@/lib/quotations/quotation-people";
 import {
   archiveFolderQuotation,
   createProjectFileFromQuotation,
@@ -122,6 +123,7 @@ type Quotation = {
   status_note: string | null;
   status_updated_at: string | null;
   status_updated_by: string | null;
+  created_by: string | null;
   is_active: boolean;
 };
 
@@ -1232,6 +1234,36 @@ export default async function QuotationDetailPage({
   const groupedActivityByDay = entriesByDay(groupedActivityEntries, (entry) => entry.latestAt);
   const fullActivityByDay = entriesByDay(activityEntries, (entry) => entry.created_at);
 
+  // Who made this quotation and who last worked on it (Sales Manager stays the owner).
+  const lastEditorEntry = activityEntries.find((entry) => Boolean(entry.created_by)) ?? null;
+  const peopleIds = Array.from(new Set(
+    [quotation.created_by, lastEditorEntry?.created_by]
+      .filter((value): value is string => Boolean(value)),
+  ));
+  const peopleNameById = new Map<string, string>();
+  if (peopleIds.length) {
+    const peopleAdmin = createAdminClient();
+    if (peopleAdmin.client) {
+      const { data: peopleProfiles, error: peopleProfilesError } = await peopleAdmin.client
+        .from("profiles")
+        .select("id,full_name,email")
+        .in("id", peopleIds)
+        .returns<Array<{ id: string; full_name: string | null; email: string | null }>>();
+      if (peopleProfilesError) console.warn("QUOTATION PEOPLE PROFILES ERROR", peopleProfilesError.message);
+      for (const person of peopleProfiles ?? []) peopleNameById.set(person.id, profileDisplayName(person));
+    }
+  }
+  const quotationPeopleLine = quotationPeopleSummary({
+    createdByName: quotation.created_by
+      ? (peopleNameById.get(quotation.created_by) ?? null)
+      : null,
+    lastEditedByName: lastEditorEntry?.created_by
+      ? (peopleNameById.get(lastEditorEntry.created_by) ?? activityActorName(activityActorNameById, lastEditorEntry))
+      : null,
+    lastEditedAt: lastEditorEntry?.created_at ?? null,
+  });
+  const quotationPeopleDate = lastEditorEntry?.created_at ? formatFolderDate(lastEditorEntry.created_at) : null;
+
   // Salesperson attribution
   const canReassignSalesperson = canUseQuotationActions;
 
@@ -1479,6 +1511,13 @@ export default async function QuotationDetailPage({
                   <InfoValue label="Current quotation" value={displayQuotationNo ?? quotation.quotation_no ?? "Draft quotation"} />
                 </div>
               </div>
+
+              {quotationPeopleLine ? (
+                <p className="mt-2 text-xs text-zinc-500">
+                  {displayQuotationNo ?? quotation.quotation_no ?? "This quotation"}: {quotationPeopleLine}
+                  {quotationPeopleDate ? `, ${quotationPeopleDate}` : ""}
+                </p>
+              ) : null}
 
               <nav className="mt-4 grid grid-cols-4 gap-1 border-b border-zinc-200 font-semibold text-zinc-500 sm:mt-5 sm:flex sm:gap-6 sm:overflow-x-auto" aria-label="Quotation folder sections">
                 <Link href={`/quotations/${quotation.id}?tab=overview`} className={tabClassName("overview")}>Overview</Link>
