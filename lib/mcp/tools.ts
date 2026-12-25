@@ -279,14 +279,14 @@ const TOOLS: Tool[] = [
   },
   {
     name: "find_quote_products",
-    description: "Use when building a quotation, after get_quotation_guide: lists the active products of a sub category (or category, brand or search) with a from-price in AED and a price band (entry, mid, premium by thirds of THIS list), cheapest first, 40 at a time. Use the band for the budget level the person asked for, then open candidates with get_product_template and price the exact model, grade and accessories with price_quote_item. Read only.",
+    description: "Use when building a quotation, after get_quotation_guide: lists the active products of a sub category (or category, brand or search) with a from-price in AED and a price band (entry, mid, premium by thirds of THIS list), cheapest first, 40 at a time. Follow the guide's room starter set (for example workstations with screens and one pedestal per seat). Use the band for the budget level the person asked for, then open candidates with get_product_template and price the exact model, grade and accessories with price_quote_item. Read only.",
     input: z.object({ sub_category_id: id.optional(), category_id: id.optional(), brand_id: id.optional(), search: z.string().max(100).optional(), offset }),
     allowed: canManageProductLibrary,
     run: findQuoteProducts,
   },
   {
     name: "price_quote_item",
-    description: "Prices ONE exact product configuration for a quotation picks table: give template_id and the ids from get_product_template (variant_row_id for a model row; or category_row_id and price_column, the grade or category label or id, for a price matrix; or modular_quantities (row id to quantity) for a product built from parts, like a bench of 1 starter plus intermediates; or workstation_size_id; optional accessory_quantities by accessory row id), or a gallery_item_id of an already-quoted configuration. Returns the unit price in the product currency and approximately in AED. Uses the same pricing code as the app. Read only.",
+    description: "Prices ONE exact product configuration for a quotation picks table: give template_id and the ids from get_product_template (variant_row_id for a model row; or category_row_id and price_column, the grade or category label or id, for a price matrix; or modular_quantities (row id to quantity) for a product built from parts, like a bench of 1 starter plus intermediates; or workstation_size_id; optional accessory_quantities by accessory row id; optional linked for linked products inside the same line, like a screen or pedestals: link_id from get_product_template's linked_products, qty, and the child's variant_row_id or category_row_id), or a gallery_item_id of an already-quoted configuration. Returns the unit price in the product currency and approximately in AED, and screen_included (yes, no or unknown) read from the chosen row. Workstations: when screen_included is yes add no screen; otherwise add the linked screen and one pedestal per seat (linked pedestal when the product has one, else a pedestal as its own line), unless the person said not to. Uses the same pricing code as the app. Read only.",
     input: z.object({
       template_id: id,
       variant_row_id: z.string().max(200).optional(),
@@ -295,6 +295,7 @@ const TOOLS: Tool[] = [
       workstation_size_id: z.string().max(200).optional(),
       accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
       modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+      linked: z.array(z.object({ link_id: z.string().max(200), qty: z.number().int().min(1).max(999), variant_row_id: z.string().max(200).optional(), category_row_id: z.string().max(200).optional(), price_column: z.string().max(100).optional(), accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional() })).max(10).optional(),
       gallery_item_id: id.optional(),
     }),
     allowed: canManageProductLibrary,
@@ -302,7 +303,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_quote_picks_draft",
-    description: "Use ONLY after the person agreed to the picks table in the chat. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: there the person picks one of their quotations and presses Add to this quotation, and the app adds the lines with its normal pricing. Nothing is added to a quotation before that. Give draft_id to replace one of your pending picks drafts.",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: there the person picks one of their quotations and presses Add to this quotation, and the app adds the lines with its normal pricing. Nothing is added to a quotation before that. Give draft_id to replace one of your pending picks drafts.",
     input: z.object({
       title: z.string().min(1).max(200),
       budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),
@@ -315,6 +316,7 @@ const TOOLS: Tool[] = [
           workstation_size_id: z.string().max(200).optional(),
           accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
           modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+          linked: z.array(z.object({ link_id: z.string().max(200), qty: z.number().int().min(1).max(999), variant_row_id: z.string().max(200).optional(), category_row_id: z.string().max(200).optional(), price_column: z.string().max(100).optional(), accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional() })).max(10).optional(),
           note: z.string().max(300).optional(),
         })).max(200) })).min(1).max(40),
       draft_id: id.optional(),

@@ -13,6 +13,8 @@ export type QuotePickItem = {
   accessory_quantities?: Record<string, number>;
   /** Parts of a build (starter / intermediate row id to quantity). */
   modular_quantities?: Record<string, number>;
+  /** Linked products inside this line (screen, pedestal): link id, quantity and the child's choice. */
+  linked?: Array<{ link_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; accessory_quantities?: Record<string, number> }>;
   /** What Claude saw, for the review table only. */
   unit_price_aed?: number | null;
   unit_price?: string;
@@ -57,6 +59,12 @@ export function addProductFormFields(pick: QuotePickItem, input: { quotationId: 
     if (!Number.isInteger(qty) || qty <= 0) continue;
     const group = input.modularGroupOf?.(id);
     fields.push(["modular_item_selection", group ? `${group}:${id}:${qty}` : `${id}:${qty}`]);
+  }
+  for (const link of pick.linked ?? []) {
+    if (!Number.isInteger(link.qty) || link.qty <= 0) continue;
+    const instanceId = `${link.link_id}-default`;
+    fields.push(["linked_product_selection", JSON.stringify({ linkId: link.link_id, instanceId, qty: link.qty, categoryRowId: link.category_row_id ?? "", category: link.price_column ?? "", variantRowId: link.variant_row_id ?? "", label: "" })]);
+    for (const [accessoryId, qty] of Object.entries(link.accessory_quantities ?? {})) if (Number.isInteger(qty) && qty > 0) fields.push(["linked_product_accessory_qty", JSON.stringify({ linkId: link.link_id, instanceId, accessoryId, qty })]);
   }
   for (const [id, qty] of Object.entries(pick.accessory_quantities ?? {})) if (Number.isInteger(qty) && qty > 0) fields.push(["accessory_pricing_qty", `${id}:${qty}`]);
   for (const id of input.defaultComponentIds) fields.push(["selected_component_id", id]);

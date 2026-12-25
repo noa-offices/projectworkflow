@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fromPrice, modularBuild, priceBands, priceColumnId } from "./quote-picks";
+import { fromPrice, linkedRecipeSelections, modularBuild, priceBands, priceColumnId, screenIncluded } from "./quote-picks";
 
 test("price bands split a list into thirds; short lists are mid", () => {
   assert.deepEqual(priceBands([100, 200, 300, 400, 500, 600, null]), ["entry", "entry", "mid", "mid", "premium", "premium", null]);
@@ -32,4 +32,16 @@ test("a grade can be given by its label or its id", () => {
 test("a product built from parts is marked", () => {
   assert.equal(modularBuild([{ id: "g", pricing_type: "modular_group", is_active: true, items: [] }]), true);
   assert.equal(modularBuild([{ id: "g", items: [] }]), false);
+});
+
+test("screen included is read from the chosen row's words", () => {
+  assert.equal(screenIncluded(["Includes fabric screen panels, 350 mm high"]), "yes");
+  assert.equal(screenIncluded(["Flip-up cover with wire box. No screen."]), "no");
+  assert.equal(screenIncluded(["Bench with loop legs"]), "unknown");
+});
+
+test("linked choices become gallery recipe selections", () => {
+  assert.deepEqual(linkedRecipeSelections([{ link_id: "l1", qty: 6, category_row_id: "r1", price_column: "cat-b" }, { link_id: "l2", qty: 0 }]), {
+    "l1:l1-default": { category_id: "r1", fabric_category: "cat-b", instance_quantity: 6, accessory_quantities: {} },
+  });
 });

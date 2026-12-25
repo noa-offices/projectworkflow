@@ -22,3 +22,10 @@ test("a build of parts sends each part with its group", () => {
     { quotationId: "q1", sectionId: "s1", modularGroupOf: (id) => (id === "s1" || id === "i1" ? "g1" : null), defaultComponentIds: [] });
   assert.deepEqual(fields.filter(([key]) => key === "modular_item_selection"), [["modular_item_selection", "g1:s1:1"], ["modular_item_selection", "g1:i1:2"]]);
 });
+
+test("linked products go into the same line", () => {
+  const fields = addProductFormFields({ template_id: "t1", name: "Bench", qty: 1, linked: [{ link_id: "l1", qty: 6, category_row_id: "r1", price_column: "cat-b" }] },
+    { quotationId: "q1", sectionId: "s1", defaultComponentIds: [] });
+  const linked = fields.filter(([key]) => key === "linked_product_selection").map(([, value]) => JSON.parse(value));
+  assert.deepEqual(linked, [{ linkId: "l1", instanceId: "l1-default", qty: 6, categoryRowId: "r1", category: "cat-b", variantRowId: "", label: "" }]);
+});
