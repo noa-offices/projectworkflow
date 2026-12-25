@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { isWarehouseStaffRequest, redirectWarehouseStaff } from "@/lib/auth";
+import { loginPath, signedInDestination } from "@/lib/auth-redirect";
 import { createClient } from "@/lib/supabase/server";
 import type { AccountStatus, AppRole } from "@/lib/supabase/types";
 
@@ -41,9 +42,10 @@ export async function login(formData: FormData) {
   await redirectWarehouseStaff();
   const email = formValue(formData, "email");
   const password = formValue(formData, "password");
+  const next = formValue(formData, "next");
 
   if (!email || !password) {
-    redirectWithMessage("/login", "Email and password are required.");
+    redirect(loginPath("Email and password are required.", next));
   }
 
   const supabase = await createClient();
@@ -53,7 +55,7 @@ export async function login(formData: FormData) {
   });
 
   if (error || !data.user) {
-    redirectWithMessage("/login", "Invalid email or password.");
+    redirect(loginPath("Invalid email or password.", next));
   }
 
   const {
@@ -86,7 +88,7 @@ export async function login(formData: FormData) {
   }
 
   if (profile?.account_status === "active") {
-    redirect("/dashboard");
+    redirect(signedInDestination(next));
   }
 
   redirect("/pending-approval");
