@@ -15,7 +15,7 @@ import type { NoaChatRequest } from "./noa-types";
 
 installNoaGoldenFixtures(mock, { mockDatabase: false });
 mock.module("@/lib/supabase/server", { namedExports: { createClient: async () => ({
-  auth: { getUser: async () => ({ data: { user: { id: "fixture-user" } } }) },
+  auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: { id: "fixture-user" } } }) },
   from: (table: string) => {
     assert.equal(table, "profiles"); // the route itself never touches noa_sessions directly
     const profile = { data: { full_name: null, role: "viewer", account_status: "active" } };

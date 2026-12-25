@@ -1,16 +1,18 @@
 import Link from "next/link";
 import { redirectWarehouseStaff } from "@/lib/auth";
 import { login } from "@/app/auth/actions";
+import { safeAuthRedirectPath } from "@/lib/auth-redirect";
 
 type LoginPageProps = {
   searchParams?: Promise<{
     message?: string;
+    next?: string;
   }>;
 };
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
   await redirectWarehouseStaff();
-  const message = (await searchParams)?.message;
+  const { message, next } = (await searchParams) ?? {};
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-stone-50 px-6 py-12 text-zinc-900">
@@ -28,6 +30,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           </p>
         ) : null}
         <form action={login} className="mt-6 space-y-4">
+          {next ? <input type="hidden" name="next" value={safeAuthRedirectPath(next)} /> : null}
           <label className="block">
             <span className="text-sm font-medium text-zinc-800">Email</span>
             <input

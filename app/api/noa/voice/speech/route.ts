@@ -1,5 +1,6 @@
 import { isWarehouseStaffRequest } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 export async function POST(request: Request) {
   if (await isWarehouseStaffRequest()) {
@@ -7,7 +8,7 @@ export async function POST(request: Request) {
   }
   if (process.env.NEXT_PUBLIC_NOA_REALTIME_VOICE !== "true") return new Response(null, { status: 404 });
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   // Bound bytes while reading, including requests without Content-Length.
   let body: unknown;

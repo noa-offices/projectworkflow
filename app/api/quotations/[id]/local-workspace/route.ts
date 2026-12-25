@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { validateWorkspace } from "@/lib/local/quotation-publication";
 import { preparePublication } from "@/lib/local/quotation-publication-payload";
 import { quotationLockReason } from "@/lib/quotations/quotation-lock";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function failure(error: string, code: string, status: number) {
@@ -11,7 +12,7 @@ function failure(error: string, code: string, status: number) {
 }
 
 async function authorizePublisher(supabase: Awaited<ReturnType<typeof createClient>>) {
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
   if (!user) return { failed: failure("Sign in before publishing.", "UNAUTHORIZED", 401) } as const;
   const { data: profile, error: profileError } = await supabase.from("profiles").select("role,account_status").eq("id", user.id).maybeSingle();
   if (profileError) return { failed: failure("Could not verify permissions.", "UNAVAILABLE", 503) } as const;

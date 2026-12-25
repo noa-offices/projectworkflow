@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
 import { quotationLockReason } from "@/lib/quotations/quotation-lock";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -36,7 +37,7 @@ export async function createSalesClient(fields: Parameters<typeof updateClient>[
 
   // The user's own session, so row level security applies.
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
   if (!user) return { ok: false, error: "Sign in again." };
   let clientNumber: string | null = null;
   try {

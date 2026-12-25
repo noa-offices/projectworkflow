@@ -1,0 +1,63 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { validateCommercialDraft } from "../products/product-template-commercial-validation";
+import { parseSmartProductJsonImport } from "../products/smart-product-json-import";
+import { previewSmartSetupApply } from "../products/smart-setup-apply-preview";
+import { MAX_ROWS, trim, unwrap } from "./format";
+
+type Note = { where: string; message: string };
+
+const note = (where: string, message: string): Note => ({ where, message: trim(message) ?? "" });
+
+export async function checkProductJson(client: SupabaseClient, args: { json: string; brand_id?: string; category_id?: string }) {
+  const parsed = parseSmartProductJsonImport(args.json);
+  const blocking: Note[] = [];
+  const warnings: Note[] = [];
+  let summary: Record<string, number> | undefined;
+
+  if (!("validation" in parsed)) {
+    blocking.push(note("json", parsed.message));
+  } else {
+    if (parsed.repaired?.length) warnings.push(note("json", `The text needed syntax repair: ${parsed.repaired.join(", ")}.`));
+    blocking.push(...parsed.validation.errors.map((issue) => note(issue.path, issue.message)));
+    warnings.push(...parsed.validation.warnings.map((issue) => note(issue.path, issue.message)));
+  }
+
+  const draft = "validation" in parsed && parsed.kind === "valid" ? parsed.validation.draft : null;
+  if (draft) {
+    const problem = previewSmartSetupApply(draft);
+    if (problem) blocking.push(note("apply", `${problem.message} ${problem.details}`));
+    for (const finding of validateCommercialDraft(draft)) {
+      const { kind, groupId, rowId, columnId, itemId, field } = finding.location;
+      warnings.push(note([kind, groupId, rowId, columnId, itemId, field].filter(Boolean).join(" / "), `${finding.title}: ${finding.message}`));
+    }
+    const { pricing } = draft;
+    summary = {
+      workstation_rows: pricing.workstationRows.length,
+      base_model_rows: pricing.baseModelRows.length,
+      price_matrices: pricing.priceMatrices.length,
+      modular_groups: pricing.modularGroups.length,
+      option_groups: draft.optionGroups.length,
+      material_suggestions: draft.materialSuggestions.length,
+    };
+
+    const name = draft.template.templateName?.trim();
+    if (!args.brand_id) warnings.push(note("duplicate check", "Skipped: give brand_id to check for an existing product with this name."));
+    else if (name) {
+      // Escaped so the name is matched literally (case-insensitive), not as a pattern.
+      let query = client.from("product_templates").select("id,template_name").eq("brand_id", args.brand_id).ilike("template_name", name.replace(/[\\%_]/g, "\\$&"));
+      if (args.category_id) query = query.or(`main_category_id.eq.${args.category_id},sub_category_id.eq.${args.category_id}`);
+      const matches = (unwrap(await query.limit(5), "products") ?? []) as Array<{ id: string; template_name: string }>;
+      for (const match of matches) warnings.push(note("template.templateName", `A product called "${match.template_name}" already exists for this brand (id ${match.id}).`));
+    }
+  }
+
+  return {
+    status: blocking.length ? "blocked" as const : "ok" as const,
+    blocking: blocking.slice(0, MAX_ROWS),
+    blocking_total: blocking.length,
+    warnings: warnings.slice(0, MAX_ROWS),
+    warnings_total: warnings.length,
+    summary,
+    saved: false,
+  };
+}

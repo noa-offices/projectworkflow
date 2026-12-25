@@ -6,6 +6,7 @@ import type { AccountStatus, AppRole } from "@/lib/supabase/types";
 import { isClientPaymentAttachmentManager } from "@/lib/projects/client-payment-attachment-permissions";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
 import { activeUserRedirect } from "@/lib/auth-access";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 export type UserProfile = {
   id: string;
@@ -30,10 +31,7 @@ export type AuthenticatedUser = {
 // Per-request memoisation (React cache): one render/request does each lookup once, nothing is shared across requests.
 export const getRequestUser = cache(async () => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return user;
+  return getBrowserUser(supabase);
 });
 
 export const getProfileForUser = cache(async function getProfileForUser(userId: string) {
@@ -248,18 +246,21 @@ export async function requireRecordsManager(): Promise<AuthenticatedUser> {
   return authenticatedUser;
 }
 
+export function canUseQuotations(role: AppRole | null | undefined): boolean {
+  return (
+    role === "system_owner" ||
+    role === "admin_manager" ||
+    role === "procurement_manager" ||
+    role === "sales_designer" ||
+    role === "sales_coordinator" ||
+    role === "designer"
+  );
+}
+
 export async function requireQuotationActionUser(): Promise<AuthenticatedUser> {
   const authenticatedUser = await requireActiveUser();
-  const role = authenticatedUser.profile?.role;
 
-  if (
-    role !== "system_owner" &&
-    role !== "admin_manager" &&
-    role !== "procurement_manager" &&
-    role !== "sales_designer" &&
-    role !== "sales_coordinator" &&
-    role !== "designer"
-  ) {
+  if (!canUseQuotations(authenticatedUser.profile?.role)) {
     redirect("/dashboard");
   }
 

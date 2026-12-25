@@ -23,3 +23,15 @@ export function safeAuthRedirectPath(value: string | null | undefined): string {
 
   return value;
 }
+
+/** Where a successful sign-in goes: the safe return path if one was given, otherwise the dashboard as before. */
+export function signedInDestination(next: string | null | undefined): string {
+  const path = safeAuthRedirectPath(next);
+  return path === "/" ? "/dashboard" : path;
+}
+
+/** The sign-in page with a message, keeping the return path across a failed attempt. */
+export function loginPath(message: string, next: string | null | undefined): string {
+  const path = safeAuthRedirectPath(next);
+  return `/login?message=${encodeURIComponent(message)}${path === "/" ? "" : `&next=${encodeURIComponent(path)}`}`;
+}

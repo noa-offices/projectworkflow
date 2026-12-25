@@ -24,7 +24,7 @@ function harness(role = "warehouse_staff", lookupError = false, signedIn = true)
   let updateError = false;
   const client = {
     auth: {
-      getUser: async () => ({ data: { user: signedIn ? { id: "reset-user" } : null } }),
+      getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: signedIn ? { id: "reset-user" } : null } }),
       exchangeCodeForSession: async (code: string) => { exchanged.push(code); },
       updateUser: async (input: unknown) => { updates.push(input); return { error: updateError ? { message: "failed" } : null }; },
     },

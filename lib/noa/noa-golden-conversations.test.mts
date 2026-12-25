@@ -9,7 +9,7 @@ installNoaGoldenFixtures(mock, { mockDatabase: false });
 // Offline fake scoped to the Phase 2 executors' own reads (auth gate, quotations by id, by status).
 // Every other table stays unseeded, exactly like the harness default.
 mock.module("@/lib/supabase/server", { namedExports: { createClient: async () => ({
-  auth: { getUser: async () => ({ data: { user: { id: "golden-user", user_metadata: {} } } }) },
+  auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: { id: "golden-user", user_metadata: {} } } }) },
   from(table: string) {
     if (table === "profiles") return { select: () => ({ eq: () => ({ single: async () => ({ data: { id: "golden-user", role: "sales_designer", account_status: "active" }, error: null }) }) }) };
     if (table !== "quotations") throw new Error("Unseeded database access");

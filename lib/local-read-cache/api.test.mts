@@ -20,7 +20,7 @@ class Query {
   }
 }
 const createDb = async () => ({
-    auth: { getUser: async () => ({ data: { user }, error: null }) },
+    auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user }, error: null }) },
     from: (table: string) => new Query(table),
     rpc: async () => ({ data: variationRows, error: null }),
   }) as unknown as SupabaseClient;

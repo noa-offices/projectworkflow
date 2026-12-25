@@ -15,7 +15,7 @@ mock.module("@/lib/audit-log", { namedExports: {
 } });
 mock.module("@/lib/supabase/server", { namedExports: {
   createClient: async () => ({
-    auth: { getUser: async () => ({ data: { user: { id: "user-1" } } }) },
+    auth: { getSession: async () => ({ data: { session: null } }), getUser: async () => ({ data: { user: { id: "user-1" } } }) },
     from: (table: string) => {
       if (table === "profiles") {
         return {

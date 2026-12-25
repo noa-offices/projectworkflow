@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import test, { mock } from "node:test";
+
+mock.module("server-only", { defaultExport: {} });
+
+const { handleMcpRequest } = await import("./handler");
+const { isAllowedRedirectUri, isAllowedRedirectUrl, ALLOWED_REDIRECT_URIS, mcpEnabled } = await import("./config");
+const { toolsForRole } = await import("./tools");
+const { splitIntoParts, setupGuide, getProductTemplate } = await import("./products");
+const { checkProductJson } = await import("./product-json");
+const { signedInDestination, loginPath } = await import("../auth-redirect");
+
+type Row = Record<string, unknown>;
+
+/** A read-only stand-in for supabase-js: `eq` filters rows, every write method is absent, so a write would throw. */
+function fakeClient(tables: Record<string, Row[]>, userId: string | null = "u1") {
+  return {
+    auth: {
+      getUser: async () => userId
+        ? { data: { user: { id: userId } }, error: null }
+        : { data: { user: null }, error: { message: "bad jwt" } },
+    },
+    from(table: string) {
+      let rows = tables[table] ?? [];
+      const chain: Record<string, unknown> = {};
+      for (const name of ["select", "order", "limit", "range", "or", "in", "ilike", "is", "not", "returns"]) chain[name] = () => chain;
+      chain.eq = (column: string, value: unknown) => { rows = rows.filter((row) => row[column] === undefined || row[column] === value); return chain; };
+      chain.maybeSingle = async () => ({ data: rows[0] ?? null, error: null });
+      chain.then = (done: (value: unknown) => unknown) => done({ data: rows, count: rows.length, error: null });
+      return chain;
+    },
+  };
+}
+
+const jwt = (claims: Row) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+const CONNECTOR = jwt({ sub: "u1", client_id: "c1" });
+const BROWSER = jwt({ sub: "u1" });
+const profile = (role: string, account_status = "active") => ({ id: "u1", full_name: "Test Person", email: "t@example.test", role, account_status });
+
+function deps(role = "admin_manager", options: { status?: string; userId?: string | null; enabled?: boolean; requireClientId?: boolean } = {}) {
+  return {
+    enabled: options.enabled ?? true,
+    requireClientId: options.requireClientId ?? true,
+    createClient: () => fakeClient({ profiles: [profile(role, options.status)] }, options.userId === undefined ? "u1" : options.userId) as never,
+  };
+}
+
+function rpc(method: string, params: Row = {}, token: string | null = CONNECTOR) {
+  return new Request("http://localhost/api/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+}
+
+async function result(response: Response) {
+  const text = await response.text();
+  const json = text.trimStart().startsWith("{") ? text : text.split("\n").find((line) => line.startsWith("data:"))!.slice(5);
+  return JSON.parse(json);
+}
+
+const listNames = async (role: string) => {
+  const body = await result(await handleMcpRequest(rpc("tools/list"), deps(role)));
+  return (body.result.tools as Array<{ name: string }>).map((tool) => tool.name).sort();
+};
+
+test("kill switch off returns 404, and only the exact string true turns it on", async () => {
+  assert.equal((await handleMcpRequest(rpc("tools/list"), deps("system_owner", { enabled: false }))).status, 404);
+  assert.equal(mcpEnabled({ MCP_ENABLED: "true" }), true);
+  for (const value of [undefined, "TRUE", "1", "yes", ""]) assert.equal(mcpEnabled({ MCP_ENABLED: value }), false);
+});
+
+test("a missing or invalid token is 401 and points at the resource metadata", async () => {
+  for (const response of [
+    await handleMcpRequest(rpc("tools/list", {}, null), deps()),
+    await handleMcpRequest(rpc("tools/list"), deps("system_owner", { userId: null })),
+  ]) {
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get("www-authenticate"), 'Bearer resource_metadata="https://erp.noaoffices.com/.well-known/oauth-protected-resource"');
+  }
+});
+
+test("production refuses a browser session token; local development accepts it", async () => {
+  assert.equal((await handleMcpRequest(rpc("tools/list", {}, BROWSER), deps())).status, 401);
+  assert.equal((await handleMcpRequest(rpc("tools/list", {}, BROWSER), deps("system_owner", { requireClientId: false }))).status, 200);
+});
+
+test("an inactive account is refused", async () => {
+  for (const status of ["disabled", "pending"]) {
+    assert.equal((await handleMcpRequest(rpc("tools/list"), deps("system_owner", { status }))).status, 403);
+  }
+});
+
+test("tools are gated by role", async () => {
+  const all = [
+    "check_product_json", "get_product_setup_guide", "get_product_template", "get_project_payment_status",
+    "get_quotation_summary", "list_brands", "list_product_categories", "search_product_templates", "search_quotations", "whoami",
+  ];
+  const withoutPayments = all.filter((name) => name !== "get_project_payment_status");
+  assert.deepEqual(await listNames("system_owner"), all);
+  assert.deepEqual(await listNames("admin_manager"), all);
+  for (const role of ["procurement_manager", "sales_designer", "sales_coordinator", "designer"]) assert.deepEqual(await listNames(role), withoutPayments, role);
+  for (const role of ["warehouse_staff", "viewer"]) assert.deepEqual(await listNames(role), ["whoami"], role);
+  assert.equal(toolsForRole(null).length, 1);
+});
+
+test("a tool outside the role cannot be called by name", async () => {
+  const body = await result(await handleMcpRequest(rpc("tools/call", { name: "list_brands", arguments: {} }), deps("viewer")));
+  assert.ok(body.error || body.result.isError);
+});
+
+test("a tool call is logged with user, tool and outcome only", async () => {
+  const lines: unknown[][] = [];
+  const info = mock.method(console, "info", (...args: unknown[]) => { lines.push(args); });
+  await handleMcpRequest(rpc("tools/call", { name: "whoami", arguments: {} }), deps("viewer"));
+  info.mock.restore();
+  assert.deepEqual(lines, [["[mcp] tool", { userId: "u1", tool: "whoami", ok: true }]]);
+});
+
+test("only Claude's redirect addresses are accepted", () => {
+  assert.deepEqual([...ALLOWED_REDIRECT_URIS], ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
+  assert.equal(isAllowedRedirectUri("https://claude.ai/api/mcp/auth_callback"), true);
+  for (const uri of [
+    "https://claude.ai.evil.test/api/mcp/auth_callback", "http://claude.ai/api/mcp/auth_callback",
+    "https://claude.ai/api/mcp/auth_callback?x=1", "http://localhost:3118/callback", "", "not a url",
+  ]) assert.equal(isAllowedRedirectUri(uri), false, uri);
+  assert.equal(isAllowedRedirectUrl("https://claude.com/api/mcp/auth_callback?code=abc&state=def"), true);
+  for (const url of [
+    "https://evil.test/api/mcp/auth_callback?code=abc", "https://claude.ai@evil.test/api/mcp/auth_callback",
+    "https://user@claude.ai/api/mcp/auth_callback", "https://claude.ai/other",
+  ]) assert.equal(isAllowedRedirectUrl(url), false, url);
+});
+
+test("the setup guide returns one focus in parts, never whole", () => {
+  const text = `${"a".repeat(20_000)}\n${"b".repeat(20_000)}\n${"c".repeat(70_000)}`;
+  const parts = splitIntoParts(text);
+  assert.equal(parts.join(""), text);
+  assert.ok(parts.every((part) => part.length <= 30_000));
+
+  const first = setupGuide({ focus: "modular" });
+  assert.match(first, /^PART 1 OF \d+/);
+  assert.ok(first.length < 31_000);
+  assert.throws(() => setupGuide({ focus: "full" }), /focus/i);
+  assert.throws(() => setupGuide({}), /focus/i);
+  assert.throws(() => setupGuide({ focus: "modular", part: 99 }), /part/i);
+  assert.match(setupGuide({ planning_focus: "general" }), /^PART 1 OF \d+/);
+});
+
+const TEMPLATE = {
+  id: "11111111-1111-4111-8111-111111111111", template_name: "Test Chair", brand_id: "b1", is_active: true, currency: "AED",
+  variant_pricing: { columns: ["A", "B"], base_price: 1200, rows: [{ label: "Chair", price: 950, unit_cost: "700" }] },
+};
+
+test("get_product_template includes price amounts only when the role may see prices", async () => {
+  const client = fakeClient({ product_templates: [TEMPLATE] });
+  const without = await getProductTemplate(client as never, { template_id: TEMPLATE.id });
+  assert.equal(without.prices_included, false);
+  assert.doesNotMatch(JSON.stringify(without.pricing), /950|1200|700/);
+
+  const withPrices = await getProductTemplate(client as never, { template_id: TEMPLATE.id }, true);
+  assert.equal(withPrices.prices_included, true);
+  assert.match(JSON.stringify(withPrices.pricing), /1200/);
+  assert.match(JSON.stringify(withPrices.pricing), /950/);
+});
+
+test("get_product_template through the endpoint shows prices to price-visible roles and refuses the rest", async () => {
+  const call = async (role: string) => {
+    const roleDeps = { ...deps(role), createClient: () => fakeClient({ profiles: [profile(role)], product_templates: [TEMPLATE] }) as never };
+    return result(await handleMcpRequest(rpc("tools/call", { name: "get_product_template", arguments: { template_id: TEMPLATE.id } }), roleDeps));
+  };
+  for (const role of ["system_owner", "admin_manager", "procurement_manager", "sales_designer", "sales_coordinator", "designer"]) {
+    const body = await call(role);
+    assert.match(JSON.stringify(body), /950/, role);
+  }
+  for (const role of ["warehouse_staff", "viewer"]) {
+    const body = await call(role);
+    assert.ok(body.error || body.result.isError, role);
+    assert.doesNotMatch(JSON.stringify(body), /950/, role);
+  }
+});
+
+const goodJson = JSON.stringify({
+  version: 1,
+  template: { templateName: "Test Chair" },
+  defaultCurrency: "AED",
+  pricing: { workstationRows: [], baseModelRows: [{ id: "r1", label: "Chair", price: 100 }], priceMatrices: [], modularGroups: [] },
+});
+
+test("check_product_json accepts a good draft and reports a duplicate name, writing nothing", async () => {
+  const client = fakeClient({ product_templates: [{ id: "t1", template_name: "Test Chair", brand_id: "b1" }] });
+  const checked = await checkProductJson(client as never, { json: goodJson, brand_id: "b1" });
+  assert.equal(checked.status, "ok", JSON.stringify(checked));
+  assert.equal(checked.summary?.base_model_rows, 1);
+  assert.ok(checked.warnings.some((warning) => /already/i.test(warning.message)), JSON.stringify(checked.warnings));
+});
+
+test("check_product_json blocks broken JSON and an invalid draft", async () => {
+  const broken = await checkProductJson(fakeClient({}) as never, { json: "{ nope" });
+  assert.equal(broken.status, "blocked");
+  assert.ok(broken.blocking.length > 0);
+  const invalid = await checkProductJson(fakeClient({}) as never, { json: "{\"version\":99}" });
+  assert.equal(invalid.status, "blocked");
+  assert.ok(invalid.blocking.length > 0);
+});
+
+test("sign-in returns to a safe next path and otherwise goes to the dashboard as before", () => {
+  assert.equal(signedInDestination("/oauth/consent?authorization_id=abc"), "/oauth/consent?authorization_id=abc");
+  for (const value of ["", null, undefined, "/", "https://evil.test", "//evil.test", "/%2F%2Fevil.test"]) {
+    assert.equal(signedInDestination(value), "/dashboard", String(value));
+  }
+  assert.equal(loginPath("Invalid email or password.", ""), "/login?message=Invalid%20email%20or%20password.");
+  assert.equal(loginPath("Nope", "/oauth/consent?authorization_id=abc"), "/login?message=Nope&next=%2Foauth%2Fconsent%3Fauthorization_id%3Dabc");
+});

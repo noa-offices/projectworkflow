@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { signOut } from "@/app/auth/actions";
 import { createClient } from "@/lib/supabase/server";
 import type { AccountStatus, AppRole } from "@/lib/supabase/types";
+import { getBrowserUser } from "@/lib/auth-connector";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +16,7 @@ type PendingProfile = {
 
 export default async function PendingApprovalPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getBrowserUser(supabase);
 
   if (!user) {
     redirect("/login");
