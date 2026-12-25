@@ -8,6 +8,8 @@ import { LockedQuotationView } from "@/components/quotations/quotation-locked-vi
 import { isQuotationLocked } from "@/lib/quotations/quotation-lock";
 import { DocumentSetupDialog } from "@/components/quotations/document-setup-dialog";
 import { LocalQuotationBuilder } from "@/components/quotations/local-quotation-builder";
+import { ClaudePicksAutoAdd } from "@/components/quotations/claude-picks-auto-add";
+import { parseQuotePicksPayload } from "@/lib/products/quote-picks-draft";
 import { canReconfigureLocalQuotation } from "@/components/quotations/local-reconfigure";
 import { OpportunityQuotationLinkSync } from "@/components/quotations/opportunity-quotation-link-sync";
 import {
@@ -46,7 +48,7 @@ export const dynamic = "force-dynamic";
 
 type PageProps = {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ message?: string }>;
+  searchParams?: Promise<{ message?: string; claude_picks?: string }>;
 };
 
 type Quotation = {
@@ -88,7 +90,8 @@ type QuotationItem = Parameters<typeof createWorkspaceFromServerSnapshot>[0]["it
 
 export default async function LocalQuotationBuilderPage({ params, searchParams }: PageProps) {
   const { id } = await params;
-  const message = (await searchParams)?.message;
+  const query = await searchParams;
+  let message = query?.message;
   const { profile, user } = await requireActiveUser();
   const canManageProductLibrary = canUseProductLibrary(profile?.role);
   const supabase = await createSupabaseClient();
@@ -105,6 +108,19 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
   if (quotationError || !quotation) notFound();
   if (isQuotationLocked(quotation)) {
     return <LockedQuotationView quotation={quotation} role={profile?.role} />;
+  }
+
+  // Opened from Claude's link: add the picks first (the app's own add actions), then the builder opens fresh.
+  if (query?.claude_picks && /^[0-9a-f-]{36}$/i.test(query.claude_picks)) {
+    const { data: draft } = await supabase.from("mcp_drafts").select("id,kind,status,payload,target_record_id").eq("id", query.claude_picks)
+      .maybeSingle<{ id: string; kind: string; status: string; payload: unknown; target_record_id: string | null }>();
+    const picks = draft?.kind === "quote_picks" ? parseQuotePicksPayload(draft.payload) : null;
+    if (draft && picks && draft.status === "pending" && draft.target_record_id === quotation.id && quotation.status === "draft") {
+      return <ClaudePicksAutoAdd draftId={draft.id} quotationId={quotation.id} quotationLabel={quotation.quotation_no ?? quotation.title} title={picks.title}
+        sections={picks.sections.map((section) => ({ title: section.title, kind: section.kind }))}
+        addByHand={(picks.skipped ?? []).map((item) => `${item.name} × ${item.qty}`)} />;
+    }
+    message = message ?? (draft?.status === "applied" ? "Claude's picks were already added to a quotation." : "Claude's picks could not be added here. Open the picks link to choose a quotation.");
   }
 
   const projectId = validUuidOrNull(quotation.project_id);

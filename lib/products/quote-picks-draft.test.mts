@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addProductFormFields, groupOfRow, parseQuotePicksPayload, redirectMessage } from "./quote-picks-draft";
+import { addProductFormFields, groupOfRow, parseQuotePicksPayload, quotePicksSummary, redirectMessage } from "./quote-picks-draft";
 
 test("a pick becomes the fields of the app's add product form", () => {
   const fields = addProductFormFields({ template_id: "t1", name: "Chair", qty: 4, category_row_id: "r1", price_column: "grade-a", accessory_quantities: { a1: 2, a2: 0 } },
@@ -28,4 +28,9 @@ test("linked products go into the same line", () => {
     { quotationId: "q1", sectionId: "s1", defaultComponentIds: [] });
   const linked = fields.filter(([key]) => key === "linked_product_selection").map(([, value]) => JSON.parse(value));
   assert.deepEqual(linked, [{ linkId: "l1", instanceId: "l1-default", qty: 6, categoryRowId: "r1", category: "cat-b", variantRowId: "", label: "" }]);
+});
+
+test("the builder notice says how many were added and what to add by hand", () => {
+  assert.equal(quotePicksSummary({ added: 5, problems: [] }, []), "Claude's picks: 5 products added.");
+  assert.equal(quotePicksSummary({ added: 1, problems: [{ name: "Juno", reason: "Could not be added." }] }, ["Pedestal × 6"]), "Claude's picks: 1 product added. Add by hand: Juno (Could not be added.); Pedestal × 6.");
 });

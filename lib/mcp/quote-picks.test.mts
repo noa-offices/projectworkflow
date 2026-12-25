@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fromPrice, linkedRecipeSelections, modularBuild, priceBands, priceColumnId, screenIncluded } from "./quote-picks";
+import { fromPrice, linkedRecipeSelections, modularBuild, priceBands, priceColumnId, quotePicksLink, screenIncluded } from "./quote-picks";
 
 test("price bands split a list into thirds; short lists are mid", () => {
   assert.deepEqual(priceBands([100, 200, 300, 400, 500, 600, null]), ["entry", "entry", "mid", "mid", "premium", "premium", null]);
@@ -44,4 +44,9 @@ test("linked choices become gallery recipe selections", () => {
   assert.deepEqual(linkedRecipeSelections([{ link_id: "l1", qty: 6, category_row_id: "r1", price_column: "cat-b" }, { link_id: "l2", qty: 0 }]), {
     "l1:l1-default": { category_id: "r1", fabric_category: "cat-b", instance_quantity: 6, accessory_quantities: {} },
   });
+});
+
+test("the picks link opens the builder when a quotation was chosen", () => {
+  assert.equal(quotePicksLink("d1", "q1"), "https://erp.noaoffices.com/quotations/q1/local-builder?claude_picks=d1");
+  assert.equal(quotePicksLink("d1"), "https://erp.noaoffices.com/quotations/claude-picks/d1");
 });

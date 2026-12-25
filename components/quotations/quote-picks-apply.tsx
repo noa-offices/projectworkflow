@@ -3,7 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { addPickSectionAction, finishQuotePicksAction, type PickSectionResult } from "@/app/quotations/claude-picks/actions";
+import type { PickSectionResult } from "@/app/quotations/claude-picks/actions";
+import { hasUnsavedLocalQuotation, runQuotePicks } from "@/components/quotations/quote-picks-runner";
 
 type Option = { id: string; label: string };
 
@@ -19,32 +20,24 @@ export function QuotePicksApply({ draftId, sections, quotations }: { draftId: st
   const apply = async () => {
     if (busy || !quotationId) { setMessage("Choose a quotation first."); return; }
     if (!window.confirm(`Add ${sections.length} section${sections.length === 1 ? "" : "s"} of products to this quotation? Close the quotation in the builder first.`)) return;
+    if (await hasUnsavedLocalQuotation(quotationId)) {
+      setMessage("This quotation has builder changes in this browser that are not saved yet. Open it, press Save to Software, then come back.");
+      return;
+    }
     setBusy(true); setFailed([]);
-    const problems: PickSectionResult["failed"] = [];
-    let added = 0;
-    let parent: string | null = null;
     try {
-      for (let index = 0; index < sections.length; index += 1) {
-        setMessage(`Adding section ${index + 1} of ${sections.length}: ${sections[index].title}...`);
-        const result = await addPickSectionAction(draftId, quotationId, index, sections[index].kind === "sub" ? parent : null);
-        if (sections[index].kind === "main") parent = result.sectionId;
-        added += result.added;
-        problems.push(...result.failed);
-      }
-      if (!added) {
+      const run = await runQuotePicks(draftId, quotationId, sections, setMessage);
+      setFailed(run.problems);
+      if (!run.finished) {
         setMessage("Nothing was added to the quotation, so these picks stay open. The reasons are below.");
-        setFailed(problems);
         return;
       }
-      await finishQuotePicksAction(draftId, quotationId);
-      setMessage(`${added} product${added === 1 ? "" : "s"} added.${problems.length ? " Some need your attention:" : " Opening the quotation..."}`);
-      setFailed(problems);
+      setMessage(`${run.added} product${run.added === 1 ? "" : "s"} added.${run.problems.length ? " Some need your attention:" : " Opening the quotation..."}`);
       setDoneId(quotationId);
       // Straight to the builder when everything went in; stay here when something needs adding by hand.
-      if (!problems.length) router.push(`/quotations/${quotationId}/local-builder`);
+      if (!run.problems.length) router.push(`/quotations/${quotationId}/local-builder`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not add the picks.");
-      setFailed(problems);
     } finally { setBusy(false); }
   };
 

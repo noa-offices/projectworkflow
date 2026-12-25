@@ -303,10 +303,11 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_quote_picks_draft",
-    description: "Use ONLY after the person agreed to the picks table in the chat. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: there the person picks one of their quotations and presses Add to this quotation, and the app adds the lines with its normal pricing. Nothing is added to a quotation before that. Give draft_id to replace one of your pending picks drafts.",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask which of their draft quotations the picks go into (its quotation number, for example QN-0003-002) and pass it as quotation_no; if they have none, they create one in the app first. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order (kind main for a floor or building, sub for a room under it) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines there with the app's normal pricing; without it, a page where the person picks a quotation. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts.",
     input: z.object({
       title: z.string().min(1).max(200),
       budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),
+      quotation_no: z.string().max(40).optional(),
       sections: z.array(z.object({ title: z.string().min(1).max(200), kind: z.enum(["main", "sub"]).optional(), items: z.array(z.object({
           template_id: id,
           qty: z.number().int().min(1).max(9999),
