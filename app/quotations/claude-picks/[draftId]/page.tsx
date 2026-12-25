@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { QuotePicksApply } from "@/components/quotations/quote-picks-apply";
 import { requireRecordsManager } from "@/lib/auth";
@@ -10,7 +11,7 @@ export default async function ClaudeQuotePicksPage({ params }: { params: Promise
   const { draftId } = await params;
   const { user, profile, displayName } = await requireRecordsManager();
   const supabase = await createClient();
-  const { data: draft } = await supabase.from("mcp_drafts").select("id,kind,status,title,payload,created_at").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; title: string; payload: unknown; created_at: string }>();
+  const { data: draft } = await supabase.from("mcp_drafts").select("id,kind,status,title,payload,created_at,applied_record_id").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; title: string; payload: unknown; created_at: string; applied_record_id: string | null }>();
   const payload = draft?.kind === "quote_picks" ? parseQuotePicksPayload(draft.payload) : null;
   const { data: quotations } = await supabase.from("quotations").select("id,quotation_no,title,revision_no,updated_at").eq("is_active", true).eq("status", "draft").order("updated_at", { ascending: false }).limit(40);
   const total = payload ? payload.sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.unit_price_aed ?? 0) * item.qty, 0) : 0;
@@ -35,7 +36,7 @@ export default async function ClaudeQuotePicksPage({ params }: { params: Promise
             <ul className="mt-1 list-disc pl-5 text-xs text-amber-900">{payload.skipped.map((item, index) => <li key={index}>{item.section}: {item.name} × {item.qty}. {item.reason}{item.note ? ` (${item.note})` : ""}</li>)}</ul>
           </div> : null}
         </section>
-        {draft.status === "pending" ? <QuotePicksApply draftId={draft.id} sections={payload.sections.map((section) => ({ title: section.title, kind: section.kind }))} quotations={((quotations ?? []) as Array<{ id: string; quotation_no: string | null; title: string | null; revision_no: number | null }>).map((row) => ({ id: row.id, label: [row.quotation_no, row.title].filter(Boolean).join(" · ") || "Untitled quotation" }))} /> : <p className="text-sm text-zinc-500">These picks were already {draft.status}.</p>}
+        {draft.status === "pending" ? <QuotePicksApply draftId={draft.id} sections={payload.sections.map((section) => ({ title: section.title, kind: section.kind }))} quotations={((quotations ?? []) as Array<{ id: string; quotation_no: string | null; title: string | null; revision_no: number | null }>).map((row) => ({ id: row.id, label: [row.quotation_no, row.title].filter(Boolean).join(" · ") || "Untitled quotation" }))} /> : <div className="flex flex-wrap items-center gap-3"><p className="text-sm text-zinc-500">These picks were already {draft.status}.</p>{draft.status === "applied" && draft.applied_record_id ? <Link href={`/quotations/${draft.applied_record_id}/local-builder`} className="inline-flex h-9 items-center rounded-md bg-emerald-800 px-4 text-sm font-semibold text-white">Open quotation</Link> : null}</div>}
       </>}
     </div>
   </ErpAppShell>;

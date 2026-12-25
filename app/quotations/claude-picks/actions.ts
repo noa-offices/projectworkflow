@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireRecordsManager } from "@/lib/auth";
 import { addProductFormFields, groupOfRow, parseQuotePicksPayload, redirectMessage } from "@/lib/products/quote-picks-draft";
 import { createClient } from "@/lib/supabase/server";
@@ -51,6 +50,10 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
   if (created !== "Section created.") return { sectionId: null, added: 0, failed: [{ name: section.title, reason: created || "Section could not be created." }] };
   const { data: newSection } = await client.from("quotation_sections").select("id").eq("quotation_id", quotationId).eq("section_title", section.title).eq("created_by", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string }>();
   if (!newSection) return { sectionId: null, added: 0, failed: [{ name: section.title, reason: "The new section could not be found." }] };
+  // The Product Library form sends the AED rate for each foreign currency (the app's default rates unless the user edits them); without it the add action refuses the product.
+  const { data: rateRows } = await client.from("currency_default_rates").select("currency,rate_to_aed");
+  const rateFields = ((rateRows ?? []) as Array<{ currency: string; rate_to_aed: number | string }>)
+    .filter((row) => Number(row.rate_to_aed) > 0).map((row): [string, string] => ["currency_exchange_rate", `${row.currency}:${Number(row.rate_to_aed)}`]);
   const failed: PickSectionResult["failed"] = [];
   let added = 0;
   for (const pick of section.items) {
@@ -66,7 +69,7 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
       modularGroupOf: (rowId) => groupOfRow(template.category_pricing, rowId),
       defaultComponentIds: ((components ?? []) as Array<{ id: string }>).map((row) => row.id),
     });
-    const message = await run(addProductTemplateToQuotation, [...fields, ["return_to", returnTo]]);
+    const message = await run(addProductTemplateToQuotation, [...fields, ...rateFields, ["return_to", returnTo]]);
     if (message !== "Product added to quotation.") { failed.push({ name: pick.name, reason: message || "Could not be added." }); continue; }
     added += 1;
     if (pick.qty > 1) {
@@ -83,5 +86,5 @@ export async function finishQuotePicksAction(draftId: string, quotationId: strin
   const { client } = await load(draftId, quotationId);
   await recalculateQuotationTotals(quotationId);
   await client.from("mcp_drafts").update({ status: "applied", applied_record_id: quotationId }).eq("id", draftId).eq("status", "pending");
-  revalidatePath(`/quotations/${quotationId}`);
+  // No revalidatePath here: refreshing the picks page would replace the result list before the person reads it. The builder loads fresh data when opened.
 }

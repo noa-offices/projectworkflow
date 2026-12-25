@@ -202,7 +202,11 @@ async function linkedProducts(client: SupabaseClient, templateId: string, includ
       ...(matrix.length && priceColumns.length ? { price_columns: priceColumns } : {}),
       choices: choices.slice(0, 40),
       ...(choices.length > 40 ? { more_choices: choices.length - 40 } : {}),
-      accessories: rows(child.accessory_pricing, "accessory_id").slice(0, 20),
+      accessory_groups: (Array.isArray(child.accessory_pricing) ? child.accessory_pricing as Array<Record<string, unknown>> : []).filter((group) => group.is_active !== false).slice(0, 15).map((group) => ({
+        group: group.group_name ?? group.id,
+        required: group.group_is_required === true,
+        items: rows([group], "accessory_id").slice(0, 8),
+      })),
     }];
   });
 }

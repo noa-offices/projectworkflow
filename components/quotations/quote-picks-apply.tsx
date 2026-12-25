@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { addPickSectionAction, finishQuotePicksAction, type PickSectionResult } from "@/app/quotations/claude-picks/actions";
 
 type Option = { id: string; label: string };
@@ -13,6 +14,7 @@ export function QuotePicksApply({ draftId, sections, quotations }: { draftId: st
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState<PickSectionResult["failed"]>([]);
   const [doneId, setDoneId] = useState("");
+  const router = useRouter();
 
   const apply = async () => {
     if (busy || !quotationId) { setMessage("Choose a quotation first."); return; }
@@ -29,10 +31,17 @@ export function QuotePicksApply({ draftId, sections, quotations }: { draftId: st
         added += result.added;
         problems.push(...result.failed);
       }
+      if (!added) {
+        setMessage("Nothing was added to the quotation, so these picks stay open. The reasons are below.");
+        setFailed(problems);
+        return;
+      }
       await finishQuotePicksAction(draftId, quotationId);
-      setMessage(`${added} product${added === 1 ? "" : "s"} added.${problems.length ? " Some need your attention:" : ""}`);
+      setMessage(`${added} product${added === 1 ? "" : "s"} added.${problems.length ? " Some need your attention:" : " Opening the quotation..."}`);
       setFailed(problems);
       setDoneId(quotationId);
+      // Straight to the builder when everything went in; stay here when something needs adding by hand.
+      if (!problems.length) router.push(`/quotations/${quotationId}/local-builder`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not add the picks.");
       setFailed(problems);
