@@ -489,3 +489,190 @@ export function resolveProductDimensionSnapshot({
 export function resolveProductOriginSnapshot(templateOrigin?: string | null, brandOrigin?: string | null) {
   return firstNonEmptySnapshotText(templateOrigin, brandOrigin);
 }
+
+// ── Modular workstation summary (guide style) ───────────────────────────────────────────────────
+// A desk / workstation template configured from direct-priced modules (starter + add-on desks or benches)
+// is written the way NOA quotes it: "Cluster of 4 workstations, 140x73x74cmH each, with … Includes …
+// Overall 280x145x74cmH." Driven by the template's category and each module's dimension, never by a
+// brand or product name, so new workstation products set up the same way follow automatically.
+
+export type ModularWorkstationItem = {
+  dimension?: string | null;
+  groupName?: string | null;
+  itemName?: string | null;
+  quantity?: number | null;
+  /** The module's group is a starter + add-on run (it has a modular composition rule). Side-by-side widths only add up in a run. */
+  inRun?: boolean | null;
+  /** Optional per-group override (modular group JSON `seats_per_module`); otherwise worked out from the module. */
+  seatsPerModule?: number | null;
+  specification?: string | null;
+};
+
+type ParsedModuleDimension = { width: number; depth: number; height: number; unit: "mm" | "cm"; labelled: boolean };
+
+const WORKSTATION_CATEGORY_PATTERN = /\b(?:desks?|workstations?|desking|benches|bench)\b/i;
+
+/** True for a template whose main or sub category is a desk / workstation / desking / bench category. */
+export function isWorkstationCategory(...categoryNames: Array<string | null | undefined>) {
+  return categoryNames.some((name) => WORKSTATION_CATEGORY_PATTERN.test(compactText(name)));
+}
+
+function parseNumber(value: string) {
+  const number = Number(value.replace(",", "."));
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+export function parseModuleDimension(value: string | null | undefined): ParsedModuleDimension | null {
+  const text = compactText(value);
+  if (!text) return null;
+  const unit: "mm" | "cm" = /\bcm\b/i.test(text) ? "cm" : "mm";
+  const labelled = (letter: string) => {
+    const match = text.match(new RegExp(`\\b${letter}\\s*[:.]?\\s*([\\d]+(?:[.,]\\d+)?)`, "i"));
+    return match ? parseNumber(match[1]) : null;
+  };
+  const width = labelled("W") ?? labelled("L");
+  const depth = labelled("D") ?? labelled("P");
+  const height = labelled("H");
+  if (width && depth && height) return { width, depth, height, unit, labelled: true };
+  const plain = text.match(/([\d]+(?:[.,]\d+)?)\s*[x×]\s*([\d]+(?:[.,]\d+)?)\s*[x×]\s*H?\s*([\d]+(?:[.,]\d+)?)/i);
+  if (!plain) return null;
+  const [a, b, c] = [parseNumber(plain[1]), parseNumber(plain[2]), parseNumber(plain[3])];
+  return a && b && c ? { width: a, depth: b, height: c, unit, labelled: false } : null;
+}
+
+function toCm(value: number, unit: "mm" | "cm") {
+  return Math.round(unit === "mm" ? value / 10 : value);
+}
+
+function cmSize(width: number, depth: number, height: number) {
+  return `${width}x${depth}x${height}cmH`;
+}
+
+function moduleSeats(item: ModularWorkstationItem, parsed: ParsedModuleDimension) {
+  const override = Math.trunc(Number(item.seatsPerModule));
+  if (Number.isFinite(override) && override > 0) return override;
+  const depthCm = toCm(parsed.depth, parsed.unit);
+  const label = `${compactText(item.groupName)} ${compactText(item.itemName)}`;
+  // A bench (back-to-back) module seats two people facing each other; a single desk module seats one.
+  return depthCm >= 120 || /\bbench\b/i.test(label) ? 2 : 1;
+}
+
+function withClause(specification: string | null | undefined) {
+  const text = compactText(stripCommercialAvailabilityNotes(specification)).replace(/[.;:\s]+$/g, "");
+  const match = text.match(/\bwith\s+(.+)$/i);
+  if (!match) return "";
+  // Keep the shared construction (legs, top); drop a trailing per-module detail such as "and a central bridge leg".
+  return match[1].replace(/,?\s*(?:and\s+)?a\s+central\b.*$/i, "").replace(/,\s*$/g, "").trim();
+}
+
+function simpleAccessoryName(name: string) {
+  return compactText(name)
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\s+(?:for|W\s*:|L\s*:)\s.*$/i, "")
+    .replace(/\s+\d.*$/, "")
+    .trim()
+    .toLowerCase();
+}
+
+function accessoryIncludePhrase(accessory: ProductSpecificationAccessoryInput) {
+  const quantity = Math.trunc(Number(accessory.qty));
+  const name = simpleAccessoryName(compactText(accessory.item_name));
+  if (!Number.isFinite(quantity) || quantity < 1 || !name) return "";
+  return quantity === 1 ? name : `${quantity} ${pluralizeModularLabel(name)}`;
+}
+
+function formatOverallDimension(parsed: ParsedModuleDimension[], width: number) {
+  const depth = Math.max(...parsed.map((item) => item.depth));
+  const height = Math.max(...parsed.map((item) => item.height));
+  const unit = parsed[0].unit;
+  const number = (value: number) => (Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10));
+  return parsed[0].labelled
+    ? `W:${number(width)} D:${number(depth)} H:${number(height)} ${unit}`
+    : `${number(width)} x ${number(depth)} x ${number(height)} ${unit}`;
+}
+
+/**
+ * Guide-style specification and overall dimension for a direct-priced modular workstation run.
+ * Returns null when the modules' sizes can't all be read (callers then keep the composition text).
+ */
+export function buildModularWorkstationSummary({
+  accessories = [],
+  brand,
+  baseSpecification,
+  items,
+  linkedProductSnapshots = [],
+  origin,
+  selectedOptionSnapshots = [],
+}: {
+  accessories?: ProductSpecificationAccessoryInput[];
+  brand?: string | null;
+  /** Template-level wording for the construction (e.g. "wooden top and metal base"); used before the module text. */
+  baseSpecification?: string | null;
+  items: ModularWorkstationItem[];
+  linkedProductSnapshots?: ProductSpecificationLinkedProductInput[];
+  origin?: string | null;
+  selectedOptionSnapshots?: ProductSpecificationOptionInput[];
+}): { specification: string; dimension: string; seats: number } | null {
+  const modules = items.flatMap((item) => {
+    const quantity = Math.trunc(Number(item.quantity));
+    const parsed = parseModuleDimension(item.dimension);
+    return Number.isFinite(quantity) && quantity > 0 ? [{ item, quantity, parsed }] : [];
+  });
+  if (!modules.length || modules.some((module) => !module.parsed || module.item.inRun === false)) return null;
+  const readable = modules as Array<{ item: ModularWorkstationItem; quantity: number; parsed: ParsedModuleDimension }>;
+  if (new Set(readable.map((module) => module.parsed.unit)).size > 1) return null;
+
+  const seats = readable.reduce((total, module) => total + module.quantity * moduleSeats(module.item, module.parsed), 0);
+  const totalModules = readable.reduce((total, module) => total + module.quantity, 0);
+
+  // Size of one place: module width × (module depth ÷ places across) × height, in whole cm.
+  const placeSizes = new Map<string, number>();
+  for (const module of readable) {
+    const across = moduleSeats(module.item, module.parsed) >= 2 ? 2 : 1;
+    const { width, depth, height, unit } = module.parsed;
+    const key = cmSize(toCm(width, unit), toCm(depth / across, unit), toCm(height, unit));
+    placeSizes.set(key, (placeSizes.get(key) ?? 0) + module.quantity * moduleSeats(module.item, module.parsed));
+  }
+
+  const construction = (() => {
+    const base = compactText(baseSpecification).replace(/[.;:\s]+$/g, "");
+    if (base) return /^with\b/i.test(base) ? base : `with ${base.charAt(0).toLowerCase()}${base.slice(1)}`;
+    const clause = readable.map((module) => withClause(module.item.specification)).find(Boolean);
+    return clause ? `with ${clause}` : "";
+  })();
+
+  const includes = uniqueFragments([
+    readable.some((module) => /top[\s-]*access/i.test(`${compactText(module.item.itemName)} ${compactText(module.item.specification)}`)) ? "top access" : "",
+    ...accessories.map((accessory) => accessoryIncludePhrase({ ...accessory, specification: null })),
+    ...selectedOptionSnapshots.map((snapshot) => componentSpecificationPhrase(snapshot).replace(/[.;:\s]+$/g, "")),
+    ...linkedProductSnapshots.map((snapshot) => linkedProductSpecificationPhrase(snapshot).replace(/[.;:\s]+$/g, "")),
+  ]).map((fragment) => fragment.charAt(0).toLowerCase() + fragment.slice(1));
+
+  const firstUnit = readable[0].parsed.unit;
+  const overallWidth = readable.reduce((total, module) => total + module.parsed.width * module.quantity, 0);
+  const overallWidthCm = toCm(overallWidth, firstUnit);
+  const overallDepthCm = toCm(Math.max(...readable.map((module) => module.parsed.depth)), firstUnit);
+  const overallHeightCm = toCm(Math.max(...readable.map((module) => module.parsed.height)), firstUnit);
+  const dimension = formatOverallDimension(readable.map((module) => module.parsed), overallWidth);
+
+  const sentences: string[] = [];
+  if (seats <= 1 && totalModules === 1) {
+    const only = readable[0];
+    const stem = compactText(stripCommercialAvailabilityNotes(only.item.specification)).replace(/[.;:\s]+$/g, "") ||
+      `Desk${construction ? ` ${construction}` : ""}`;
+    sentences.push(`${stem}, ${cmSize(overallWidthCm, overallDepthCm, overallHeightCm)}.`);
+  } else {
+    const sizeEntries = Array.from(placeSizes.entries());
+    const sizeText = sizeEntries.length === 1
+      ? `${sizeEntries[0][0]} each`
+      : naturalModularJoin(sizeEntries.map(([size, count]) => `${count} at ${size}`));
+    const allSingle = readable.every((module) => moduleSeats(module.item, module.parsed) === 1);
+    const lead = allSingle ? `Row of ${seats} workstations` : `Cluster of ${seats} workstations`;
+    sentences.push(`${lead}, ${sizeText}${construction ? `, ${construction}` : ""}.`);
+  }
+  if (includes.length) sentences.push(`Includes ${naturalModularJoin(includes)}.`);
+  if (totalModules > 1) sentences.push(`Overall ${cmSize(overallWidthCm, overallDepthCm, overallHeightCm)}.`);
+
+  const specification = appendBrandOriginLine(sentences.join(" "), brand, origin) ?? sentences.join(" ");
+  return { specification, dimension, seats };
+}

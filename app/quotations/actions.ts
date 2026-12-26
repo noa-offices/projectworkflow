@@ -118,6 +118,8 @@ import { quotationSalesFolderKey } from "@/lib/quotations/sales-attribution";
 import {
   buildCompanyStyleProductSpecification,
   buildModularCompositionSpecification,
+  buildModularWorkstationSummary,
+  isWorkstationCategory,
   resolveProductDimensionSnapshot,
   resolveFinalProductSpecification,
   resolveProductOriginSnapshot,
@@ -7206,6 +7208,27 @@ export async function addProductTemplateToQuotation(formData: FormData) {
         : undefined)
     : undefined;
   const proposedImagePath = productImageSnapshotPath(selectedProposedImage);
+  // A desk / workstation run of direct-priced modules is written guide style (places, size each, includes, overall size).
+  const modularWorkstationSummary = modularInUse && usesDirectModularPricing && isWorkstationCategory(categoryName)
+    ? buildModularWorkstationSummary({
+        items: selectedModularItems.map((item) => {
+          const group = modularGroups.find((candidate) => candidate.id === item.group_id) as
+            { group_name?: string | null; modular_composition?: unknown; seats_per_module?: unknown } | undefined;
+          return {
+            dimension: item.dimension,
+            groupName: group?.group_name ?? null,
+            inRun: Boolean(group?.modular_composition),
+            itemName: item.item_name,
+            quantity: item.qty,
+            seatsPerModule: Number(group?.seats_per_module) || null,
+            specification: item.specification,
+          };
+        }),
+        accessories: selectedAccessoryPricing,
+        linkedProductSnapshots: selectedLinkedProducts,
+        selectedOptionSnapshots,
+      })
+    : null;
   const modularCompositionSpecification = modularInUse
     ? buildModularCompositionSpecification({
         items: selectedModularItems.map((item) => ({
@@ -7227,7 +7250,7 @@ export async function addProductTemplateToQuotation(formData: FormData) {
   const variantSpecification = nativeSystemOption
     ? composeSystemAndMainSpecification(nativeSystemOption.row.specification, selectedVariantPricingRow?.specification)
     : selectedVariantPricingRow?.specification;
-  const companyStyleSpecification = buildCompanyStyleProductSpecification({
+  const companyStyleSpecification = modularWorkstationSummary?.specification ?? buildCompanyStyleProductSpecification({
     accessorySnapshots: usesDirectModularPricing ? [] : selectedAccessoryPricing,
     linkedProductSnapshots: selectedLinkedProducts,
     primarySpecification:
@@ -7269,7 +7292,8 @@ export async function addProductTemplateToQuotation(formData: FormData) {
   const dimensionSnapshot = resolveProductDimensionSnapshot({
     derivedDeskingDimension:
       modularInUse || derivedDesking
-        ? configuredDimension ?? derivedDesking?.dimensionValue ?? derivedDesking?.dimension
+        ? (modularWorkstationSummary ? configuredDimensionInput ?? modularWorkstationSummary.dimension : null) ??
+          configuredDimension ?? derivedDesking?.dimensionValue ?? derivedDesking?.dimension
         : null,
     selectedSizeLabel: selectedSizePricing?.label ?? null,
     selectedCategoryDimension: selectedCategoryPricingRow?.dimension ?? null,

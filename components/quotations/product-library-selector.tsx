@@ -115,6 +115,8 @@ import {
   buildCompanyStyleProductSpecification,
   buildDirectModularDimensionSuggestion,
   buildModularCompositionSpecification,
+  buildModularWorkstationSummary,
+  isWorkstationCategory,
   resolveProductDimensionSnapshot,
   resolveFinalProductSpecification,
   resolveProductOriginSnapshot,
@@ -2086,13 +2088,32 @@ export function ProductLibrarySelector({
                   const selectedWorkstationGroup = selectedSizeRow
                     ? activeWorkstationGroups.find((group) => group.items.some((row) => row.id === selectedSizeRow.id)) ?? null
                     : null;
-                  const suggestedDirectModularDimension = usesDirectModularPricing
+                  // A desk / workstation run of direct-priced modules is written guide style (places, size each, includes, overall size).
+                  const workstationModules = modularInUse && usesDirectModularPricing && isWorkstationCategory(mainCategory, subCategory)
+                    ? selectedModularItems.map((line) => {
+                        const group = modularGroups.find((candidate) => candidate.id === line.groupId) as
+                          { group_name?: string | null; modular_composition?: unknown; seats_per_module?: unknown } | undefined;
+                        return {
+                          dimension: line.row.dimension,
+                          groupName: group?.group_name ?? line.groupName ?? null,
+                          inRun: Boolean(group?.modular_composition),
+                          itemName: pricingDisplayName(line.row) || line.row.variant_name || "Modular item",
+                          quantity: line.qty,
+                          seatsPerModule: Number(group?.seats_per_module) || null,
+                          specification: line.row.specification,
+                        };
+                      })
+                    : null;
+                  const workstationDimension = workstationModules
+                    ? buildModularWorkstationSummary({ items: workstationModules })?.dimension ?? null
+                    : null;
+                  const suggestedDirectModularDimension = workstationDimension ?? (usesDirectModularPricing
                     ? buildDirectModularDimensionSuggestion(selectedModularItems.map((line) => ({
                         dimension: line.row.dimension,
                         itemName: pricingDisplayName(line.row) || line.row.variant_name || "Modular item",
                         quantity: line.qty,
                       })))
-                    : null;
+                    : null);
                   const hasConfiguredDimensionOverride = Boolean(configuredDimensionEditedByTemplate[template.id]);
                   const configuredDimension = modularInUse
                     ? suggestedDirectModularDimension ?? modularDefaults.defaultDimension ?? ""
@@ -2556,7 +2577,15 @@ export function ProductLibrarySelector({
                   const systemOptionSnapshot = nativeSystem.selected
                     ? systemSelectedOptionSnapshot(nativeSystem.selected.group.id, nativeSystem.selected.row, systemQuantity)
                     : null;
-                  const companyStyleSpecification = buildCompanyStyleProductSpecification({
+                  const workstationSpecification = workstationModules
+                    ? buildModularWorkstationSummary({
+                        items: workstationModules,
+                        accessories: accessorySnapshots,
+                        linkedProductSnapshots,
+                        selectedOptionSnapshots,
+                      })?.specification ?? null
+                    : null;
+                  const companyStyleSpecification = workstationSpecification ?? buildCompanyStyleProductSpecification({
                     accessorySnapshots: usesDirectModularPricing ? [] : accessorySnapshots,
                     linkedProductSnapshots,
                     primarySpecification:
