@@ -6,6 +6,7 @@ mock.module("server-only", { defaultExport: {} });
 const { handleMcpRequest } = await import("./handler");
 const { isAllowedRedirectUri, isAllowedRedirectUrl, ALLOWED_REDIRECT_URIS, mcpEnabled } = await import("./config");
 const { toolsForRole } = await import("./tools");
+const { canSeeConnectGuide } = await import("./connect-guide");
 const { splitIntoParts, setupGuide, getProductTemplate } = await import("./products");
 const { checkProductJson } = await import("./product-json");
 const { saveProductDraft, discardDraft } = await import("./drafts");
@@ -168,6 +169,11 @@ test("only Claude's and ChatGPT's redirect addresses are accepted", () => {
     "https://user@chatgpt.com/connector/oauth/abc?code=1",
     "https://chatgpt.com/other?code=1",
   ]) assert.equal(isAllowedRedirectUrl(url), false, url);
+});
+
+test("only owner and admin managers see the Connect AI assistant page for now", () => {
+  for (const role of ["system_owner", "admin_manager"]) assert.equal(canSeeConnectGuide(role), true, role);
+  for (const role of ["procurement_manager", "sales_designer", "sales_coordinator", "designer", "viewer", "warehouse_staff", "", null, undefined]) assert.equal(canSeeConnectGuide(role), false, String(role));
 });
 
 test("the setup guide returns one focus in parts, never whole", () => {
