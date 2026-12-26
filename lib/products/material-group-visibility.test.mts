@@ -6,7 +6,7 @@ import {
   materialGroupVisibilityLabels,
   normalizeMaterialGroupVisibilityTargets,
   visibleMaterialGroupLinks,
-} from "./material-group-visibility.ts";
+} from "./material-group-visibility";
 
 const bench = [
   { kind: "price_matrix", group_id: "dune-2seats" },
