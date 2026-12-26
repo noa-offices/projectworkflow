@@ -20,12 +20,40 @@ export type QuotePickItem = {
   linked?: Array<{ link_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; accessory_quantities?: Record<string, number> }>;
   /** Finishes picked from the product's linked material groups (same brand only), by link and material id. Names are for the review table. */
   finishes?: Array<{ link_id: string; material_id: string; group?: string; name?: string; code?: string | null }>;
+  /** A line discount set after the app adds the product (for example the discount this client got before). */
+  discount?: QuotePickDiscount;
+  /** The client history row this pick was rebuilt from, for the review table only. */
+  history_id?: string;
   /** What Claude saw, for the review table only. */
   unit_price_aed?: number | null;
   unit_price?: string;
   note?: string;
 };
-export type QuotePickSection = { title: string; kind: "main" | "sub"; items: QuotePickItem[] };
+export type QuotePickDiscount = { type: "percent" | "amount"; value: number };
+/**
+ * A manual item that is not in the Product Library (a local desk, a special piece). It becomes an ordinary manual row, the same
+ * as the builder's "+ Item Row": name, code, brand, specification, size, unit, qty, the price the person gave and an optional
+ * discount. Its picture (optional) is uploaded by Claude into the draft's private image folder under `key` and copied into the
+ * quotation when the row is added.
+ */
+export type QuotePickCustom = {
+  key: string;
+  name: string;
+  brand?: string;
+  code?: string;
+  specification?: string;
+  size?: string;
+  unit?: string;
+  qty: number;
+  /** The unit price the person gave, in `currency`. */
+  unit_price: number;
+  currency: string;
+  discount?: QuotePickDiscount;
+  note?: string;
+};
+/** A manual item quoted to this client before (client history): added with its old price, discount and picture. */
+export type QuotePickHistory = { history_id: string; name: string; qty?: number; unit_price?: number; currency?: string; note?: string };
+export type QuotePickSection = { title: string; kind: "main" | "sub"; items: QuotePickItem[]; custom?: QuotePickCustom[]; history?: QuotePickHistory[] };
 /** A product Claude picked that could not be priced; the person adds it by hand. */
 export type QuotePickSkipped = { section: string; name: string; qty: number; reason: string; note?: string };
 /** A new draft quotation the picks page creates (with the app's own quote number) before adding the picks. */
@@ -91,6 +119,13 @@ export function finishFormFields(rows: FinishFormRow[]): Array<[string, string]>
 
 export const MAX_PICK_SECTIONS = 40;
 export const MAX_PICK_ITEMS = 200;
+export const MAX_PICK_CUSTOM = 100;
+export const CUSTOM_KEY = /^custom-[a-z0-9-]{1,40}$/;
+
+/** Every entry of a section: library products, manual items and client-history items. */
+export function sectionEntryCount(section: { items: unknown[]; custom?: unknown[]; history?: unknown[] }): number {
+  return section.items.length + (section.custom?.length ?? 0) + (section.history?.length ?? 0);
+}
 
 export function parseQuotePicksPayload(value: unknown): QuotePicksPayload | null {
   if (!value || typeof value !== "object") return null;
@@ -98,6 +133,8 @@ export function parseQuotePicksPayload(value: unknown): QuotePicksPayload | null
   if (typeof payload.title !== "string" || !Array.isArray(payload.sections)) return null;
   for (const section of payload.sections) {
     if (!section || typeof section.title !== "string" || !Array.isArray(section.items)) return null;
+    if (section.custom !== undefined && !Array.isArray(section.custom)) return null;
+    if (section.history !== undefined && !Array.isArray(section.history)) return null;
   }
   return payload as QuotePicksPayload;
 }
@@ -108,8 +145,8 @@ export function parseQuotePicksPayload(value: unknown): QuotePicksPayload | null
  * parent), which shows its rows; a main section without products stays a header for the sub sections after it.
  */
 export type PickSectionPlacement = "main" | "sub" | "standalone";
-export function pickSectionPlacement(section: { kind: string; items: unknown[] }): PickSectionPlacement {
-  if (section.kind === "main") return section.items.length ? "standalone" : "main";
+export function pickSectionPlacement(section: { kind: string; items: unknown[]; custom?: unknown[]; history?: unknown[] }): PickSectionPlacement {
+  if (section.kind === "main") return sectionEntryCount(section) ? "standalone" : "main";
   return "sub";
 }
 
@@ -240,8 +277,30 @@ export function redirectMessage(error: unknown): { url: string; message: string 
 /** One short line for the builder's notice. */
 export function quotePicksSummary(run: { added: number; problems: Array<{ name: string; reason: string }> }, addByHand: string[]): string {
   const manual = [...run.problems.map((problem) => `${problem.name} (${problem.reason})`), ...addByHand];
-  const head = `Claude's picks: ${run.added} product${run.added === 1 ? "" : "s"} added.`;
+  const head = `Claude's picks: ${run.added} item${run.added === 1 ? "" : "s"} added.`;
   if (!manual.length) return head;
   const list = manual.slice(0, 6).join("; ");
   return `${head} Add by hand: ${list}${manual.length > 6 ? ` and ${manual.length - 6} more` : ""}.`.slice(0, 900);
+}
+
+/**
+ * The fields the app's own row autosave reads to fill a new manual row (the row itself is made by the app's blank-row action).
+ * Same-currency price goes straight in; a price in another currency goes in as 0 so no unconverted number reaches the totals.
+ */
+export function customRowFields(item: QuotePickCustom, quoteCurrency: string | null | undefined): { fields: Array<[string, string]>; currencyMismatch: boolean } {
+  const quote = (quoteCurrency || "AED").trim().toUpperCase();
+  const mismatch = item.currency.trim().toUpperCase() !== quote;
+  const discount = item.discount && item.discount.value > 0 && !mismatch ? item.discount : null;
+  const fields: Array<[string, string]> = [
+    ["item_name_snapshot", item.name],
+    ["item_code_snapshot", item.code ?? ""],
+    ["specification_snapshot", item.specification ?? ""],
+    ["size_snapshot", item.size ?? ""],
+    ["unit_label", item.unit?.trim() || "Pc"],
+    ["qty", String(item.qty)],
+    ["unit_price", String(mismatch ? 0 : item.unit_price)],
+    ["discount_type", discount?.type ?? "amount"],
+    ["discount_value", String(discount?.value ?? 0)],
+  ];
+  return { fields, currencyMismatch: mismatch };
 }
