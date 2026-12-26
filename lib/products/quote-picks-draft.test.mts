@@ -79,3 +79,28 @@ test("4 linked screens with brackets go in as 4 screens of 1 when the link allow
   const noAccessory = addProductFormFields({ ...pick, linked: [{ link_id: "L", qty: 4, category_row_id: "r" }] }, { ...base, multipleLinkIds: new Set(["L"]) });
   assert.deepEqual(selections(noAccessory).map((row) => row.qty), [4], "without accessories one line of 4 is fine");
 });
+
+import { pickConfigurationRecipeField } from "./quote-picks-draft";
+import { recipeFromLine } from "./saved-setups/line-recipe";
+
+test("Claude's picks carry the configuration recipe, so the builder offers Reconfigure", () => {
+  const templateId = "7b0e7f62-1c1f-4d8e-9d55-2a3c7f1a9b01";
+  const pick = { template_id: templateId, name: "Oxi_L", qty: 1, modular_quantities: { starter: 1, middle: 3 }, accessory_quantities: { tray: 4 },
+    linked: [{ link_id: "screen-link", qty: 4, variant_row_id: "melamine", accessory_quantities: { bracket: 4 } }] };
+  const fields = pickConfigurationRecipeField(pick, { multipleLinkIds: new Set(["screen-link"]) });
+  assert.equal(fields.length, 1);
+  assert.equal(fields[0][0], "configuration_recipe");
+  const recipe = JSON.parse(fields[0][1]);
+  assert.equal(recipe.recipe.template_id, templateId);
+  assert.deepEqual(recipe.recipe.selections.modular_quantities, { starter: 1, middle: 3 });
+  const line = { item_type: "product", source_template_id: templateId, source_component_data: { configuration_recipe: recipe }, specification_snapshot: "x", item_name_snapshot: "Oxi_L" };
+  assert.equal(recipeFromLine(line).ok, true);
+});
+
+test("variant picks keep their row and group in the recipe", () => {
+  const templateId = "7b0e7f62-1c1f-4d8e-9d55-2a3c7f1a9b02";
+  const fields = pickConfigurationRecipeField({ template_id: templateId, name: "Revolve", qty: 8, variant_row_id: "revolve" }, { variantGroupId: "chairs" });
+  const recipe = JSON.parse(fields[0][1]);
+  assert.equal(recipe.recipe.selections.variant_row_id, "revolve");
+  assert.equal(recipe.recipe.selections.variant_group_id, "chairs");
+});

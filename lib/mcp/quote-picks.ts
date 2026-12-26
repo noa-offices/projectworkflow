@@ -4,7 +4,7 @@ import { priceRecipe, type GalleryPriceComponent, type GalleryPriceLink, type Ga
 import { brandPriceTargets } from "../products/supplier-price-targets";
 import type { ProductPriceInput } from "../products/supplier-price-contracts";
 import { searchTerm } from "./format";
-import { groupOfRow, MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickItem, type QuotePickNewQuote, type QuotePickSection, type QuotePickSkipped, type QuotePicksPayload } from "../products/quote-picks-draft";
+import { groupOfRow, MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickItem, type QuotePickNewQuote, type QuotePickReplace, type QuotePickSection, type QuotePickSkipped, type QuotePicksPayload } from "../products/quote-picks-draft";
 import { allowedMaterials, gradeMismatch, priceColumnsOf, productFinishLinks, type FinishLink } from "./finishes";
 import { clientNameMatches } from "./clients";
 import { materialDisplayCategory } from "../products/material-classification";
@@ -230,7 +230,7 @@ export function quotePicksLink(draftId: string, quotationId?: string | null): st
     : `https://erp.noaoffices.com/quotations/claude-picks/${draftId}`;
 }
 
-type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; linked?: QuotePickLinked[]; finishes?: Array<{ link_id: string; material_id: string }>; note?: string };
+export type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; linked?: QuotePickLinked[]; finishes?: Array<{ link_id: string; material_id: string }>; note?: string };
 type NewQuoteInput = Omit<QuotePickNewQuote, "client_name"> & { client_name?: string; confirm_new_client?: boolean };
 type FinishTemplate = { id: string; template_name: string; brand_id: string | null; category_pricing: unknown };
 
@@ -277,7 +277,7 @@ async function checkNewQuote(client: SupabaseClient, input: NewQuoteInput): Prom
 }
 
 /** Saves the picks the person agreed to as ONE draft. Every item is priced again first; one that cannot be priced is listed as "add by hand" and the rest are saved. */
-export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; quotation_no?: string; new_quote?: NewQuoteInput; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string }) {
+export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; quotation_no?: string; new_quote?: NewQuoteInput; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string; replace?: QuotePickReplace }) {
   const items = args.sections.flatMap((section) => section.items);
   if (!items.length) return { saved: false as const, reason: "Add at least one product." };
   if (args.quotation_no?.trim() && args.new_quote) return { saved: false as const, reason: "Give either quotation_no (an existing draft quotation) or new_quote, not both." };
@@ -289,7 +289,12 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
   }
   if (args.sections.length > MAX_PICK_SECTIONS || items.length > MAX_PICK_ITEMS) return { saved: false as const, reason: `At most ${MAX_PICK_SECTIONS} sections and ${MAX_PICK_ITEMS} products in one draft.` };
   let quotation: { id: string; quotation_no: string; title: string | null } | null = null;
-  if (args.quotation_no?.trim()) {
+  if (args.replace) {
+    // A line replacement: the caller (saveLineReplacement) already checked the quotation can be edited and the line exists.
+    const { data } = await client.from("quotations").select("id,quotation_no,title").eq("id", args.replace.quotation_id).maybeSingle();
+    if (!data) return { saved: false as const, reason: "No matching quotation is visible to you." };
+    quotation = data as { id: string; quotation_no: string; title: string | null };
+  } else if (args.quotation_no?.trim()) {
     const { data } = await client.from("quotations").select("id,quotation_no,title,status,is_active").ilike("quotation_no", args.quotation_no.trim()).eq("is_active", true).limit(2);
     const rows = (data ?? []) as Array<{ id: string; quotation_no: string; title: string | null; status: string }>;
     if (rows.length !== 1) return { saved: false as const, reason: `No single active quotation numbered ${args.quotation_no.trim()} is visible to you. Ask the person for the exact number, or save without quotation_no.` };
@@ -331,7 +336,7 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
   }
   if (problems.length) return { saved: false as const, reason: "Fix these and save again. Nothing was saved.", problems: problems.slice(0, 50) };
   if (!sections.some((section) => section.items.length)) return { saved: false as const, reason: "None of the products could be priced, so nothing was saved. Check the choice ids with price_quote_item.", skipped };
-  const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections, ...(skipped.length ? { skipped } : {}), ...(newQuote ? { new_quote: newQuote } : {}) };
+  const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections, ...(skipped.length ? { skipped } : {}), ...(newQuote ? { new_quote: newQuote } : {}), ...(args.replace ? { replace: args.replace } : {}) };
   const totalAed = sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.unit_price_aed ?? 0) * item.qty, 0);
   const { data, error } = await client.rpc("mcp_save_draft", {
     p_kind: "quote_picks", p_title: payload.title, p_payload: payload,

@@ -4,11 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { hasUnsavedLocalQuotation, quotePicksSummary, runQuotePicks } from "@/components/quotations/quote-picks-runner";
+import { replaceQuoteLineAction } from "@/app/quotations/claude-picks/actions";
 
 /** Opened from Claude's link: adds the picks to this quotation, then opens the builder with a notice. */
-export function ClaudePicksAutoAdd({ draftId, quotationId, quotationLabel, title, sections, addByHand }: {
+export function ClaudePicksAutoAdd({ draftId, quotationId, quotationLabel, title, sections, addByHand, replaceLine = false }: {
   draftId: string; quotationId: string; quotationLabel: string; title: string;
   sections: Array<{ title: string; kind: string }>; addByHand: string[];
+  /** The picks swap one existing line for another variant, size or finish. */
+  replaceLine?: boolean;
 }) {
   const router = useRouter();
   const started = useRef(false);
@@ -22,10 +25,18 @@ export function ClaudePicksAutoAdd({ draftId, quotationId, quotationLabel, title
     void (async () => {
       if (await hasUnsavedLocalQuotation(quotationId)) {
         setBlocked("unsaved");
-        setStatus("This quotation has builder changes in this browser that are not saved yet, so Claude's picks were not added. Open the builder, press Save to Software, then open Claude's link again.");
+        setStatus("This quotation has builder changes in this browser that are not saved yet, so Claude's change was not made. Open the builder, press Save to Software, then open Claude's link again.");
         return;
       }
       try {
+        if (replaceLine) {
+          setStatus("Changing the line...");
+          const result = await replaceQuoteLineAction(draftId, quotationId);
+          if (!result.ok) { setBlocked("error"); setStatus(`Nothing was changed. ${result.reason}`); return; }
+          const message = `Claude's change: ${result.name} replaces the old line (the old line is switched off, not deleted).${result.notes.length ? ` ${result.notes.join(" ")}` : ""}`;
+          router.replace(`${builder}?message=${encodeURIComponent(message.slice(0, 900))}`);
+          return;
+        }
         const run = await runQuotePicks(draftId, quotationId, sections, setStatus);
         if (!run.finished) {
           setBlocked("error");
@@ -38,7 +49,7 @@ export function ClaudePicksAutoAdd({ draftId, quotationId, quotationLabel, title
         setStatus(error instanceof Error ? error.message : "Could not add Claude's picks.");
       }
     })();
-  }, [addByHand, builder, draftId, quotationId, router, sections]);
+  }, [addByHand, builder, draftId, quotationId, replaceLine, router, sections]);
 
   return (
     <div className="mx-auto mt-16 grid w-full max-w-xl gap-3 rounded-lg border border-zinc-200 bg-white p-6 shadow-sm">

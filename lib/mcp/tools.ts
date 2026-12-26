@@ -13,7 +13,7 @@ import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationLines, getQuotationSummary, searchQuotations } from "./quotations";
-import { applyQuotationEdit, previewQuotationEdit, undoQuotationEdit } from "./quotation-edit";
+import { applyQuotationEdit, getLineProductImages, previewQuotationEdit, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
 import { getQuotationGuide } from "./quotation-guide";
 import { findQuoteProducts, priceQuoteItem, saveQuotePicksDraft } from "./quote-picks";
 import { findFinishes } from "./finishes";
@@ -40,6 +40,7 @@ const quotationEditChange = z.discriminatedUnion("type", [
   z.object({ type: z.literal("specification"), line_id: id, text: z.string().max(4000) }),
   z.object({ type: z.literal("dimension"), line_id: id, text: z.string().max(300) }),
   z.object({ type: z.literal("image"), line_id: id, from_line_id: id.describe("Another line of this quotation whose image to use.") }),
+  z.object({ type: z.literal("product_image"), line_id: id, image: z.union([z.literal("default"), z.number().int().min(1).max(20)]).describe("Image number from get_line_product_images.") }),
   z.object({ type: z.literal("remove"), line_id: id }),
   z.object({ type: z.literal("move"), line_id: id, section_id: id.describe("Moves to the end of this section.") }),
   z.object({ type: z.literal("duplicate"), line_id: id, section_id: id.optional(), qty: z.number().positive().max(100000).optional() }),
@@ -294,10 +295,37 @@ const TOOLS: Tool[] = [
   },
   {
     name: "preview_quotation_edit",
-    description: "Use when the person asks to change an existing quotation: qty, specification text, dimension, image (copied from another line of the same quotation), remove a line, move a line to another section, duplicate a line, or rename a section. Give quotation_id, the version and line/section ids from get_quotation_lines, and the changes. Returns before and after for each change and the new totals, and a preview_id. Read only: show the result to the person and get their yes before apply_quotation_edit. Works on every status before client confirmation; confirmed or project-locked quotations need a revision. To add a new product, use save_quote_picks_draft instead.",
+    description: "Use when the person asks to change an existing quotation: qty, specification text, dimension, image (copied from another line of the same quotation, or one of the product's own images by number from get_line_product_images), remove a line, move a line to another section, duplicate a line, or rename a section. Give quotation_id, the version and line/section ids from get_quotation_lines, and the changes. Returns before and after for each change and the new totals, and a preview_id. Read only: show the result to the person and get their yes before apply_quotation_edit. Works on every status before client confirmation; confirmed or project-locked quotations need a revision. For another variant, size or finish use save_line_replacement. To add a new product to this quotation, use save_quote_picks_draft with its quotation_no.",
     input: quotationEditInput,
     allowed: canUseQuotations,
     run: previewQuotationEdit,
+  },
+  {
+    name: "get_line_product_images",
+    description: "Lists the images of the library product a quotation line comes from (default and 1-20), with the line's current image. Use before a product_image change in preview_quotation_edit. Read only.",
+    input: z.object({ quotation_id: id, line_id: id }),
+    allowed: canUseQuotations,
+    run: getLineProductImages,
+  },
+  {
+    name: "save_line_replacement",
+    description: "Use when the person wants another variant, size, finish, grade or linked screen/pedestal choice on an existing quotation line. Give quotation_id, version and line_id from get_quotation_lines, and item: the full new choice for that product (template_id and the same choice ids as price_quote_item and save_quote_picks_draft; finishes from find_finishes; qty optional, default the line's qty). Prices the new choice with the app's pricing and saves it as a draft; nothing in the quotation changes yet. Returns before, after, approximate new totals and open_link. Show them; when the person agrees, give open_link: the app adds the new choice with its own code where the old line was, keeps qty and discount, and switches the old line off (never deletes). Works on every status before client confirmation.",
+    input: z.object({ quotation_id: id, version: z.uuid(), line_id: id, title: z.string().max(200).optional(), item: z.object({
+      template_id: id,
+      qty: z.number().int().min(1).max(9999).optional(),
+      variant_row_id: z.string().max(200).optional(),
+      category_row_id: z.string().max(200).optional(),
+      price_column: z.string().max(100).optional(),
+      workstation_size_id: z.string().max(200).optional(),
+      accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+      modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+      linked: z.array(z.object({ link_id: z.string().max(200), qty: z.number().int().min(1).max(999), variant_row_id: z.string().max(200).optional(), category_row_id: z.string().max(200).optional(), price_column: z.string().max(100).optional(), accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional() })).max(10).optional(),
+      finishes: z.array(z.object({ link_id: id, material_id: id })).max(10).optional(),
+      note: z.string().max(300).optional(),
+    }) }),
+    allowed: canUseQuotations,
+    writes: true,
+    run: saveLineReplacement,
   },
   {
     name: "apply_quotation_edit",
@@ -398,7 +426,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_quote_picks_draft",
-    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask where the picks go: an existing draft quotation (its number, for example QN-0003-002, as quotation_no) or a new quotation (new_quote: the client from find_clients as client_id, or client_name for a new client, the project or reference name, and optional contact, city, location and sales person). For a new client, check find_clients first and ask the person when a similar name exists. Optional finishes per product: link_id and material_id from find_finishes, with the fabric or leather grade matching price_column; name the finishes in the picks table. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order: kind sub for a room or area that holds products; kind main only for a floor or building header with no products of its own, followed by its rooms as sub sections (a main section with products is added as a section of its own) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines (and finishes) there with the app's normal pricing; with new_quote, a page where the person checks the client, reference and sales person and presses one button to create the client (if new) and a Draft quotation with the app's own number and add the lines; with neither, a page where the person picks a quotation. Nothing is created before the person acts on the link. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts.",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask where the picks go: an existing draft quotation (its number, for example QN-0003-002, as quotation_no) or a new quotation (new_quote: the client from find_clients as client_id, or client_name for a new client, the project or reference name, and optional contact, city, location and sales person). For a new client, check find_clients first and ask the person when a similar name exists. Optional finishes per product: link_id and material_id from find_finishes, with the fabric or leather grade matching price_column; name the finishes in the picks table. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order: kind sub for a room or area that holds products; kind main only for a floor or building header with no products of its own, followed by its rooms as sub sections (a main section with products is added as a section of its own) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines (and finishes) there with the app's normal pricing; with new_quote, a page where the person checks the client, reference and sales person and presses one button to create the client (if new) and a Draft quotation with the app's own number and add the lines; with neither, a page where the person picks a quotation. Nothing is created before the person acts on the link. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts. To add products to an existing quotation, give its quotation_no; to change a line already in a quotation, use save_line_replacement instead.",
     input: z.object({
       title: z.string().min(1).max(200),
       budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { saveQuotePicksDraft, type PickInput } from "./quote-picks";
 import { quotationLinePricing, quotationMoneyValue, readPricingRule, wholeAedTotals, type PricingRule } from "../quotation-pricing";
 import { lockedQuotationStatuses, quotationLockReason } from "../quotations/quotation-lock";
 
@@ -20,6 +21,8 @@ export type QuotationEditChange =
   | { type: "specification"; line_id: string; text: string }
   | { type: "dimension"; line_id: string; text: string }
   | { type: "image"; line_id: string; from_line_id: string }
+  | { type: "product_image"; line_id: string; image: "default" | number }
+  | { type: "image_url"; line_id: string; url: string }
   | { type: "remove"; line_id: string }
   | { type: "move"; line_id: string; section_id: string }
   | { type: "duplicate"; line_id: string; section_id?: string; qty?: number }
@@ -37,7 +40,7 @@ const LINE_COLUMNS = ["section_id", "sort_order", "parent_item_id", "item_type",
 
 export type EditLine = Record<(typeof LINE_COLUMNS)[number], unknown> & { id: string; is_active: boolean };
 type EditSection = { id: string; section_title: string | null };
-type QuotationRow = { id: string; quotation_no: string | null; status: string | null; layout_settings: unknown; workspace_version: string; vat_percent: number | null; overall_discount_type: string | null; overall_discount_value: number | null; subtotal: number | null; discount_total: number | null; vat_amount: number | null; grand_total: number | null };
+type QuotationRow = { id: string; quotation_no: string | null; status: string | null; currency?: string | null; layout_settings: unknown; workspace_version: string; vat_percent: number | null; overall_discount_type: string | null; overall_discount_value: number | null; subtotal: number | null; discount_total: number | null; vat_amount: number | null; grand_total: number | null };
 export type RpcOp = Record<string, unknown> & { op: string };
 
 const excludedTotalLineStyles = new Set(["rate_only", "no_quote", "note", "heading"]);
@@ -118,6 +121,11 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
       if (!image) throw new Error("The line to copy the image from has no image.");
       line.proposed_image_url_snapshot = image;
       ops.push({ op: "update_line", line_id: line.id, fields: { proposed_image_url_snapshot: image } });
+    } else if (change.type === "image_url") {
+      line.proposed_image_url_snapshot = change.url;
+      ops.push({ op: "update_line", line_id: line.id, fields: { proposed_image_url_snapshot: change.url } });
+    } else if (change.type === "product_image") {
+      throw new Error("Product images are looked up before planning.");
     } else if (change.type === "remove") {
       const kids = children(line.id);
       [line, ...kids].forEach((row) => { row.is_active = false; });
@@ -156,7 +164,7 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
 
 async function loadForEdit(client: SupabaseClient, args: EditArgs) {
   const { data: quotation, error } = await client.from("quotations")
-    .select("id,quotation_no,status,layout_settings,workspace_version,vat_percent,overall_discount_type,overall_discount_value,subtotal,discount_total,vat_amount,grand_total")
+    .select("id,quotation_no,status,currency,layout_settings,workspace_version,vat_percent,overall_discount_type,overall_discount_value,subtotal,discount_total,vat_amount,grand_total")
     .eq("id", args.quotation_id).maybeSingle<QuotationRow>();
   if (error || !quotation) throw new Error("No matching quotation is visible to you.");
   const blocked = quotationEditBlockedReason(quotation);
@@ -170,8 +178,42 @@ async function loadForEdit(client: SupabaseClient, args: EditArgs) {
   return { quotation, lines: (lineResult.data ?? []) as unknown as EditLine[], sections: (sectionResult.data ?? []) as EditSection[] };
 }
 
+/** Turns "use the product's image N" into the image address from the line's own product template. */
+async function resolveProductImages(client: SupabaseClient, lines: EditLine[], changes: QuotationEditChange[]): Promise<QuotationEditChange[]> {
+  if (!changes.some((change) => change.type === "product_image" || change.type === "image_url")) return changes;
+  const templateIds = [...new Set(changes.flatMap((change) => change.type === "product_image" ? [String(lines.find((line) => line.id === change.line_id)?.source_template_id ?? "")] : []).filter(Boolean))];
+  const columns = ["default_image_url", ...Array.from({ length: 20 }, (_, index) => `proposed_image_url_${index + 1}`)];
+  const { data } = templateIds.length ? await client.from("product_templates").select(`id,${columns.join(",")}`).in("id", templateIds) : { data: [] };
+  const templates = new Map(((data ?? []) as unknown as Array<Record<string, string | null>>).map((row) => [row.id as string, row]));
+  return changes.map((change) => {
+    if (change.type === "image_url") throw new Error("Use product_image with the image number, or image with another line of this quotation.");
+    if (change.type !== "product_image") return change;
+    const line = lines.find((row) => row.id === change.line_id);
+    if (!line) throw new Error(`Line ${change.line_id} is not an active line of this quotation. Read the lines again.`);
+    const template = templates.get(String(line.source_template_id ?? ""));
+    const url = template?.[change.image === "default" ? "default_image_url" : `proposed_image_url_${change.image}`];
+    if (!url) throw new Error(`The product of line ${change.line_id} has no image ${change.image}. Use get_product_images to see its images.`);
+    return { type: "image_url", line_id: change.line_id, url };
+  });
+}
+
+/** Read only: the images of the product a line comes from, by number, for a product_image change. */
+export async function getLineProductImages(client: SupabaseClient, args: { quotation_id: string; line_id: string }) {
+  const { data: line } = await client.from("quotation_items").select("id,source_template_id,proposed_image_url_snapshot").eq("id", args.line_id).eq("quotation_id", args.quotation_id).maybeSingle<{ id: string; source_template_id: string | null; proposed_image_url_snapshot: string | null }>();
+  if (!line?.source_template_id) throw new Error("That line has no library product.");
+  const columns = ["template_name", "default_image_url", ...Array.from({ length: 20 }, (_, index) => `proposed_image_url_${index + 1}`)];
+  const { data } = await client.from("product_templates").select(columns.join(",")).eq("id", line.source_template_id).maybeSingle();
+  const row = (data ?? {}) as unknown as Record<string, string | null>;
+  const images = [
+    ...(row.default_image_url ? [{ image: "default" as const, url: row.default_image_url }] : []),
+    ...Array.from({ length: 20 }, (_, index) => ({ image: index + 1, url: row[`proposed_image_url_${index + 1}`] })).filter((item) => item.url),
+  ];
+  return { product: row.template_name ?? null, current_image: line.proposed_image_url_snapshot, images, note: "Look at the images, describe them to the person, then use preview_quotation_edit with type product_image and the image number." };
+}
+
 export async function previewQuotationEdit(client: SupabaseClient, args: EditArgs) {
   const { quotation, lines, sections } = await loadForEdit(client, args);
+  args = { ...args, changes: await resolveProductImages(client, lines, args.changes) };
   const plan = planQuotationEdit(quotation, lines, sections, args.changes);
   return {
     quotation: quotation.quotation_no, version: quotation.workspace_version, preview_id: plan.previewId,
@@ -183,7 +225,7 @@ export async function previewQuotationEdit(client: SupabaseClient, args: EditArg
 export async function applyQuotationEdit(client: SupabaseClient, args: EditArgs & { preview_id: string; confirmed: boolean }) {
   if (args.confirmed !== true) throw new Error("Show the preview, get the person's yes in the chat, then call again with confirmed true.");
   const { quotation, lines, sections } = await loadForEdit(client, args);
-  const plan = planQuotationEdit(quotation, lines, sections, args.changes);
+  const plan = planQuotationEdit(quotation, lines, sections, await resolveProductImages(client, lines, args.changes));
   if (plan.previewId !== args.preview_id) throw new Error("These changes are not the ones previewed. Make a new preview and ask again.");
   const summary = plan.results.map((result) => result.change).join(", ");
   const { data, error } = await client.rpc("mcp_apply_quotation_edit", {
@@ -203,4 +245,46 @@ export async function undoQuotationEdit(client: SupabaseClient, args: { change_i
   const { data, error } = await client.rpc("mcp_undo_quotation_edit", { p_change_id: args.change_id });
   if (error) throw new Error(error.message);
   return { undone: true, change_id: args.change_id, quotation_id: (data as { quotation_id?: string })?.quotation_id ?? null, note: "The lines, section titles and totals are back as they were before Claude's edit." };
+}
+
+/**
+ * Variant, size or finish change of one line. The app builds lines only through its add action, so the new choice is saved as a
+ * one-product picks draft that replaces the line: when the person opens the link, the app adds the new product with its own code
+ * (same pricing, snapshots, finishes and configuration) where the old line was, carries the old qty and discount, and switches the
+ * old line off (never deletes). Nothing changes before the person opens the link.
+ */
+export async function saveLineReplacement(client: SupabaseClient, args: { quotation_id: string; version: string; line_id: string; item: Omit<PickInput, "qty"> & { qty?: number }; title?: string }) {
+  const { quotation, lines, sections } = await loadForEdit(client, { quotation_id: args.quotation_id, version: args.version, changes: [] });
+  const old = lines.find((line) => line.id === args.line_id);
+  if (!old) throw new Error("That line is not an active line of this quotation. Read the lines again.");
+  if (old.item_type !== "product" || !old.source_template_id) throw new Error("Only product lines from the library can get another variant, size or finish.");
+  const qty = args.item.qty ?? num(old.qty);
+  const sectionTitle = sections.find((section) => section.id === old.section_id)?.section_title ?? "Section";
+  const oldName = typeof old.item_name_snapshot === "string" ? old.item_name_snapshot : null;
+  const saved = await saveQuotePicksDraft(client, {
+    title: (args.title ?? `Change ${oldName ?? "line"}`).slice(0, 200),
+    sections: [{ title: sectionTitle, kind: "sub", items: [{ ...args.item, qty }] }],
+    replace: { quotation_id: quotation.id, line_id: old.id, version: quotation.workspace_version, old_name: oldName, old_qty: num(old.qty) },
+  });
+  if (!saved.saved) return saved;
+  if ("add_by_hand" in saved && saved.add_by_hand) return { ...saved, saved: false as const, reason: "The new choice could not be priced, so nothing will change. Check the choice ids with price_quote_item." };
+  const rule = readPricingRule(quotation.layout_settings);
+  const unitAed = qty > 0 ? saved.approx_total_aed / qty : 0;
+  const after = { ...old, qty, unit_price: unitAed, ...repricedLine(rule, { ...old, unit_price: unitAed }, qty) };
+  const aed = !quotation.currency || quotation.currency.toUpperCase() === "AED";
+  return {
+    saved: true as const,
+    draft_id: saved.draft_id,
+    before: shown(old),
+    after: { name: oldName, new_choice_unit_price_aed: Math.round(unitAed), qty, approx_net_total_aed: aed ? after.net_total : null },
+    totals_before: { subtotal: quotation.subtotal, discount_total: quotation.discount_total, vat_amount: quotation.vat_amount, grand_total: quotation.grand_total },
+    approx_totals_after: aed ? quotationTotals(rule, quotation, lines.map((line) => line.id === old.id ? after : line)) : null,
+    open_link: saved.open_link,
+    next_step: "Show before, after and the approximate totals. Nothing has changed yet. When the person agrees, give them open_link: the app adds the new choice where the old line was with its own pricing, keeps the qty and discount, and switches the old line off. If they saved the builder after this, ask Claude again.",
+  };
+}
+
+function repricedLine(rule: PricingRule, line: EditLine, qty: number) {
+  const pricing = quotationLinePricing(rule, num(line.unit_price), String(line.discount_type ?? "none"), num(line.discount_value), qty);
+  return { net_price: pricing.netPrice, net_total: pricing.netTotal };
 }
