@@ -1,9 +1,10 @@
 "use server";
 
 import { requireRecordsManager } from "@/lib/auth";
-import { addProductFormFields, finishFormFields, groupOfRow, parseQuotePicksPayload, pickSectionPlacement, redirectMessage, type FinishFormRow, type QuotePickItem } from "@/lib/products/quote-picks-draft";
+import { addProductFormFields, finishFormFields, pickConfigurationRecipeField, groupOfRow, parseQuotePicksPayload, pickSectionPlacement, redirectMessage, type FinishFormRow, type QuotePickItem } from "@/lib/products/quote-picks-draft";
 import { materialDisplayCategory } from "@/lib/products/material-classification";
 import { createClient } from "@/lib/supabase/server";
+import { quotationEditBlockedReason } from "@/lib/mcp/quotation-edit";
 import { addProductTemplateToQuotation, createQuotation, createQuotationClient, createQuotationSection, recalculateQuotationTotals, updateQuotationItemInline } from "@/app/quotations/actions";
 
 // Adds Claude's quote picks to one of the person's quotations, one section per call, through the app's own actions (same checks,
@@ -19,6 +20,7 @@ async function load(draftId: string, quotationId: string) {
   if (draft.status !== "pending") throw Error("These picks were already added or discarded.");
   const payload = parseQuotePicksPayload(draft.payload);
   if (!payload) throw Error("These picks can't be read.");
+  if (payload.replace) throw Error("This is Claude's change of one line. Open the link Claude gave in the chat.");
   const { data: quotation } = await client.from("quotations").select("id,status,is_active").eq("id", quotationId).maybeSingle<{ id: string; status: string; is_active: boolean }>();
   if (!quotation || !quotation.is_active) throw Error("Quotation not found.");
   if (quotation.status !== "draft") throw Error("Choose a quotation that is still a draft.");
@@ -82,6 +84,45 @@ async function pickFinishRows(client: SupabaseServerClient, templateBrandId: str
   return { rows, dropped: wanted.length - rows.length };
 }
 
+/** The Product Library form sends the AED rate for each foreign currency (the app's default rates unless the user edits them); without it the add action refuses the product. */
+async function currencyRateFields(client: SupabaseServerClient): Promise<Array<[string, string]>> {
+  const { data: rateRows } = await client.from("currency_default_rates").select("currency,rate_to_aed");
+  return ((rateRows ?? []) as Array<{ currency: string; rate_to_aed: number | string }>)
+    .filter((row) => Number(row.rate_to_aed) > 0).map((row): [string, string] => ["currency_exchange_rate", `${row.currency}:${Number(row.rate_to_aed)}`]);
+}
+
+/** Adds one pick with the app's own add action into a section. Returns the new line's id, or null (with the reason in failed). */
+async function addPickItem(client: SupabaseServerClient, userId: string, pick: QuotePickItem, quotationId: string, sectionId: string, rateFields: Array<[string, string]>, failed: PickSectionResult["failed"]): Promise<string | null> {
+  const returnTo = `/quotations/${quotationId}`;
+  const [{ data: template }, { data: components }, { data: links }] = await Promise.all([
+    client.from("product_templates").select("brand_id,variant_pricing,category_pricing").eq("id", pick.template_id).maybeSingle<{ brand_id: string | null; variant_pricing: unknown; category_pricing: unknown }>(),
+    client.from("product_components").select("id").eq("template_id", pick.template_id).eq("is_active", true).eq("is_default_selected", true),
+    pick.linked?.length ? client.from("product_template_linked_families").select("id,allow_multiple").eq("parent_template_id", pick.template_id).eq("is_active", true) : Promise.resolve({ data: [] }),
+  ]);
+  if (!template) { failed.push({ name: pick.name, reason: "This product is no longer available." }); return null; }
+  const multipleLinkIds = new Set(((links ?? []) as Array<{ id: string; allow_multiple: boolean }>).filter((link) => link.allow_multiple).map((link) => link.id));
+  const variantGroupId = groupOfRow(template.variant_pricing, pick.variant_row_id);
+  const categoryGroupId = groupOfRow(template.category_pricing, pick.category_row_id);
+  const fields = addProductFormFields(pick, {
+    quotationId, sectionId, variantGroupId, categoryGroupId,
+    modularGroupOf: (rowId) => groupOfRow(template.category_pricing, rowId),
+    defaultComponentIds: ((components ?? []) as Array<{ id: string }>).map((row) => row.id),
+    multipleLinkIds,
+  });
+  const finishes = await pickFinishRows(client, template.brand_id, pick);
+  // Same configuration_recipe the Product Library sends, so the builder offers Reconfigure on this line.
+  const recipe = pickConfigurationRecipeField(pick, { variantGroupId, categoryGroupId, multipleLinkIds, finishes: finishes.rows });
+  const message = await run(addProductTemplateToQuotation, [...fields, ...finishFormFields(finishes.rows), ...recipe, ...rateFields, ["return_to", returnTo]]);
+  if (message !== "Product added to quotation.") { failed.push({ name: pick.name, reason: message || "Could not be added." }); return null; }
+  if (finishes.dropped) failed.push({ name: pick.name, reason: `${finishes.dropped} finish${finishes.dropped === 1 ? " is" : "es are"} no longer offered for this product; pick ${finishes.dropped === 1 ? "it" : "them"} in the builder.` });
+  const { data: item } = await client.from("quotation_items").select("id").eq("section_id", sectionId).eq("source_template_id", pick.template_id).eq("created_by", userId).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string }>();
+  if (pick.qty > 1) {
+    const qtyMessage = item ? await run(updateQuotationItemInline, [["id", item.id], ["quotation_id", quotationId], ["qty", String(pick.qty)], ["return_to", returnTo]]) : "not found";
+    if (!item || /could not|required|not found/i.test(qtyMessage)) failed.push({ name: pick.name, reason: `Added with quantity 1; set the quantity to ${pick.qty} by hand.` });
+  }
+  return item?.id ?? "";
+}
+
 export type PickSectionResult = { sectionId: string | null; added: number; failed: Array<{ name: string; reason: string }> };
 
 export async function addPickSectionAction(draftId: string, quotationId: string, sectionIndex: number, parentSectionId: string | null): Promise<PickSectionResult> {
@@ -95,37 +136,11 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
   if (created !== "Section created.") return { sectionId: null, added: 0, failed: [{ name: section.title, reason: created || "Section could not be created." }] };
   const { data: newSection } = await client.from("quotation_sections").select("id").eq("quotation_id", quotationId).eq("section_title", section.title).eq("created_by", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string }>();
   if (!newSection) return { sectionId: null, added: 0, failed: [{ name: section.title, reason: "The new section could not be found." }] };
-  // The Product Library form sends the AED rate for each foreign currency (the app's default rates unless the user edits them); without it the add action refuses the product.
-  const { data: rateRows } = await client.from("currency_default_rates").select("currency,rate_to_aed");
-  const rateFields = ((rateRows ?? []) as Array<{ currency: string; rate_to_aed: number | string }>)
-    .filter((row) => Number(row.rate_to_aed) > 0).map((row): [string, string] => ["currency_exchange_rate", `${row.currency}:${Number(row.rate_to_aed)}`]);
+  const rateFields = await currencyRateFields(client);
   const failed: PickSectionResult["failed"] = [];
   let added = 0;
   for (const pick of section.items) {
-    const [{ data: template }, { data: components }, { data: links }] = await Promise.all([
-      client.from("product_templates").select("brand_id,variant_pricing,category_pricing").eq("id", pick.template_id).maybeSingle<{ brand_id: string | null; variant_pricing: unknown; category_pricing: unknown }>(),
-      client.from("product_components").select("id").eq("template_id", pick.template_id).eq("is_active", true).eq("is_default_selected", true),
-      pick.linked?.length ? client.from("product_template_linked_families").select("id,allow_multiple").eq("parent_template_id", pick.template_id).eq("is_active", true) : Promise.resolve({ data: [] }),
-    ]);
-    if (!template) { failed.push({ name: pick.name, reason: "This product is no longer available." }); continue; }
-    const fields = addProductFormFields(pick, {
-      quotationId, sectionId: newSection.id,
-      variantGroupId: groupOfRow(template.variant_pricing, pick.variant_row_id),
-      categoryGroupId: groupOfRow(template.category_pricing, pick.category_row_id),
-      modularGroupOf: (rowId) => groupOfRow(template.category_pricing, rowId),
-      defaultComponentIds: ((components ?? []) as Array<{ id: string }>).map((row) => row.id),
-      multipleLinkIds: new Set(((links ?? []) as Array<{ id: string; allow_multiple: boolean }>).filter((link) => link.allow_multiple).map((link) => link.id)),
-    });
-    const finishes = await pickFinishRows(client, template.brand_id, pick);
-    const message = await run(addProductTemplateToQuotation, [...fields, ...finishFormFields(finishes.rows), ...rateFields, ["return_to", returnTo]]);
-    if (message !== "Product added to quotation.") { failed.push({ name: pick.name, reason: message || "Could not be added." }); continue; }
-    added += 1;
-    if (finishes.dropped) failed.push({ name: pick.name, reason: `${finishes.dropped} finish${finishes.dropped === 1 ? " is" : "es are"} no longer offered for this product; pick ${finishes.dropped === 1 ? "it" : "them"} in the builder.` });
-    if (pick.qty > 1) {
-      const { data: item } = await client.from("quotation_items").select("id").eq("section_id", newSection.id).eq("source_template_id", pick.template_id).eq("created_by", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string }>();
-      const qtyMessage = item ? await run(updateQuotationItemInline, [["id", item.id], ["quotation_id", quotationId], ["qty", String(pick.qty)], ["return_to", returnTo]]) : "not found";
-      if (!item || /could not|required|not found/i.test(qtyMessage)) failed.push({ name: pick.name, reason: `Added with quantity 1; set the quantity to ${pick.qty} by hand.` });
-    }
+    if ((await addPickItem(client, user.id, pick, quotationId, newSection.id, rateFields, failed)) !== null) added += 1;
   }
   return { sectionId: newSection.id, added, failed };
 }
@@ -191,4 +206,47 @@ export async function createQuotationForPicksAction(draftId: string, input: NewQ
     if (!match) return { error: result.message || "The quotation could not be created." };
     return { quotationId: match[1] };
   }
+}
+
+export type ReplaceLineResult = { ok: true; name: string; notes: string[] } | { ok: false; reason: string };
+
+/**
+ * Claude's line replacement (another variant, size or finish): adds the new pick with the app's own add action in the old line's
+ * section and place, carries the old qty and discount, then switches the old line and its option rows off (never deletes).
+ * Refused if anyone saved the quotation after Claude prepared it.
+ */
+export async function replaceQuoteLineAction(draftId: string, quotationId: string): Promise<ReplaceLineResult> {
+  if (!UUID.test(draftId) || !UUID.test(quotationId)) return { ok: false, reason: "Draft or quotation not found." };
+  const { user } = await requireRecordsManager();
+  const client = await createClient();
+  const { data: draft } = await client.from("mcp_drafts").select("id,kind,status,payload").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; payload: unknown }>();
+  const payload = draft?.kind === "quote_picks" ? parseQuotePicksPayload(draft.payload) : null;
+  const replace = payload?.replace;
+  const pick = payload?.sections[0]?.items[0];
+  if (!draft || !payload || !replace || !pick || replace.quotation_id !== quotationId) return { ok: false, reason: "Draft not found." };
+  if (draft.status !== "pending") return { ok: false, reason: "This change was already made or discarded." };
+  const { data: quotation } = await client.from("quotations").select("id,status,layout_settings,workspace_version,is_active").eq("id", quotationId).maybeSingle<{ id: string; status: string; layout_settings: unknown; workspace_version: string; is_active: boolean }>();
+  if (!quotation || !quotation.is_active) return { ok: false, reason: "Quotation not found." };
+  const blocked = quotationEditBlockedReason(quotation);
+  if (blocked) return { ok: false, reason: blocked };
+  if (quotation.workspace_version !== replace.version) return { ok: false, reason: "This quotation was saved after Claude prepared the change, so nothing was changed. Ask Claude to prepare it again." };
+  const { data: old } = await client.from("quotation_items").select("id,section_id,sort_order,discount_type,discount_value,is_active").eq("id", replace.line_id).eq("quotation_id", quotationId).maybeSingle<{ id: string; section_id: string | null; sort_order: number; discount_type: string | null; discount_value: number | null; is_active: boolean }>();
+  if (!old || !old.is_active || !old.section_id) return { ok: false, reason: "The line to change is no longer in this quotation." };
+  const failed: PickSectionResult["failed"] = [];
+  const newId = await addPickItem(client, user.id, pick, quotationId, old.section_id, await currencyRateFields(client), failed);
+  if (newId === null) return { ok: false, reason: failed.map((item) => item.reason).join(" ") || "The new choice could not be added." };
+  const notes = failed.map((item) => item.reason);
+  if (newId) {
+    const { data: added } = await client.from("quotation_items").select("discount_type").eq("id", newId).maybeSingle<{ discount_type: string | null }>();
+    if (Number(old.discount_value ?? 0) > 0) {
+      if ((added?.discount_type ?? "none") === (old.discount_type ?? "none")) {
+        await run(updateQuotationItemInline, [["id", newId], ["quotation_id", quotationId], ["discount_value", String(old.discount_value)], ["return_to", `/quotations/${quotationId}`]]);
+      } else notes.push("The old line had a discount; set it again on the new line.");
+    }
+    await client.from("quotation_items").update({ sort_order: old.sort_order }).eq("id", newId);
+  } else notes.push("The new line was added at the end of the section.");
+  await client.from("quotation_items").update({ is_active: false }).eq("quotation_id", quotationId).or(`id.eq.${old.id},parent_item_id.eq.${old.id}`);
+  await recalculateQuotationTotals(quotationId);
+  await client.from("mcp_drafts").update({ status: "applied", applied_record_id: quotationId }).eq("id", draftId).eq("status", "pending");
+  return { ok: true, name: pick.name, notes };
 }

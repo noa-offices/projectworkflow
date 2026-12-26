@@ -115,10 +115,11 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
     const { data: draft } = await supabase.from("mcp_drafts").select("id,kind,status,payload,target_record_id").eq("id", query.claude_picks)
       .maybeSingle<{ id: string; kind: string; status: string; payload: unknown; target_record_id: string | null }>();
     const picks = draft?.kind === "quote_picks" ? parseQuotePicksPayload(draft.payload) : null;
-    if (draft && picks && draft.status === "pending" && draft.target_record_id === quotation.id && quotation.status === "draft") {
+    // A line replacement (Claude's variant, size or finish change) is checked by its own action: any status before client confirmation.
+    if (draft && picks && draft.status === "pending" && draft.target_record_id === quotation.id && (quotation.status === "draft" || picks.replace)) {
       return <ClaudePicksAutoAdd draftId={draft.id} quotationId={quotation.id} quotationLabel={quotation.quotation_no ?? quotation.title} title={picks.title}
         sections={picks.sections.map((section) => ({ title: section.title, kind: pickSectionPlacement(section) }))}
-        addByHand={(picks.skipped ?? []).map((item) => `${item.name} × ${item.qty}`)} />;
+        addByHand={(picks.skipped ?? []).map((item) => `${item.name} × ${item.qty}`)} replaceLine={Boolean(picks.replace)} />;
     }
     message = message ?? (draft?.status === "applied" ? "Claude's picks were already added to a quotation." : "Claude's picks could not be added here. Open the picks link to choose a quotation.");
   }

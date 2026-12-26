@@ -1,3 +1,6 @@
+import { LINE_RECIPE_FORM_FIELD, buildLineConfigurationRecipe, parseLineConfigurationRecipe } from "./saved-setups/line-recipe";
+import type { SavedSetupPlainState } from "./saved-setups/recipe";
+
 /**
  * Quote picks: Claude's chosen products for a quotation, grouped in sections (floor, room). PURE.
  * Nothing here holds a client name or a quote number. Prices are what Claude saw; the app recalculates when it adds the lines.
@@ -39,7 +42,9 @@ export type QuotePickNewQuote = {
   /** The sales person's name as said in chat; the page preselects the matching sales manager. */
   salesperson?: string;
 };
-export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[]; skipped?: QuotePickSkipped[]; new_quote?: QuotePickNewQuote };
+/** A picks draft that swaps one existing line for a new pick (another variant, size or finish). */
+export type QuotePickReplace = { quotation_id: string; line_id: string; version: string; old_name: string | null; old_qty: number };
+export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[]; skipped?: QuotePickSkipped[]; new_quote?: QuotePickNewQuote; replace?: QuotePickReplace };
 
 /** One finish as the app's add action reads it: the same fields the Product Library sends for a recommended finish. */
 export type FinishFormRow = {
@@ -114,6 +119,71 @@ export function spread(total: number, parts: number): number[] {
   return Array.from({ length: parts }, (_, index) => base + (index < total % parts ? 1 : 0));
 }
 
+type PickLink = NonNullable<QuotePickItem["linked"]>[number];
+
+/**
+ * The linked product instances of a pick, as the add action receives them. The add action takes accessories only on a linked
+ * product of quantity 1 (the builder handles more). When the link allows several, 4 screens with 4 brackets go in as 4 screens
+ * of 1 with their brackets spread over them: same items, same total.
+ */
+export function linkedInstances(pick: QuotePickItem, multipleLinkIds?: ReadonlySet<string>) {
+  const result: Array<{ link: PickLink; instanceId: string; qty: number; accessories: Record<string, number> }> = [];
+  for (const link of pick.linked ?? []) {
+    if (!Number.isInteger(link.qty) || link.qty <= 0) continue;
+    const accessories = Object.entries(link.accessory_quantities ?? {}).filter(([, qty]) => Number.isInteger(qty) && qty > 0);
+    const split = link.qty > 1 && accessories.length > 0 && multipleLinkIds?.has(link.link_id) === true && link.qty <= 50;
+    const instances = split ? link.qty : 1;
+    const shares = accessories.map(([accessoryId, qty]) => [accessoryId, spread(qty, instances)] as const);
+    for (let index = 0; index < instances; index += 1) {
+      const instanceId = index === 0 ? `${link.link_id}-default` : `linked-instance-claude-${link.link_id}-${index + 1}`;
+      result.push({ link, instanceId, qty: split ? 1 : link.qty, accessories: Object.fromEntries(shares.filter(([, parts]) => parts[index] > 0).map(([id, parts]) => [id, parts[index]])) });
+    }
+  }
+  return result;
+}
+
+/**
+ * The configuration_recipe form field the Product Library sends with every product, built from the same choices as
+ * addProductFormFields. The builder needs it on the line to offer Reconfigure (change variant, size, finish or image by hand).
+ * Returns no field when the recipe does not pass the app's own check, exactly like the Product Library.
+ */
+export function pickConfigurationRecipeField(pick: QuotePickItem, input: { variantGroupId?: string | null; categoryGroupId?: string | null; multipleLinkIds?: ReadonlySet<string>; finishes?: FinishFormRow[] }): Array<[string, string]> {
+  const instances = linkedInstances(pick, input.multipleLinkIds);
+  const linkIds = [...new Set(instances.map((instance) => instance.link.link_id))];
+  const state: SavedSetupPlainState = {
+    templateId: pick.template_id,
+    variantRowId: pick.variant_row_id ?? null,
+    variantGroupId: pick.variant_row_id ? input.variantGroupId ?? null : null,
+    categoryGroupId: pick.category_row_id ? input.categoryGroupId ?? null : null,
+    categoryRowId: pick.category_row_id ?? null,
+    fabricCategory: pick.price_column ?? null,
+    workstationSizeId: pick.workstation_size_id ?? null,
+    modularQuantities: Object.fromEntries(Object.entries(pick.modular_quantities ?? {}).filter(([, qty]) => Number.isInteger(qty) && qty > 0)),
+    pricingAccessoryQuantities: Object.fromEntries(Object.entries(pick.accessory_quantities ?? {}).filter(([, qty]) => Number.isInteger(qty) && qty > 0)),
+    componentAccessoryQuantities: {},
+    finishes: (input.finishes ?? []).map((row, index) => ({
+      id: `selected-linked-${row.material_id}-${index}`, source_type: "brand_material", source_scope: "linked", brand_material_id: row.material_id,
+      material_group_id: row.material_group_id, product_template_material_group_id: row.link_id, brand_name: row.brand_name, group_label: row.group_label,
+      ...(row.group_sort_order == null ? {} : { group_sort_order: row.group_sort_order }), material_category: row.material_category,
+      finish_code: row.code, finish_name: row.name, finish_description: row.description, finish_image_url: row.image_url,
+      show_in_quotation: row.show_in_quotation, show_in_specification: row.show_in_specification, sort_order: index,
+    })),
+    selectedImage: null,
+    linkedInstances: Object.fromEntries(linkIds.map((linkId) => [linkId, instances.filter((instance) => instance.link.link_id === linkId).map((instance) => instance.instanceId)])),
+    linkedSelections: Object.fromEntries(instances.map((instance) => [`${instance.link.link_id}:${instance.instanceId}`, {
+      variantRowId: instance.link.variant_row_id ?? null,
+      categoryId: instance.link.category_row_id ?? null,
+      fabricCategory: instance.link.price_column ?? null,
+      quantity: instance.qty,
+      accessoryQuantities: instance.accessories,
+    }])),
+    specificationEdited: false,
+    editedSpecification: null,
+  };
+  const recipe = buildLineConfigurationRecipe(state);
+  return parseLineConfigurationRecipe(recipe, pick.template_id) ? [[LINE_RECIPE_FORM_FIELD, JSON.stringify(recipe)]] : [];
+}
+
 /** The fields the app's "add product" action reads, for one pick (quantity is set afterwards). */
 export function addProductFormFields(pick: QuotePickItem, input: { quotationId: string; sectionId: string; variantGroupId?: string | null; categoryGroupId?: string | null; modularGroupOf?: (rowId: string) => string | null; defaultComponentIds: string[]; multipleLinkIds?: ReadonlySet<string> }): Array<[string, string]> {
   const fields: Array<[string, string]> = [
@@ -136,19 +206,10 @@ export function addProductFormFields(pick: QuotePickItem, input: { quotationId: 
     const group = input.modularGroupOf?.(id);
     fields.push(["modular_item_selection", group ? `${group}:${id}:${qty}` : `${id}:${qty}`]);
   }
-  for (const link of pick.linked ?? []) {
-    if (!Number.isInteger(link.qty) || link.qty <= 0) continue;
-    const accessories = Object.entries(link.accessory_quantities ?? {}).filter(([, qty]) => Number.isInteger(qty) && qty > 0);
-    // The add action takes accessories only on a linked product of quantity 1 (the builder handles more). When the link
-    // allows several, 4 screens with 4 brackets go in as 4 screens of 1 with their brackets spread over them: same items, same total.
-    const split = link.qty > 1 && accessories.length > 0 && input.multipleLinkIds?.has(link.link_id) === true && link.qty <= 50;
-    const instances = split ? link.qty : 1;
-    const shares = accessories.map(([accessoryId, qty]) => [accessoryId, spread(qty, instances)] as const);
-    for (let index = 0; index < instances; index += 1) {
-      const instanceId = index === 0 ? `${link.link_id}-default` : `linked-instance-claude-${link.link_id}-${index + 1}`;
-      fields.push(["linked_product_selection", JSON.stringify({ linkId: link.link_id, instanceId, qty: split ? 1 : link.qty, categoryRowId: link.category_row_id ?? "", category: link.price_column ?? "", variantRowId: link.variant_row_id ?? "", label: "" })]);
-      for (const [accessoryId, parts] of shares) if (parts[index] > 0) fields.push(["linked_product_accessory_qty", JSON.stringify({ linkId: link.link_id, instanceId, accessoryId, qty: parts[index] })]);
-    }
+  for (const instance of linkedInstances(pick, input.multipleLinkIds)) {
+    const link = instance.link;
+    fields.push(["linked_product_selection", JSON.stringify({ linkId: link.link_id, instanceId: instance.instanceId, qty: instance.qty, categoryRowId: link.category_row_id ?? "", category: link.price_column ?? "", variantRowId: link.variant_row_id ?? "", label: "" })]);
+    for (const [accessoryId, qty] of Object.entries(instance.accessories)) fields.push(["linked_product_accessory_qty", JSON.stringify({ linkId: link.link_id, instanceId: instance.instanceId, accessoryId, qty })]);
   }
   for (const [id, qty] of Object.entries(pick.accessory_quantities ?? {})) if (Number.isInteger(qty) && qty > 0) fields.push(["accessory_pricing_qty", `${id}:${qty}`]);
   for (const id of input.defaultComponentIds) fields.push(["selected_component_id", id]);
