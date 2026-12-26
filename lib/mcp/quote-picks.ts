@@ -4,7 +4,7 @@ import { priceRecipe, type GalleryPriceComponent, type GalleryPriceLink, type Ga
 import { brandPriceTargets } from "../products/supplier-price-targets";
 import type { ProductPriceInput } from "../products/supplier-price-contracts";
 import { searchTerm } from "./format";
-import { groupOfRow, MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickItem, type QuotePickNewQuote, type QuotePickReplace, type QuotePickSection, type QuotePickSkipped, type QuotePicksPayload } from "../products/quote-picks-draft";
+import { CUSTOM_KEY, groupOfRow, MAX_PICK_CUSTOM, MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickCustom, type QuotePickDiscount, type QuotePickHistory, type QuotePickItem, type QuotePickNewQuote, type QuotePickReplace, type QuotePickSection, type QuotePickSkipped, type QuotePicksPayload } from "../products/quote-picks-draft";
 import { allowedMaterials, gradeMismatch, priceColumnsOf, productFinishLinks, type FinishLink } from "./finishes";
 import { clientNameMatches } from "./clients";
 import { materialDisplayCategory } from "../products/material-classification";
@@ -230,7 +230,69 @@ export function quotePicksLink(draftId: string, quotationId?: string | null): st
     : `https://erp.noaoffices.com/quotations/claude-picks/${draftId}`;
 }
 
-export type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; linked?: QuotePickLinked[]; finishes?: Array<{ link_id: string; material_id: string }>; note?: string };
+export type PickInput = { template_id: string; qty: number; variant_row_id?: string; category_row_id?: string; price_column?: string; workstation_size_id?: string; accessory_quantities?: Record<string, number>; modular_quantities?: Record<string, number>; linked?: QuotePickLinked[]; finishes?: Array<{ link_id: string; material_id: string }>; discount?: QuotePickDiscount; history_id?: string; note?: string };
+export type CustomPickInput = { key?: string; name: string; brand?: string; code?: string; specification?: string; size?: string; unit?: string; qty: number; unit_price: number; currency?: string; discount?: QuotePickDiscount; note?: string };
+export type HistoryPickInput = { history_id: string; qty?: number; note?: string };
+type SectionInput = { title: string; kind?: "main" | "sub"; items?: PickInput[]; custom?: CustomPickInput[]; history?: HistoryPickInput[] };
+
+/** A discount that the app can store: percent 0-100 or a positive amount per unit. */
+export function cleanDiscount(discount: QuotePickDiscount | undefined): QuotePickDiscount | undefined {
+  if (!discount || !(discount.value > 0)) return undefined;
+  if (discount.type === "percent") return discount.value <= 100 ? { type: "percent", value: Math.round(discount.value * 100) / 100 } : undefined;
+  return discount.type === "amount" ? { type: "amount", value: Math.round(discount.value * 100) / 100 } : undefined;
+}
+
+/** Checks Claude's manual items and gives each a key (custom-1, custom-2 ...) for its picture. Pure. */
+export function checkCustomItems(sections: SectionInput[], defaultCurrency: string): { problems: string[]; sections: QuotePickCustom[][] } {
+  const problems: string[] = [];
+  const used = new Set<string>();
+  let next = 0;
+  const result = sections.map((section) => (section.custom ?? []).map((item) => {
+    const name = item.name?.trim();
+    if (!name) problems.push(`${section.title}: a manual item needs a name.`);
+    if (!Number.isInteger(item.qty) || item.qty < 1) problems.push(`${section.title}: ${name || "manual item"} needs a whole qty of 1 or more.`);
+    if (!(item.unit_price >= 0)) problems.push(`${section.title}: ${name || "manual item"} needs a unit price (the price the person gave).`);
+    if (item.discount && !cleanDiscount(item.discount)) problems.push(`${section.title}: ${name || "manual item"} has a discount the app can't store (percent 0-100, or an amount above 0).`);
+    let key = item.key?.trim().toLowerCase();
+    if (key && !CUSTOM_KEY.test(key)) { problems.push(`${section.title}: key ${item.key} must look like custom-1 (letters, digits, dashes).`); key = undefined; }
+    if (key && used.has(key)) problems.push(`${section.title}: key ${key} is used twice.`);
+    if (!key) { do { next += 1; key = `custom-${next}`; } while (used.has(key)); }
+    used.add(key);
+    const discount = cleanDiscount(item.discount);
+    return {
+      key, name: (name ?? "").slice(0, 300), qty: item.qty, unit_price: Math.round(item.unit_price * 100) / 100,
+      currency: (item.currency?.trim() || defaultCurrency).toUpperCase().slice(0, 8),
+      ...(item.brand?.trim() ? { brand: item.brand.trim().slice(0, 120) } : {}),
+      ...(item.code?.trim() ? { code: item.code.trim().slice(0, 80) } : {}),
+      ...(item.specification?.trim() ? { specification: item.specification.trim().slice(0, 4000) } : {}),
+      ...(item.size?.trim() ? { size: item.size.trim().slice(0, 300) } : {}),
+      ...(item.unit?.trim() ? { unit: item.unit.trim().slice(0, 30) } : {}),
+      ...(discount ? { discount } : {}),
+      ...(item.note?.trim() ? { note: item.note.trim().slice(0, 300) } : {}),
+    };
+  }));
+  return { problems, sections: result };
+}
+
+/** The client's manual history items Claude chose, read again: they must belong to this client. */
+async function checkHistoryItems(client: SupabaseClient, sections: SectionInput[], clientId: string | null): Promise<{ problems: string[]; sections: QuotePickHistory[][] }> {
+  const wanted = [...new Set(sections.flatMap((section) => (section.history ?? []).map((item) => item.history_id)))];
+  if (!wanted.length) return { problems: [], sections: sections.map(() => []) };
+  if (!clientId) return { problems: ["Client history items need a known client: give quotation_no of the client's draft quotation, or new_quote with the client's client_id."], sections: sections.map(() => []) };
+  const { data, error } = await client.from("client_quote_history").select("id,client_id,kind,item_name,qty,currency,last_unit_price").in("id", wanted);
+  if (error) return { problems: ["Could not read the client history. Only sales roles can use it."], sections: sections.map(() => []) };
+  const rows = new Map(((data ?? []) as Array<{ id: string; client_id: string; kind: string; item_name: string; qty: number | null; currency: string; last_unit_price: number | string }>).map((row) => [row.id, row]));
+  const problems: string[] = [];
+  const result = sections.map((section) => (section.history ?? []).flatMap((item) => {
+    const row = rows.get(item.history_id);
+    if (!row) { problems.push(`${section.title}: history item ${item.history_id} was not found.`); return []; }
+    if (row.client_id !== clientId) { problems.push(`${section.title}: ${row.item_name} belongs to another client's history.`); return []; }
+    if (row.kind !== "custom") { problems.push(`${section.title}: ${row.item_name} is a library product; put its pick from get_client_history into items instead.`); return []; }
+    if (item.qty !== undefined && (!Number.isInteger(item.qty) || item.qty < 1)) { problems.push(`${section.title}: ${row.item_name} needs a whole qty of 1 or more.`); return []; }
+    return [{ history_id: row.id, name: row.item_name, ...(item.qty ? { qty: item.qty } : {}), unit_price: Number(row.last_unit_price), currency: row.currency, ...(item.note?.trim() ? { note: item.note.trim().slice(0, 300) } : {}) }];
+  }));
+  return { problems, sections: result };
+}
 type NewQuoteInput = Omit<QuotePickNewQuote, "client_name"> & { client_name?: string; confirm_new_client?: boolean };
 type FinishTemplate = { id: string; template_name: string; brand_id: string | null; category_pricing: unknown };
 
@@ -277,9 +339,13 @@ async function checkNewQuote(client: SupabaseClient, input: NewQuoteInput): Prom
 }
 
 /** Saves the picks the person agreed to as ONE draft. Every item is priced again first; one that cannot be priced is listed as "add by hand" and the rest are saved. */
-export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; quotation_no?: string; new_quote?: NewQuoteInput; sections: Array<{ title: string; kind?: "main" | "sub"; items: PickInput[] }>; draft_id?: string; replace?: QuotePickReplace }) {
-  const items = args.sections.flatMap((section) => section.items);
-  if (!items.length) return { saved: false as const, reason: "Add at least one product." };
+export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; quotation_no?: string; new_quote?: NewQuoteInput; sections: SectionInput[]; draft_id?: string; replace?: QuotePickReplace }) {
+  const items = args.sections.flatMap((section) => section.items ?? []);
+  const customCount = args.sections.reduce((sum, section) => sum + (section.custom?.length ?? 0), 0);
+  const historyCount = args.sections.reduce((sum, section) => sum + (section.history?.length ?? 0), 0);
+  if (!items.length && !customCount && !historyCount) return { saved: false as const, reason: "Add at least one product, manual item or client history item." };
+  if (args.replace && (customCount || historyCount)) return { saved: false as const, reason: "A line replacement takes one library product only." };
+  if (customCount + historyCount > MAX_PICK_CUSTOM) return { saved: false as const, reason: `At most ${MAX_PICK_CUSTOM} manual and history items in one draft.` };
   if (args.quotation_no?.trim() && args.new_quote) return { saved: false as const, reason: "Give either quotation_no (an existing draft quotation) or new_quote, not both." };
   let newQuote: QuotePickNewQuote | undefined;
   if (args.new_quote) {
@@ -288,20 +354,24 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
     newQuote = checked.value;
   }
   if (args.sections.length > MAX_PICK_SECTIONS || items.length > MAX_PICK_ITEMS) return { saved: false as const, reason: `At most ${MAX_PICK_SECTIONS} sections and ${MAX_PICK_ITEMS} products in one draft.` };
-  let quotation: { id: string; quotation_no: string; title: string | null } | null = null;
+  let quotation: { id: string; quotation_no: string; title: string | null; client_id?: string | null; currency?: string | null } | null = null;
   if (args.replace) {
     // A line replacement: the caller (saveLineReplacement) already checked the quotation can be edited and the line exists.
     const { data } = await client.from("quotations").select("id,quotation_no,title").eq("id", args.replace.quotation_id).maybeSingle();
     if (!data) return { saved: false as const, reason: "No matching quotation is visible to you." };
     quotation = data as { id: string; quotation_no: string; title: string | null };
   } else if (args.quotation_no?.trim()) {
-    const { data } = await client.from("quotations").select("id,quotation_no,title,status,is_active").ilike("quotation_no", args.quotation_no.trim()).eq("is_active", true).limit(2);
-    const rows = (data ?? []) as Array<{ id: string; quotation_no: string; title: string | null; status: string }>;
+    const { data } = await client.from("quotations").select("id,quotation_no,title,status,is_active,client_id,currency").ilike("quotation_no", args.quotation_no.trim()).eq("is_active", true).limit(2);
+    const rows = (data ?? []) as Array<{ id: string; quotation_no: string; title: string | null; status: string; client_id: string | null; currency: string | null }>;
     if (rows.length !== 1) return { saved: false as const, reason: `No single active quotation numbered ${args.quotation_no.trim()} is visible to you. Ask the person for the exact number, or save without quotation_no.` };
     if (rows[0].status !== "draft") return { saved: false as const, reason: `${rows[0].quotation_no} is not a draft any more, so picks cannot be added to it. Ask for a draft quotation.` };
     quotation = rows[0];
   }
   const problems: string[] = [];
+  const customCheck = checkCustomItems(args.sections, (quotation?.currency || "AED").toUpperCase());
+  problems.push(...customCheck.problems);
+  const historyCheck = await checkHistoryItems(client, args.sections, quotation?.client_id ?? newQuote?.client_id ?? null);
+  problems.push(...historyCheck.problems);
   const skipped: QuotePickSkipped[] = [];
   const names = new Map<string, string>();
   const templateIds = [...new Set(items.map((item) => item.template_id))];
@@ -310,14 +380,17 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
   const finishLinks = new Map<string, FinishLink[]>();
   const finishNotes: string[] = [];
   const sections: QuotePickSection[] = [];
-  for (const section of args.sections) {
+  for (const [sectionIndex, section] of args.sections.entries()) {
     const picks: QuotePickItem[] = [];
-    for (let start = 0; start < section.items.length; start += 6) {
-      const priced = await Promise.all(section.items.slice(start, start + 6).map(async (item) => {
+    const sectionItems = section.items ?? [];
+    for (let start = 0; start < sectionItems.length; start += 6) {
+      const priced = await Promise.all(sectionItems.slice(start, start + 6).map(async (item) => {
         const template = (templates ?? []).find((row) => row.id === item.template_id) as FinishTemplate | undefined;
         const price_column = item.price_column && template ? priceColumnId(template.category_pricing, item.price_column) : item.price_column;
         const name = names.get(item.template_id);
         if (!name || !template) return { item, problem: `${item.template_id}: not an active product.` };
+        if (item.discount && !cleanDiscount(item.discount)) return { item, problem: `${name}: the discount must be a percent of 0-100 or an amount above 0.` };
+        item = { ...item, ...(cleanDiscount(item.discount) ? { discount: cleanDiscount(item.discount) } : { discount: undefined }) };
         const finishCheck = await checkFinishes(client, template, item, price_column, finishLinks);
         finishNotes.push(...finishCheck.notes);
         if (finishCheck.problems.length) return { item, problem: finishCheck.problems.join(" ") };
@@ -332,15 +405,20 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
         picks.push({ ...entry.item, name: entry.name as string, unit_price: entry.result.unit_price, unit_price_aed: entry.result.unit_price_aed ?? null, ...(entry.item.note ? { note: entry.item.note.slice(0, 300) } : {}) });
       }
     }
-    sections.push({ title: section.title.slice(0, 200), kind: section.kind ?? "sub", items: picks });
+    const custom = customCheck.sections[sectionIndex] ?? [];
+    const history = historyCheck.sections[sectionIndex] ?? [];
+    sections.push({ title: section.title.slice(0, 200), kind: section.kind ?? "sub", items: picks, ...(custom.length ? { custom } : {}), ...(history.length ? { history } : {}) });
   }
   if (problems.length) return { saved: false as const, reason: "Fix these and save again. Nothing was saved.", problems: problems.slice(0, 50) };
-  if (!sections.some((section) => section.items.length)) return { saved: false as const, reason: "None of the products could be priced, so nothing was saved. Check the choice ids with price_quote_item.", skipped };
+  if (!sections.some((section) => section.items.length || section.custom?.length || section.history?.length)) return { saved: false as const, reason: "None of the products could be priced, so nothing was saved. Check the choice ids with price_quote_item.", skipped };
   const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections, ...(skipped.length ? { skipped } : {}), ...(newQuote ? { new_quote: newQuote } : {}), ...(args.replace ? { replace: args.replace } : {}) };
-  const totalAed = sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.unit_price_aed ?? 0) * item.qty, 0);
+  const totalAed = sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.unit_price_aed ?? 0) * item.qty, 0)
+    + sections.flatMap((section) => section.custom ?? []).reduce((sum, item) => sum + (item.currency === "AED" ? item.unit_price * item.qty : 0), 0)
+    + sections.flatMap((section) => section.history ?? []).reduce((sum, item) => sum + (item.currency === "AED" ? (item.unit_price ?? 0) * (item.qty ?? 1) : 0), 0);
+  const customKeys = sections.flatMap((section) => (section.custom ?? []).map((item) => ({ key: item.key, name: item.name })));
   const { data, error } = await client.rpc("mcp_save_draft", {
     p_kind: "quote_picks", p_title: payload.title, p_payload: payload,
-    p_check_report: { sections: sections.length, products: items.length - skipped.length, add_by_hand: skipped.length, approx_total_aed: Math.round(totalAed), finishes: sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.finishes?.length ?? 0), 0), ...(newQuote ? { new_quote: true } : {}) },
+    p_check_report: { sections: sections.length, products: items.length - skipped.length, add_by_hand: skipped.length, approx_total_aed: Math.round(totalAed), finishes: sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.finishes?.length ?? 0), 0), ...(customCount ? { manual_items: customCount } : {}), ...(historyCount ? { history_items: historyCount } : {}), ...(newQuote ? { new_quote: true } : {}) },
     p_brand_id: null, p_focus: null, p_draft_id: args.draft_id ?? null, p_target_record_id: quotation?.id ?? null,
   });
   if (error || typeof data !== "string") throw new Error(error?.message && /^Draft not found/.test(error.message) ? error.message : "Could not save the quote picks.");
@@ -349,6 +427,8 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
     draft_id: data,
     sections: sections.length,
     products: items.length - skipped.length,
+    ...(customCount ? { manual_items: customKeys, manual_items_note: "To add a picture to a manual item, call get_draft_image_upload_links (or attach_draft_image) with this draft_id and row_id = the item's key, before the person opens the link. Manual items are added as ordinary rows with the price the person gave." } : {}),
+    ...(historyCount ? { history_items: historyCount } : {}),
     approx_total_aed: Math.round(totalAed),
     ...(skipped.length ? { add_by_hand: skipped.map((item) => `${item.section} – ${item.name} × ${item.qty}`), add_by_hand_note: "These could not be priced, so they are listed on the picks page to add by hand; they are not in approx_total_aed. Tell the person." } : {}),
     open_link: quotePicksLink(data, quotation?.id),

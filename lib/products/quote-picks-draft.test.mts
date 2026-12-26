@@ -31,8 +31,8 @@ test("linked products go into the same line", () => {
 });
 
 test("the builder notice says how many were added and what to add by hand", () => {
-  assert.equal(quotePicksSummary({ added: 5, problems: [] }, []), "Claude's picks: 5 products added.");
-  assert.equal(quotePicksSummary({ added: 1, problems: [{ name: "Juno", reason: "Could not be added." }] }, ["Pedestal × 6"]), "Claude's picks: 1 product added. Add by hand: Juno (Could not be added.); Pedestal × 6.");
+  assert.equal(quotePicksSummary({ added: 5, problems: [] }, []), "Claude's picks: 5 items added.");
+  assert.equal(quotePicksSummary({ added: 1, problems: [{ name: "Juno", reason: "Could not be added." }] }, ["Pedestal × 6"]), "Claude's picks: 1 item added. Add by hand: Juno (Could not be added.); Pedestal × 6.");
 });
 
 test("picked finishes become the same finish fields the Product Library sends", async () => {

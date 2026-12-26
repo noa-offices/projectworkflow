@@ -33,8 +33,13 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
     throw new Error("Could not read the draft.");
   }
   if (!data || data.created_by !== userId) throw new Error("Draft not found, or it is not yours.");
-  if (data.kind !== "product_template" && data.kind !== "material_batch") throw new Error("Images can only be added to new product drafts and new material drafts.");
+  if (data.kind !== "product_template" && data.kind !== "material_batch" && data.kind !== "quote_picks") throw new Error("Images can only be added to new product drafts, new material drafts and quote picks with manual items.");
   if (data.status !== "pending") throw new Error("This draft is no longer pending, so images can't be added. Save a new draft.");
+  if (data.kind === "quote_picks") {
+    // Quote picks: each manual item's key (custom-1 ...) gets one picture, copied into the quotation when the item is added.
+    const sections = Array.isArray((data.payload as { sections?: unknown } | null)?.sections) ? (data.payload as { sections: Array<{ custom?: Array<{ key?: unknown }> }> }).sections : [];
+    return { id: data.id as string, kind: "quote_picks" as const, rowIds: new Set(sections.flatMap((section) => section.custom ?? []).map((item) => item.key).filter((key): key is string => typeof key === "string")) };
+  }
   if (data.kind === "material_batch") {
     // A material draft's rows are its materials; each key gets one swatch.
     const materials = Array.isArray((data.payload as { materials?: unknown } | null)?.materials) ? (data.payload as { materials: Array<{ key?: unknown }> }).materials : [];
@@ -47,8 +52,16 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
   return { id: data.id as string, kind: "product_template" as const, rowIds: ids };
 }
 
-function unknownRows(rowIds: string[], known: Set<string>, kind: "product_template" | "material_batch" = "product_template"): string[] {
-  return rowIds.filter((rowId) => !known.has(rowId) && (kind === "material_batch" || !isMcpDraftProductImage(rowId)));
+type DraftKind = "product_template" | "material_batch" | "quote_picks";
+
+function unknownRows(rowIds: string[], known: Set<string>, kind: DraftKind = "product_template"): string[] {
+  return rowIds.filter((rowId) => !known.has(rowId) && (kind !== "product_template" || !isMcpDraftProductImage(rowId)));
+}
+
+function unknownRowReason(kind: DraftKind): string {
+  if (kind === "material_batch") return "These row ids are not material keys of the draft. Use each material's key.";
+  if (kind === "quote_picks") return "These row ids are not manual item keys of the picks draft. Use each manual item's key (custom-1 ...) from save_quote_picks_draft.";
+  return "These row ids are not in the draft's JSON. Use the exact id of each row or option item, or @product-1 to @product-20 for the product's own reference images.";
 }
 
 export async function getDraftImageUploadLinks(
@@ -58,7 +71,7 @@ export async function getDraftImageUploadLinks(
 ) {
   const draft = await ownPendingProductDraft(client, args.draft_id, userId);
   const missing = unknownRows(args.images.map((image) => image.row_id), draft.rowIds, draft.kind);
-  if (missing.length) return { ok: false as const, reason: draft.kind === "material_batch" ? "These row ids are not material keys of the draft. Use each material's key." : "These row ids are not in the draft's JSON. Use the exact id of each row or option item, or @product-1 to @product-20 for the product's own reference images.", unknown_row_ids: missing.slice(0, 50) };
+  if (missing.length) return { ok: false as const, reason: unknownRowReason(draft.kind), unknown_row_ids: missing.slice(0, 50) };
   const folder = mcpDraftImageFolder(userId, draft.id);
   const links = [];
   const wanted = args.images.slice(0, MAX_LINKS);
@@ -76,7 +89,7 @@ export async function getDraftImageUploadLinks(
     ok: true as const,
     links,
     how_to_upload: "For each link, send the image file with an HTTP PUT, the body being the raw file bytes and the Content-Type header set to content_type. Example: curl -X PUT -H \"Content-Type: image/webp\" --data-binary @row.webp \"<upload_url>\". Each link works once, for about 2 hours. Max 3 MB per image. If your code environment can't reach the link, use attach_draft_image instead.",
-    next_step: "After uploading, call get_product_draft to see which rows have images, then give the person the draft's open_link.",
+    next_step: draft.kind === "quote_picks" ? "After uploading, give the person the picks open_link; each picture is copied into the quotation with its manual item." : "After uploading, call get_product_draft to see which rows have images, then give the person the draft's open_link.",
   };
 }
 
@@ -86,7 +99,7 @@ export async function attachDraftImage(
   userId: string,
 ) {
   const draft = await ownPendingProductDraft(client, args.draft_id, userId);
-  if (!draft.rowIds.has(args.row_id) && (draft.kind === "material_batch" || !isMcpDraftProductImage(args.row_id))) return { attached: false as const, reason: draft.kind === "material_batch" ? "This row id is not a material key of the draft." : "This row id is not in the draft's JSON. Use the exact id of the row or option item." };
+  if (unknownRows([args.row_id], draft.rowIds, draft.kind).length) return { attached: false as const, reason: unknownRowReason(draft.kind) };
   const cleaned = args.image_base64.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
   const bytes = new Uint8Array(Buffer.from(cleaned, "base64"));
   if (!bytes.length) return { attached: false as const, reason: "The image data is empty or not base64." };

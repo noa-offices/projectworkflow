@@ -1,11 +1,13 @@
 "use server";
 
 import { requireRecordsManager } from "@/lib/auth";
-import { addProductFormFields, finishFormFields, pickConfigurationRecipeField, groupOfRow, parseQuotePicksPayload, pickSectionPlacement, redirectMessage, type FinishFormRow, type QuotePickItem } from "@/lib/products/quote-picks-draft";
+import { addProductFormFields, customRowFields, finishFormFields, pickConfigurationRecipeField, groupOfRow, parseQuotePicksPayload, pickSectionPlacement, redirectMessage, type FinishFormRow, type QuotePickCustom, type QuotePickHistory, type QuotePickItem } from "@/lib/products/quote-picks-draft";
+import { latestMcpDraftImages, mcpDraftImageFolder, MCP_DRAFT_IMAGE_BUCKET } from "@/lib/products/mcp-draft-images";
+import { buildQuoteRowImagePath, quoteRowImageRef, QUOTE_IMAGE_BUCKET } from "@/lib/products/saved-setups/custom-item-image";
 import { materialDisplayCategory } from "@/lib/products/material-classification";
 import { createClient } from "@/lib/supabase/server";
 import { quotationEditBlockedReason } from "@/lib/mcp/quotation-edit";
-import { addProductTemplateToQuotation, createQuotation, createQuotationClient, createQuotationSection, recalculateQuotationTotals, updateQuotationItemInline } from "@/app/quotations/actions";
+import { addHistoryItemToQuotation, addProductTemplateToQuotation, autosaveQuotationItemInline, createBlankQuotationItemOptimistic, createQuotation, createQuotationClient, createQuotationSection, recalculateQuotationTotals, updateQuotationItemInline } from "@/app/quotations/actions";
 
 // Adds Claude's quote picks to one of the person's quotations, one section per call, through the app's own actions (same checks,
 // same pricing, same locks). The browser sends only ids; every product comes from the stored draft.
@@ -15,16 +17,16 @@ async function load(draftId: string, quotationId: string) {
   if (!UUID.test(draftId) || !UUID.test(quotationId)) throw Error("Draft or quotation not found.");
   const { user } = await requireRecordsManager();
   const client = await createClient();
-  const { data: draft } = await client.from("mcp_drafts").select("id,kind,status,payload").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; payload: unknown }>();
+  const { data: draft } = await client.from("mcp_drafts").select("id,kind,status,payload,created_by").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; payload: unknown; created_by: string }>();
   if (!draft || draft.kind !== "quote_picks") throw Error("Draft not found.");
   if (draft.status !== "pending") throw Error("These picks were already added or discarded.");
   const payload = parseQuotePicksPayload(draft.payload);
   if (!payload) throw Error("These picks can't be read.");
   if (payload.replace) throw Error("This is Claude's change of one line. Open the link Claude gave in the chat.");
-  const { data: quotation } = await client.from("quotations").select("id,status,is_active").eq("id", quotationId).maybeSingle<{ id: string; status: string; is_active: boolean }>();
+  const { data: quotation } = await client.from("quotations").select("id,status,is_active,currency").eq("id", quotationId).maybeSingle<{ id: string; status: string; is_active: boolean; currency: string | null }>();
   if (!quotation || !quotation.is_active) throw Error("Quotation not found.");
   if (quotation.status !== "draft") throw Error("Choose a quotation that is still a draft.");
-  return { user, client, payload };
+  return { user, client, payload, draftOwner: draft.created_by, currency: quotation.currency };
 }
 
 /** Runs one of the app's form actions and reads the message from its redirect. */
@@ -120,13 +122,73 @@ async function addPickItem(client: SupabaseServerClient, userId: string, pick: Q
     const qtyMessage = item ? await run(updateQuotationItemInline, [["id", item.id], ["quotation_id", quotationId], ["qty", String(pick.qty)], ["return_to", returnTo]]) : "not found";
     if (!item || /could not|required|not found/i.test(qtyMessage)) failed.push({ name: pick.name, reason: `Added with quantity 1; set the quantity to ${pick.qty} by hand.` });
   }
+  if (pick.discount && pick.discount.value > 0) {
+    // The discount this client got before (or one the person asked for), set with the app's own row save.
+    const saved = item ? await autosaveQuotationItemInline(form([["id", item.id], ["quotation_id", quotationId], ["discount_type", pick.discount.type], ["discount_value", String(pick.discount.value)]])) : null;
+    if (!saved?.ok) failed.push({ name: pick.name, reason: `Added without its ${pick.discount.type === "percent" ? `${pick.discount.value}%` : pick.discount.value} discount; set it by hand.` });
+  }
   return item?.id ?? "";
+}
+
+function form(fields: Array<[string, string]>): FormData {
+  const formData = new FormData();
+  for (const [key, value] of fields) formData.append(key, value);
+  return formData;
+}
+
+/**
+ * Copies Claude's picture for a manual item (uploaded into the draft's private folder) into the quotation, under the new row's
+ * own quote-images path, and sets the row's picture. Only the person who owns the draft can read that folder.
+ */
+async function copyDraftPictureToRow(client: SupabaseServerClient, input: { draftOwner: string; draftId: string; key: string; quotationId: string; rowId: string }): Promise<"none" | "attached" | "failed"> {
+  const folder = mcpDraftImageFolder(input.draftOwner, input.draftId);
+  const { data: files } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(folder, { limit: 1000 });
+  const latest = latestMcpDraftImages((files ?? []).map((file) => file.name)).find((image) => image.rowId === input.key);
+  if (!latest) return "none";
+  try {
+    const { data, error } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).download(`${folder}/${latest.name}`);
+    if (error || !data) return "failed";
+    const type = latest.name.endsWith(".png") ? "image/png" : latest.name.endsWith(".webp") ? "image/webp" : "image/jpeg";
+    const target = buildQuoteRowImagePath(input.quotationId, input.rowId, `${input.key}.${type.split("/")[1]}`, Date.now(), type);
+    const { data: uploaded, error: uploadError } = await client.storage.from(QUOTE_IMAGE_BUCKET).upload(target, new Uint8Array(await data.arrayBuffer()), { cacheControl: "3600", contentType: type, upsert: false });
+    if (uploadError || !uploaded?.path) return "failed";
+    const { error: rowError } = await client.from("quotation_items").update({ proposed_image_url_snapshot: quoteRowImageRef(uploaded.path) }).eq("id", input.rowId).eq("quotation_id", input.quotationId);
+    return rowError ? "failed" : "attached";
+  } catch {
+    return "failed";
+  }
+}
+
+/** Adds one manual item: the app's own blank row, filled by the app's own row save (same pricing rule), plus brand and picture. */
+async function addCustomPick(client: SupabaseServerClient, item: QuotePickCustom, ctx: { quotationId: string; sectionId: string; currency: string | null; draftId: string; draftOwner: string }, failed: PickSectionResult["failed"]): Promise<boolean> {
+  const created = await createBlankQuotationItemOptimistic(form([["quotation_id", ctx.quotationId], ["section_id", ctx.sectionId]]));
+  if (!created.ok || !("itemId" in created) || !created.itemId) { failed.push({ name: item.name, reason: ("message" in created && created.message) || "Could not be added." }); return false; }
+  const { fields, currencyMismatch } = customRowFields(item, ctx.currency);
+  const saved = await autosaveQuotationItemInline(form([["id", created.itemId], ["quotation_id", ctx.quotationId], ...fields]));
+  if (!saved.ok) failed.push({ name: item.name, reason: "The row was added but its details could not be saved; fill it in by hand." });
+  if (currencyMismatch) failed.push({ name: item.name, reason: `Its price is in ${item.currency}, so it went in at 0. Enter the price in the quotation's currency.` });
+  if (item.brand) await client.from("quotation_items").update({ brand_name_snapshot: item.brand }).eq("id", created.itemId).eq("quotation_id", ctx.quotationId);
+  const picture = await copyDraftPictureToRow(client, { draftOwner: ctx.draftOwner, draftId: ctx.draftId, key: item.key, quotationId: ctx.quotationId, rowId: created.itemId });
+  if (picture === "failed") failed.push({ name: item.name, reason: "Its picture could not be copied; add it by hand." });
+  return true;
+}
+
+/** Adds one manual item from the client's history with the app's own action (old price, discount and picture), then the qty Claude set. */
+async function addHistoryPick(item: QuotePickHistory, ctx: { quotationId: string; sectionId: string }, failed: PickSectionResult["failed"]): Promise<boolean> {
+  const result = await addHistoryItemToQuotation(form([["quotation_id", ctx.quotationId], ["section_id", ctx.sectionId], ["history_id", item.history_id]]));
+  if (!result.ok || !("itemId" in result)) { failed.push({ name: item.name, reason: result.message || "Could not be added." }); return false; }
+  if ("note" in result && result.note) failed.push({ name: item.name, reason: result.note });
+  if (item.qty) {
+    const saved = await autosaveQuotationItemInline(form([["id", result.itemId], ["quotation_id", ctx.quotationId], ["qty", String(item.qty)]]));
+    if (!saved.ok) failed.push({ name: item.name, reason: `Added with its old quantity; set it to ${item.qty} by hand.` });
+  }
+  return true;
 }
 
 export type PickSectionResult = { sectionId: string | null; added: number; failed: Array<{ name: string; reason: string }> };
 
 export async function addPickSectionAction(draftId: string, quotationId: string, sectionIndex: number, parentSectionId: string | null): Promise<PickSectionResult> {
-  const { user, client, payload } = await load(draftId, quotationId);
+  const { user, client, payload, draftOwner, currency } = await load(draftId, quotationId);
   const section = payload.sections[sectionIndex];
   if (!section) throw Error("Section not found.");
   const returnTo = `/quotations/${quotationId}`;
@@ -141,6 +203,12 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
   let added = 0;
   for (const pick of section.items) {
     if ((await addPickItem(client, user.id, pick, quotationId, newSection.id, rateFields, failed)) !== null) added += 1;
+  }
+  for (const item of section.history ?? []) {
+    if (await addHistoryPick(item, { quotationId, sectionId: newSection.id }, failed)) added += 1;
+  }
+  for (const item of section.custom ?? []) {
+    if (await addCustomPick(client, item, { quotationId, sectionId: newSection.id, currency, draftId, draftOwner }, failed)) added += 1;
   }
   return { sectionId: newSection.id, added, failed };
 }

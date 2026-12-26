@@ -1,8 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saveQuotePicksDraft, type PickInput } from "./quote-picks";
 import { quotationLinePricing, quotationMoneyValue, readPricingRule, wholeAedTotals, type PricingRule } from "../quotation-pricing";
 import { lockedQuotationStatuses, quotationLockReason } from "../quotations/quotation-lock";
+import { getClientHistoryItemForAdd } from "../quotations/client-history/client-history-service";
+import { historyCustomLine } from "../quotations/client-history/client-history";
+import { imageNameFromPath, imageTypeFromPath, quoteImageStoragePath, quoteRowImageRef, QUOTE_IMAGE_BUCKET, validateCopyableStored } from "../products/saved-setups/custom-item-image";
 
 /** Why Claude may not edit this quotation, or null. Every status before client confirmation stays editable. */
 export function quotationEditBlockedReason(quotation: { status?: string | null; layout_settings?: unknown }) {
@@ -26,7 +29,30 @@ export type QuotationEditChange =
   | { type: "remove"; line_id: string }
   | { type: "move"; line_id: string; section_id: string }
   | { type: "duplicate"; line_id: string; section_id?: string; qty?: number }
-  | { type: "rename_section"; section_id: string; title: string };
+  | { type: "rename_section"; section_id: string; title: string }
+  | AddCustomChange
+  | { type: "add_from_history"; section_id: string; history_id: string; qty?: number };
+
+/** A manual item (not in the Product Library), added as an ordinary manual row like the builder's "+ Item Row". */
+export type AddCustomChange = {
+  type: "add_custom"; section_id: string; name: string; brand?: string; code?: string; specification?: string; size?: string; unit?: string;
+  qty: number; unit_price: number; discount?: { type: "percent" | "amount"; value: number };
+  /** quote-images reference from get_quote_image_upload_link / attach_quote_image. */
+  image?: string;
+  /** Set by the server for a client-history item: its old picture, copied when the change is applied. */
+  copy_picture_from?: string;
+  /** Set by the server: why the price went in at 0. */
+  price_note?: string;
+};
+
+/** Claude's own picture folder in a quotation: quotation-items/<quotation id>/claude-<token>/<file>. */
+export const CLAUDE_IMAGE_SEGMENT = /^claude-[a-z0-9]{6,40}$/;
+export function isClaudeQuoteImage(ref: unknown, quotationId: string): boolean {
+  const path = quoteImageStoragePath(ref);
+  if (!path) return false;
+  const parts = path.split("/");
+  return parts[0] === "quotation-items" && parts[1] === quotationId && CLAUDE_IMAGE_SEGMENT.test(parts[2]);
+}
 
 type EditArgs = { quotation_id: string; version: string; changes: QuotationEditChange[] };
 
@@ -101,6 +127,34 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
       results.push({ change: "rename_section", before: { section_id: change.section_id, title: titles.get(change.section_id) }, after: { section_id: change.section_id, title } });
       titles.set(change.section_id, title);
       ops.push({ op: "rename_section", section_id: change.section_id, title });
+      continue;
+    }
+    if (change.type === "add_from_history") throw new Error("History items are looked up before planning.");
+    if (change.type === "add_custom") {
+      if (!sectionIds.has(change.section_id)) throw new Error(`Section ${change.section_id} is not in this quotation.`);
+      const name = change.name.trim();
+      if (!name) throw new Error("A manual item needs a name.");
+      if (!(change.qty > 0) || change.qty > 100000) throw new Error("Qty must be above 0.");
+      if (!(change.unit_price >= 0)) throw new Error("A manual item needs a unit price (the price the person gave).");
+      const discount = change.discount && change.discount.value > 0 ? change.discount : null;
+      if (discount && discount.type === "percent" && discount.value > 100) throw new Error("A percent discount can't be above 100.");
+      if (change.image && !isClaudeQuoteImage(change.image, quotation.id)) throw new Error("Use the image reference from get_quote_image_upload_link or attach_quote_image for this quotation.");
+      const pricing = quotationLinePricing(rule, change.unit_price, discount?.type ?? "amount", discount?.value ?? 0, change.qty);
+      const row: EditLine = {
+        id: `new-${++added}`, is_active: true, section_id: change.section_id, sort_order: endOf(change.section_id), parent_item_id: null,
+        item_type: "custom", source_template_id: null, source_component_data: null,
+        item_code_snapshot: change.code?.trim() || null, item_name_snapshot: name.slice(0, 300), brand_name_snapshot: change.brand?.trim() || null, category_name_snapshot: null,
+        specified_image_url_snapshot: null, proposed_image_url_snapshot: change.image ?? (change.copy_picture_from ? `copy:${change.copy_picture_from}` : null),
+        specification_snapshot: change.specification?.trim().slice(0, 4000) || null, finish_selections_snapshot: [], selected_options_snapshot: null, internal_components_snapshot: null,
+        model_snapshot: null, finish_snapshot: null, size_snapshot: change.size?.trim().slice(0, 300) || null,
+        qty: change.qty, unit_label: change.unit?.trim().slice(0, 30) || "Pc", unit_price: pricing.unitPrice, discount_type: discount?.type ?? "amount", discount_value: pricing.discountValue,
+        net_price: pricing.netPrice, net_total: pricing.netTotal, currency: quotation.currency || "AED",
+        internal_cost: 0, margin_type: "amount", margin_value: 0, is_optional: false, include_in_total: true, is_rate_only: false, line_style: "normal", notes: null,
+      };
+      working.set(row.id, row);
+      ops.push({ op: "add_line", key: row.id, fields: Object.fromEntries(LINE_COLUMNS.map((key) => [key, row[key]])) });
+      const after = { ...shown(row), image: change.image ? "the uploaded picture" : change.copy_picture_from ? "the picture from the client's history" : null, unit_price: pricing.unitPrice, discount: discount ?? null, currency: row.currency };
+      results.push({ change: change.copy_picture_from !== undefined || change.price_note ? "add_from_history" : "add_custom", before: null, after, ...(change.price_note ? { note: change.price_note } : {}) });
       continue;
     }
     const line = lineOf(change.line_id);
@@ -178,6 +232,62 @@ async function loadForEdit(client: SupabaseClient, args: EditArgs) {
   return { quotation, lines: (lineResult.data ?? []) as unknown as EditLine[], sections: (sectionResult.data ?? []) as EditSection[] };
 }
 
+/**
+ * Turns "add this manual item from the client's history" into an add_custom change with the old price, discount, qty and
+ * picture (the picture is copied when the change is applied). The history row must belong to this quotation's client.
+ */
+async function resolveHistoryItems(client: SupabaseClient, quotation: QuotationRow, changes: QuotationEditChange[]): Promise<QuotationEditChange[]> {
+  if (!changes.some((change) => change.type === "add_from_history")) return changes;
+  const { data } = await client.from("quotations").select("client_id").eq("id", quotation.id).maybeSingle<{ client_id: string | null }>();
+  if (!data?.client_id) throw new Error("This quotation has no client, so its client history can't be used.");
+  const resolved: QuotationEditChange[] = [];
+  for (const change of changes) {
+    if (change.type !== "add_from_history") { resolved.push(change); continue; }
+    const loaded = await getClientHistoryItemForAdd(client, { id: change.history_id, clientId: data.client_id });
+    if (!loaded.ok) throw new Error(loaded.kind === "wrong_client" ? "That history item belongs to another client." : "That history item was not found. Read get_client_history again.");
+    if (loaded.item.kind !== "custom") throw new Error(`${loaded.item.itemName} is a library product. Add it with its pick from get_client_history through save_quote_picks_draft (draft quotations), or ask the person to add it from the builder's client history.`);
+    const item = loaded.item;
+    const line = historyCustomLine(item, quotation.currency || "AED");
+    resolved.push({
+      type: "add_custom", section_id: change.section_id, name: item.itemName, brand: item.brand || undefined, code: item.itemCode ?? undefined,
+      specification: item.specification ?? undefined, unit: item.unitLabel, qty: change.qty ?? line.qty,
+      unit_price: line.sameCurrency ? line.sellingPrice : 0,
+      ...(line.sameCurrency && line.discountValue > 0 ? { discount: { type: line.discountType, value: line.discountValue } } : {}),
+      copy_picture_from: item.pictureRef ?? "",
+      ...(line.sameCurrency ? {} : { price_note: `The old price was in ${item.currency}, so it goes in at 0. Enter the price in ${quotation.currency || "AED"}.` }),
+    });
+  }
+  return resolved;
+}
+
+/** Each uploaded picture must exist in Claude's folder of this quotation. */
+async function checkUploadedImages(client: SupabaseClient, quotationId: string, changes: QuotationEditChange[]) {
+  for (const change of changes) {
+    if (change.type !== "add_custom" || !change.image) continue;
+    if (!isClaudeQuoteImage(change.image, quotationId)) throw new Error("Use the image reference from get_quote_image_upload_link or attach_quote_image for this quotation.");
+    const path = quoteImageStoragePath(change.image)!;
+    const folder = path.slice(0, path.lastIndexOf("/"));
+    const { data } = await client.storage.from(QUOTE_IMAGE_BUCKET).list(folder, { limit: 10 });
+    if (!(data ?? []).some((file) => `${folder}/${file.name}` === path)) throw new Error("The picture was not uploaded yet. PUT the file to the upload link first, then preview again.");
+  }
+}
+
+/** Copies a client-history picture into Claude's folder of this quotation. Returns the new reference, or null (row stays without it). */
+async function copyHistoryPicture(client: SupabaseClient, quotationId: string, source: string): Promise<string | null> {
+  const path = quoteImageStoragePath(source);
+  if (!path) return null;
+  try {
+    const { data, error } = await client.storage.from(QUOTE_IMAGE_BUCKET).download(path);
+    const type = imageTypeFromPath(path);
+    if (error || !data || !type || !validateCopyableStored(type, data.size)) return null;
+    const target = `quotation-items/${quotationId}/claude-${randomBytes(6).toString("hex")}/${Date.now()}-${imageNameFromPath(path)}`;
+    const { data: uploaded, error: uploadError } = await client.storage.from(QUOTE_IMAGE_BUCKET).upload(target, new Uint8Array(await data.arrayBuffer()), { contentType: type, upsert: false });
+    return uploadError || !uploaded?.path ? null : quoteRowImageRef(uploaded.path);
+  } catch {
+    return null;
+  }
+}
+
 /** Turns "use the product's image N" into the image address from the line's own product template. */
 async function resolveProductImages(client: SupabaseClient, lines: EditLine[], changes: QuotationEditChange[]): Promise<QuotationEditChange[]> {
   if (!changes.some((change) => change.type === "product_image" || change.type === "image_url")) return changes;
@@ -213,7 +323,8 @@ export async function getLineProductImages(client: SupabaseClient, args: { quota
 
 export async function previewQuotationEdit(client: SupabaseClient, args: EditArgs) {
   const { quotation, lines, sections } = await loadForEdit(client, args);
-  args = { ...args, changes: await resolveProductImages(client, lines, args.changes) };
+  args = { ...args, changes: await resolveHistoryItems(client, quotation, await resolveProductImages(client, lines, args.changes)) };
+  await checkUploadedImages(client, quotation.id, args.changes);
   const plan = planQuotationEdit(quotation, lines, sections, args.changes);
   return {
     quotation: quotation.quotation_no, version: quotation.workspace_version, preview_id: plan.previewId,
@@ -225,8 +336,20 @@ export async function previewQuotationEdit(client: SupabaseClient, args: EditArg
 export async function applyQuotationEdit(client: SupabaseClient, args: EditArgs & { preview_id: string; confirmed: boolean }) {
   if (args.confirmed !== true) throw new Error("Show the preview, get the person's yes in the chat, then call again with confirmed true.");
   const { quotation, lines, sections } = await loadForEdit(client, args);
-  const plan = planQuotationEdit(quotation, lines, sections, await resolveProductImages(client, lines, args.changes));
+  const changes = await resolveHistoryItems(client, quotation, await resolveProductImages(client, lines, args.changes));
+  await checkUploadedImages(client, quotation.id, changes);
+  const plan = planQuotationEdit(quotation, lines, sections, changes);
   if (plan.previewId !== args.preview_id) throw new Error("These changes are not the ones previewed. Make a new preview and ask again.");
+  // Client-history pictures are copied only now, after the yes; a picture that can't be copied leaves the row without one.
+  const pictureNotes: string[] = [];
+  for (const op of plan.ops) {
+    const fields = op.fields as Record<string, unknown> | undefined;
+    const ref = typeof fields?.proposed_image_url_snapshot === "string" ? fields.proposed_image_url_snapshot : "";
+    if (op.op !== "add_line" || !ref.startsWith("copy:")) continue;
+    const copied = ref.length > 5 ? await copyHistoryPicture(client, quotation.id, ref.slice(5)) : null;
+    if (ref.length > 5 && !copied) pictureNotes.push(`${String(fields?.item_name_snapshot ?? "A history item")} was added without its old picture (it could not be copied).`);
+    fields!.proposed_image_url_snapshot = copied;
+  }
   const summary = plan.results.map((result) => result.change).join(", ");
   const { data, error } = await client.rpc("mcp_apply_quotation_edit", {
     p_quotation_id: quotation.id, p_base_version: quotation.workspace_version, p_changes: plan.ops, p_totals: plan.totalsAfter,
@@ -236,6 +359,7 @@ export async function applyQuotationEdit(client: SupabaseClient, args: EditArgs 
   const result = data as { change_id: string; version: string };
   return {
     applied: true, quotation: quotation.quotation_no, change_id: result.change_id, version: result.version, totals: plan.totalsAfter,
+    ...(pictureNotes.length ? { picture_notes: pictureNotes } : {}),
     note: "Saved. Anyone with this quotation open in the builder should reload it before editing. Undo with undo_quotation_edit while nobody has saved after this.",
   };
 }
@@ -287,4 +411,57 @@ export async function saveLineReplacement(client: SupabaseClient, args: { quotat
 function repricedLine(rule: PricingRule, line: EditLine, qty: number) {
   const pricing = quotationLinePricing(rule, num(line.unit_price), String(line.discount_type ?? "none"), num(line.discount_value), qty);
   return { net_price: pricing.netPrice, net_total: pricing.netTotal };
+}
+
+/** The quotation must exist and be editable by Claude before a picture is uploaded into it. */
+async function editableQuotation(client: SupabaseClient, quotationId: string) {
+  const { data } = await client.from("quotations").select("id,quotation_no,status,layout_settings").eq("id", quotationId).maybeSingle<{ id: string; quotation_no: string | null; status: string | null; layout_settings: unknown }>();
+  if (!data) throw new Error("No matching quotation is visible to you.");
+  const blocked = quotationEditBlockedReason(data);
+  if (blocked) throw new Error(blocked);
+  return data;
+}
+
+const QUOTE_IMAGE_EXTENSIONS: Record<string, string> = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
+function claudeImagePath(quotationId: string, contentType: string) {
+  return `quotation-items/${quotationId}/claude-${randomBytes(6).toString("hex")}/${Date.now()}-image.${QUOTE_IMAGE_EXTENSIONS[contentType]}`;
+}
+
+/**
+ * One upload link for a manual item's picture in an existing quotation. The file goes into Claude's own folder of that
+ * quotation; it shows on a row only after an add_custom change with this image is previewed and applied.
+ */
+export async function getQuoteImageUploadLink(client: SupabaseClient, args: { quotation_id: string; content_type: "image/webp" | "image/png" | "image/jpeg" }) {
+  const quotation = await editableQuotation(client, args.quotation_id);
+  const path = claudeImagePath(quotation.id, args.content_type);
+  const { data, error } = await client.storage.from(QUOTE_IMAGE_BUCKET).createSignedUploadUrl(path);
+  if (error || !data?.signedUrl) {
+    console.error("[mcp] quote image link failed", { message: error?.message });
+    throw new Error("Could not create an upload link for this quotation's picture.");
+  }
+  return {
+    upload_url: data.signedUrl,
+    content_type: args.content_type,
+    image: quoteRowImageRef(path),
+    how_to_upload: `PUT the image file to upload_url with the header Content-Type: ${args.content_type} and the raw bytes as the body (curl -X PUT -H "Content-Type: ${args.content_type}" --data-binary @item.${QUOTE_IMAGE_EXTENSIONS[args.content_type]} "<upload_url>"). Max 5 MB; about 1200-1600 px on the long side is plenty. The link works once. If your code environment can't reach it, use attach_quote_image.`,
+    next_step: "After the upload, pass image in an add_custom change of preview_quotation_edit.",
+  };
+}
+
+/** Fallback: the picture as base64, stored the same way as getQuoteImageUploadLink. */
+export async function attachQuoteImage(client: SupabaseClient, args: { quotation_id: string; image_base64: string }) {
+  const quotation = await editableQuotation(client, args.quotation_id);
+  const cleaned = args.image_base64.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+  const bytes = new Uint8Array(Buffer.from(cleaned, "base64"));
+  if (!bytes.length) return { attached: false as const, reason: "The image data is empty or not base64." };
+  if (bytes.length > 5 * 1024 * 1024) return { attached: false as const, reason: "The image is larger than 5 MB." };
+  const type = bytes[0] === 0x89 && bytes[1] === 0x50 ? "image/png" : bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : bytes.length >= 12 && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP" ? "image/webp" : null;
+  if (!type) return { attached: false as const, reason: "Only WebP, PNG or JPEG images can be added." };
+  const path = claudeImagePath(quotation.id, type);
+  const { error } = await client.storage.from(QUOTE_IMAGE_BUCKET).upload(path, bytes, { contentType: type, upsert: false });
+  if (error) {
+    console.error("[mcp] quote image upload failed", { message: error.message });
+    throw new Error("Could not store the picture for this quotation.");
+  }
+  return { attached: true as const, image: quoteRowImageRef(path), bytes: bytes.length, next_step: "Pass image in an add_custom change of preview_quotation_edit." };
 }

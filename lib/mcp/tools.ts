@@ -13,7 +13,8 @@ import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationLines, getQuotationSummary, searchQuotations } from "./quotations";
-import { applyQuotationEdit, getLineProductImages, previewQuotationEdit, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
+import { applyQuotationEdit, attachQuoteImage, getLineProductImages, getQuoteImageUploadLink, previewQuotationEdit, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
+import { getClientHistory } from "./client-history";
 import { getQuotationGuide } from "./quotation-guide";
 import { findQuoteProducts, priceQuoteItem, saveQuotePicksDraft } from "./quote-picks";
 import { findFinishes } from "./finishes";
@@ -33,6 +34,7 @@ type Tool = {
 };
 
 const everyone = () => true;
+const discountInput = z.object({ type: z.enum(["percent", "amount"]), value: z.number().positive().max(100000000) }).describe("Line discount: percent (0-100) or an amount per unit.");
 const id = z.uuid();
 const offset = z.number().int().min(0).optional().describe("Skip this many results to read the next page.");
 const quotationEditChange = z.discriminatedUnion("type", [
@@ -45,6 +47,21 @@ const quotationEditChange = z.discriminatedUnion("type", [
   z.object({ type: z.literal("move"), line_id: id, section_id: id.describe("Moves to the end of this section.") }),
   z.object({ type: z.literal("duplicate"), line_id: id, section_id: id.optional(), qty: z.number().positive().max(100000).optional() }),
   z.object({ type: z.literal("rename_section"), section_id: id, title: z.string().min(1).max(300) }),
+  z.object({
+    type: z.literal("add_custom").describe("A manual item that is not in the Product Library, added as an ordinary manual row."),
+    section_id: id,
+    name: z.string().min(1).max(300),
+    brand: z.string().max(120).optional(),
+    code: z.string().max(80).optional(),
+    specification: z.string().max(4000).optional(),
+    size: z.string().max(300).optional().describe("Dimension text, for example W1600 x D800 x H750 mm."),
+    unit: z.string().max(30).optional().describe("Default Pc."),
+    qty: z.number().positive().max(100000),
+    unit_price: z.number().min(0).max(100000000).describe("The unit price the person gave, in the quotation's currency."),
+    discount: discountInput.optional(),
+    image: z.string().max(400).optional().describe("The image reference from get_quote_image_upload_link or attach_quote_image."),
+  }),
+  z.object({ type: z.literal("add_from_history").describe("A manual item quoted to this client before (get_client_history, kind custom), with its old price, discount and picture."), section_id: id, history_id: id, qty: z.number().positive().max(100000).optional().describe("Default: the old quantity.") }),
 ]);
 const quotationEditInput = z.object({ quotation_id: id, version: z.uuid().describe("The version from get_quotation_lines."), changes: z.array(quotationEditChange).min(1).max(100) });
 
@@ -240,7 +257,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_draft_image_upload_links",
-    description: "Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Use row ids for each row or accessory item photo, and @product-1, @product-2 ... for the product's main reference images (a clean full product photo first). Returns one upload link per row id; PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
+    description: "Also for a quote picks draft: row_id = a manual item's key (custom-1 ...) to attach the picture the person gave in chat. Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Use row ids for each row or accessory item photo, and @product-1, @product-2 ... for the product's main reference images (a clean full product photo first). Returns one upload link per row id; PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
     input: z.object({
       draft_id: id,
       images: z.array(z.object({
@@ -295,10 +312,33 @@ const TOOLS: Tool[] = [
   },
   {
     name: "preview_quotation_edit",
-    description: "Use when the person asks to change an existing quotation: qty, specification text, dimension, image (copied from another line of the same quotation, or one of the product's own images by number from get_line_product_images), remove a line, move a line to another section, duplicate a line, or rename a section. Give quotation_id, the version and line/section ids from get_quotation_lines, and the changes. Returns before and after for each change and the new totals, and a preview_id. Read only: show the result to the person and get their yes before apply_quotation_edit. Works on every status before client confirmation; confirmed or project-locked quotations need a revision. For another variant, size or finish use save_line_replacement. To add a new product to this quotation, use save_quote_picks_draft with its quotation_no.",
+    description: "Use when the person asks to change an existing quotation: qty, specification text, dimension, image (copied from another line of the same quotation, or one of the product's own images by number from get_line_product_images), remove a line, move a line to another section, duplicate a line, rename a section, add a manual item that is not in the Product Library (add_custom: name, specification, size, qty, the unit price the person gave in the quotation's currency, optional discount, optional picture from get_quote_image_upload_link), or add a manual item quoted to this client before (add_from_history with history_id from get_client_history). Manual items are added directly after the person's yes, with no link. Give quotation_id, the version and line/section ids from get_quotation_lines, and the changes. Returns before and after for each change and the new totals, and a preview_id. Read only: show the result to the person and get their yes before apply_quotation_edit. Works on every status before client confirmation; confirmed or project-locked quotations need a revision. For another variant, size or finish use save_line_replacement. To add a new product to this quotation, use save_quote_picks_draft with its quotation_no.",
     input: quotationEditInput,
     allowed: canUseQuotations,
     run: previewQuotationEdit,
+  },
+  {
+    name: "get_quote_image_upload_link",
+    description: "Use when the person gives a picture in chat for a manual item they want in an EXISTING quotation (add_custom in preview_quotation_edit). Returns one upload link and the image reference; PUT the picture file to the link from your code environment, then pass image in the add_custom change. The picture goes into this quotation's own image folder and shows on a row only after the person says yes to the preview. For a NEW quotation or picks draft, use get_draft_image_upload_links with the picks draft_id and the manual item's key instead.",
+    input: z.object({ quotation_id: id, content_type: z.enum(MCP_DRAFT_IMAGE_TYPES) }),
+    allowed: canUseQuotations,
+    writes: true,
+    run: getQuoteImageUploadLink,
+  },
+  {
+    name: "attach_quote_image",
+    description: "Fallback when your code environment can't reach the upload link: stores a manual item's picture for an existing quotation as base64 (WebP, PNG or JPEG, max 5 MB; keep it about 800-1200 px since it goes through the chat). Returns the image reference for add_custom.",
+    input: z.object({ quotation_id: id, image_base64: z.string().max(7_000_000) }),
+    allowed: canUseQuotations,
+    writes: true,
+    run: attachQuoteImage,
+  },
+  {
+    name: "get_client_history",
+    description: "Use BEFORE quoting for a client who was quoted before (an existing client, a new revision, or a layout for the same client): lists everything quoted to that client before, newest first, with last price, list price, discount, qty and last quotation. Configured items come with a ready pick (same recipe; the app prices it at today's price) and the old discount; manual items come with history_id. Ask the person which old items to use again or whether they want new products. Give client_id (find_clients), quotation_id or quotation_no. Read only.",
+    input: z.object({ client_id: id.optional(), quotation_id: id.optional(), quotation_no: z.string().max(40).optional(), search: z.string().max(80).optional(), kind: z.enum(["configured", "library", "custom"]).optional(), offset }),
+    allowed: canUseQuotations,
+    run: getClientHistory,
   },
   {
     name: "get_line_product_images",
@@ -426,7 +466,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_quote_picks_draft",
-    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask where the picks go: an existing draft quotation (its number, for example QN-0003-002, as quotation_no) or a new quotation (new_quote: the client from find_clients as client_id, or client_name for a new client, the project or reference name, and optional contact, city, location and sales person). For a new client, check find_clients first and ask the person when a similar name exists. Optional finishes per product: link_id and material_id from find_finishes, with the fabric or leather grade matching price_column; name the finishes in the picks table. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order: kind sub for a room or area that holds products; kind main only for a floor or building header with no products of its own, followed by its rooms as sub sections (a main section with products is added as a section of its own) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines (and finishes) there with the app's normal pricing; with new_quote, a page where the person checks the client, reference and sales person and presses one button to create the client (if new) and a Draft quotation with the app's own number and add the lines; with neither, a page where the person picks a quotation. Nothing is created before the person acts on the link. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts. To add products to an existing quotation, give its quotation_no; to change a line already in a quotation, use save_line_replacement instead.",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask where the picks go: an existing draft quotation (its number, for example QN-0003-002, as quotation_no) or a new quotation (new_quote: the client from find_clients as client_id, or client_name for a new client, the project or reference name, and optional contact, city, location and sales person). For a new client, check find_clients first and ask the person when a similar name exists. Optional finishes per product: link_id and material_id from find_finishes, with the fabric or leather grade matching price_column; name the finishes in the picks table. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order: kind sub for a room or area that holds products; kind main only for a floor or building header with no products of its own, followed by its rooms as sub sections (a main section with products is added as a section of its own) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines (and finishes) there with the app's normal pricing; with new_quote, a page where the person checks the client, reference and sales person and presses one button to create the client (if new) and a Draft quotation with the app's own number and add the lines; with neither, a page where the person picks a quotation. Nothing is created before the person acts on the link. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts. To add products to an existing quotation, give its quotation_no; to change a line already in a quotation, use save_line_replacement instead. A section can also hold custom (manual items not in the Product Library, with the price the person gave; upload their pictures with get_draft_image_upload_links using this draft_id and each item's key) and history (manual items from get_client_history). All of them go in through the same open_link, together with the products. For an existing quotation that is no longer a draft, add manual items with preview_quotation_edit (add_custom / add_from_history) instead.",
     input: z.object({
       title: z.string().min(1).max(200),
       budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),
@@ -454,8 +494,26 @@ const TOOLS: Tool[] = [
           modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
           linked: z.array(z.object({ link_id: z.string().max(200), qty: z.number().int().min(1).max(999), variant_row_id: z.string().max(200).optional(), category_row_id: z.string().max(200).optional(), price_column: z.string().max(100).optional(), accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional() })).max(10).optional(),
           finishes: z.array(z.object({ link_id: id, material_id: id })).max(10).optional(),
+          discount: discountInput.optional().describe("Optional line discount, for example the discount this client got before (from get_client_history)."),
+          history_id: id.optional().describe("When the pick comes from get_client_history."),
           note: z.string().max(300).optional(),
-        })).max(200) })).min(1).max(40),
+        })).max(200).optional(),
+        custom: z.array(z.object({
+          key: z.string().max(48).optional().describe("custom-1, custom-2 ...; returned if left out. Use it as row_id for the picture upload."),
+          name: z.string().min(1).max(300),
+          brand: z.string().max(120).optional(),
+          code: z.string().max(80).optional(),
+          specification: z.string().max(4000).optional(),
+          size: z.string().max(300).optional(),
+          unit: z.string().max(30).optional(),
+          qty: z.number().int().min(1).max(9999),
+          unit_price: z.number().min(0).max(100000000).describe("The unit price the person gave."),
+          currency: z.string().max(8).optional().describe("Default: the quotation's currency (AED for a new quotation)."),
+          discount: discountInput.optional(),
+          note: z.string().max(300).optional(),
+        })).max(100).optional().describe("Manual items that are not in the Product Library (for example a local desk): added as ordinary manual rows with the price the person gave."),
+        history: z.array(z.object({ history_id: id, qty: z.number().int().min(1).max(9999).optional(), note: z.string().max(300).optional() })).max(100).optional().describe("Manual items from get_client_history (kind custom): added with the old price, discount and picture."),
+      })).min(1).max(40),
       draft_id: id.optional(),
     }),
     allowed: canManageProductLibrary,
