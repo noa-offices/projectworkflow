@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCompanyStyleProductSpecification, buildDirectModularDimensionSuggestion, buildModularCompositionSpecification, resolveFinalProductSpecification } from "./product-template-snapshot.js";
+import { buildCompanyStyleProductSpecification, buildDirectModularDimensionSuggestion, buildModularCompositionSpecification, buildModularWorkstationSummary, isWorkstationCategory, parseModuleDimension, resolveFinalProductSpecification } from "./product-template-snapshot.js";
 
 const build = (items: Parameters<typeof buildModularCompositionSpecification>[0]["items"], overrides: Partial<Parameters<typeof buildModularCompositionSpecification>[0]> = {}) => buildModularCompositionSpecification({
   items,
@@ -212,4 +212,82 @@ test("new quotation lines no longer pass brand and origin into the specification
     const block = callBlock(file);
     assert.ok(!/\bbrand:/.test(block) && !/\borigin:/.test(block), `${file} must not pass brand or origin`);
   }
+});
+
+// ── Modular workstation summary (guide style) ───────────────────────────────────────────────────
+const benchGroup = "OXI_R Bench with Bridge Legs, Depth 145.2 cm";
+const benchStarter = (width: number, topAccess = true) => ({
+  groupName: benchGroup,
+  inRun: true,
+  itemName: `Bench 145.2 (A) Starter${topAccess ? " with Top-Access" : ""} W:${width / 10}`,
+  dimension: `W:${width} D:1452 H:736 mm`,
+  specification: "Starter bench unit with bridge legs and 25 mm thick tops.",
+});
+const benchIntermediate = (width: number, topAccess = true) => ({
+  groupName: benchGroup,
+  inRun: true,
+  itemName: `Bench 145.2 (B) Intermediate${topAccess ? " with Top-Access" : ""} W:${width / 10}`,
+  dimension: `W:${width} D:1452 H:736 mm`,
+  specification: "Intermediate bench with bridge legs and a central bridge leg.",
+});
+const deskModule = (width: number) => ({
+  groupName: "OXI_R Desks with Bridge Legs, Depth 70 cm",
+  inRun: true,
+  itemName: `Desk 70 (A) Starter W:${width / 10}`,
+  dimension: `W:${width} D:700 H:736 mm`,
+  specification: "Desk with bridge legs and a 25 mm thick top.",
+});
+
+test("workstation category detection uses the template's category names only", () => {
+  assert.equal(isWorkstationCategory("Desk", "Workstation"), true);
+  assert.equal(isWorkstationCategory(null, "Bench Workstation"), true);
+  assert.equal(isWorkstationCategory("Coffee Table", "Coffee Table"), false);
+  assert.equal(isWorkstationCategory("Ottoman", "Pouff"), false);
+});
+
+test("module dimensions are read in labelled and plain formats", () => {
+  assert.deepEqual(parseModuleDimension("W:1400 D:1452 H:736 mm"), { width: 1400, depth: 1452, height: 736, unit: "mm", labelled: true });
+  assert.deepEqual(parseModuleDimension("160x80x75 cm"), { width: 160, depth: 80, height: 75, unit: "cm", labelled: false });
+  assert.equal(parseModuleDimension("Ø450 H:650 mm"), null);
+});
+
+test("a 4-place bench cluster reads like the quotation guide, with includes and the overall size", () => {
+  const summary = buildModularWorkstationSummary({
+    items: [{ ...benchStarter(1400), quantity: 1 }, { ...benchIntermediate(1400), quantity: 1 }],
+    accessories: [{ item_name: "Cable Tray for Bench Top W:120-140 cm", qty: 2, specification: "Cable tray." }],
+    linkedProductSnapshots: [{ append_to_specification: true, label: "Front screen", template_name: "Ailand Fabric Screen", selected_category: "Cat A", qty: 2 }],
+  });
+  assert.deepEqual(summary, {
+    specification: "Cluster of 4 workstations, 140x73x74cmH each, with bridge legs and 25 mm thick tops. Includes top access, 2 cable trays and front fabric screen. Overall 280x145x74cmH.",
+    dimension: "W:2800 D:1452 H:736 mm",
+    seats: 4,
+  });
+});
+
+test("mixed module widths list each place size; no catalogue codes in the text", () => {
+  const summary = buildModularWorkstationSummary({
+    items: [{ ...benchStarter(1600, false), quantity: 1 }, { ...benchIntermediate(1400, false), quantity: 2 }],
+  });
+  assert.equal(summary?.specification, "Cluster of 6 workstations, 2 at 160x73x74cmH and 4 at 140x73x74cmH, with bridge legs and 25 mm thick tops. Overall 440x145x74cmH.");
+  assert.equal(summary?.dimension, "W:4400 D:1452 H:736 mm");
+  assert.ok(!/145\.2|\(A\)|\(B\)|Starter|Intermediate/.test(summary?.specification ?? ""));
+});
+
+test("single desks: one desk keeps its own sentence with its size; a run of desks is a row", () => {
+  assert.equal(buildModularWorkstationSummary({ items: [{ ...deskModule(1400), quantity: 1 }] })?.specification, "Desk with bridge legs and a 25 mm thick top, 140x70x74cmH.");
+  const row = buildModularWorkstationSummary({ items: [{ ...deskModule(1400), quantity: 1 }, { ...deskModule(1400), quantity: 2 }] });
+  assert.equal(row?.specification, "Row of 3 workstations, 140x70x74cmH each, with bridge legs and a 25 mm thick top. Overall 420x70x74cmH.");
+  assert.equal(row?.dimension, "W:4200 D:700 H:736 mm");
+});
+
+test("a group override sets the places per module", () => {
+  const summary = buildModularWorkstationSummary({ items: [{ ...deskModule(1600), quantity: 2, seatsPerModule: 2 }] });
+  assert.equal(summary?.seats, 4);
+  assert.match(summary?.specification ?? "", /^Cluster of 4 workstations, 160x35x74cmH each/);
+});
+
+test("falls back (null) when a module size can't be read or the group is not a starter + add-on run", () => {
+  assert.equal(buildModularWorkstationSummary({ items: [{ ...benchStarter(1400), dimension: "custom", quantity: 1 }] }), null);
+  assert.equal(buildModularWorkstationSummary({ items: [{ ...benchStarter(1400), inRun: false, quantity: 1 }] }), null);
+  assert.equal(buildModularWorkstationSummary({ items: [] }), null);
 });
