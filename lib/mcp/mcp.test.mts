@@ -138,17 +138,35 @@ test("a tool call is logged with user, tool and outcome only", async () => {
   assert.deepEqual(lines, [["[mcp] tool", { userId: "u1", tool: "whoami", ok: true }]]);
 });
 
-test("only Claude's redirect addresses are accepted", () => {
-  assert.deepEqual([...ALLOWED_REDIRECT_URIS], ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
-  assert.equal(isAllowedRedirectUri("https://claude.ai/api/mcp/auth_callback"), true);
+test("only Claude's and ChatGPT's redirect addresses are accepted", () => {
+  assert.deepEqual([...ALLOWED_REDIRECT_URIS], [
+    "https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback",
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+  ]);
+  for (const uri of [
+    "https://claude.ai/api/mcp/auth_callback", "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chatgpt.com/connector/oauth/abc123_XY-z",
+  ]) assert.equal(isAllowedRedirectUri(uri), true, uri);
   for (const uri of [
     "https://claude.ai.evil.test/api/mcp/auth_callback", "http://claude.ai/api/mcp/auth_callback",
     "https://claude.ai/api/mcp/auth_callback?x=1", "http://localhost:3118/callback", "", "not a url",
+    "http://chatgpt.com/connector/oauth/abc", "https://chatgpt.com.evil.test/connector/oauth/abc",
+    "https://evil.chatgpt.com/connector/oauth/abc", "https://chatgpt.com/connector/oauth/",
+    "https://chatgpt.com/connector/oauth/abc/def", "https://chatgpt.com/connector/oauth/abc?x=1",
+    "https://chatgpt.com/connector/oauth/abc#x", "https://chatgpt.com/connector/oauth/a.b",
+    "https://chatgpt.com/connector/oauth/%2e%2e", "https://chatgpt.com:8443/connector/oauth/abc",
+    "https://chatgpt.com/connector_platform_oauth_redirect/x",
   ]) assert.equal(isAllowedRedirectUri(uri), false, uri);
-  assert.equal(isAllowedRedirectUrl("https://claude.com/api/mcp/auth_callback?code=abc&state=def"), true);
+  for (const url of [
+    "https://claude.com/api/mcp/auth_callback?code=abc&state=def",
+    "https://chatgpt.com/connector_platform_oauth_redirect?code=abc&state=def&iss=x",
+    "https://chatgpt.com/connector/oauth/abc123?code=abc&state=def",
+  ]) assert.equal(isAllowedRedirectUrl(url), true, url);
   for (const url of [
     "https://evil.test/api/mcp/auth_callback?code=abc", "https://claude.ai@evil.test/api/mcp/auth_callback",
     "https://user@claude.ai/api/mcp/auth_callback", "https://claude.ai/other",
+    "https://user@chatgpt.com/connector/oauth/abc?code=1",
+    "https://chatgpt.com/other?code=1",
   ]) assert.equal(isAllowedRedirectUrl(url), false, url);
 });
 

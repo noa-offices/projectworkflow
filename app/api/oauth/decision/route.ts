@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   const supabase = await createClient();
   // Read the request again: nothing from the form is trusted except its id and the button.
   const details = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
-  if (details.error || !details.data) return refuse("This sign-in request is no longer valid. Start again from Claude.", 400);
+  if (details.error || !details.data) return refuse("This sign-in request is no longer valid. Start again from your AI app.", 400);
 
   let target: string;
   if ("redirect_url" in details.data) {
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     const decision = approve
       ? await supabase.auth.oauth.approveAuthorization(authorizationId, { skipBrowserRedirect: true })
       : await supabase.auth.oauth.denyAuthorization(authorizationId, { skipBrowserRedirect: true });
-    if (decision.error || !decision.data) return refuse("The decision could not be saved. Start again from Claude.", 400);
+    if (decision.error || !decision.data) return refuse("The decision could not be saved. Start again from your AI app.", 400);
     target = decision.data.redirect_url;
   }
 
