@@ -7,6 +7,7 @@ import {
   BarChart3,
   BadgeDollarSign,
   Database,
+  Plug,
   ChevronRight,
   FileText,
   HardHat,
@@ -21,6 +22,7 @@ import {
 import { ErpAppShell } from "@/components/layout/erp-app-shell";
 import { requireActiveUser } from "@/lib/auth";
 import { canManageClientBrandNames } from "@/lib/quotations/client-brand-names";
+import { CONNECT_GUIDE_PATH, canSeeConnectGuide } from "@/lib/mcp/connect-guide";
 
 type SettingsItemProps = {
   badge?: string;
@@ -128,6 +130,15 @@ export default async function SettingsPage() {
               icon={BookOpen}
               title="Quotation Guide for Claude"
               description="Upload the guide Claude follows when it makes quotations through the connector."
+            />
+          ) : null}
+          {canSeeConnectGuide(profile?.role) ? (
+            <SettingsItem
+              href={CONNECT_GUIDE_PATH}
+              icon={Plug}
+              title="Connect AI assistant"
+              description="Server address and steps to connect Claude or ChatGPT to ProjectWorkflow."
+              badge="Admin only"
             />
           ) : null}
           {canManageClientBrandNames(profile?.role) ? (

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import type { AppRole } from "@/lib/supabase/types";
 import { canViewInventory } from "@/lib/inventory/access";
+import { CONNECT_GUIDE_PATH, canSeeConnectGuide } from "@/lib/mcp/connect-guide";
 import { ResolvedAvatar } from "@/components/ui/resolved-avatar";
 import { ReadCacheSignOut } from "@/components/local-read-cache/sign-out";
 import { isMyCollectionActive } from "@/lib/products/saved-setups/collection-view";
@@ -33,6 +34,7 @@ import {
   LayoutDashboard,
   Menu,
   Package,
+  Plug,
   Settings,
   ShieldCheck,
   ShoppingCart,
@@ -399,6 +401,7 @@ export function ErpSidebar({
               { label: "User Management", href: "/settings/users", icon: Users, active: isRouteActive(pathname, "/settings/users"), hidden: !isSystemOwner },
               { label: "HR Management", href: "/hr", icon: Users2, active: isHrActive(pathname), hidden: !canManagePeople },
               { label: "Worker Directory", href: "/settings/workers", icon: HardHat, active: isRouteActive(pathname, "/settings/workers"), hidden: !canManagePeople },
+              { label: "Connect AI assistant", href: CONNECT_GUIDE_PATH, icon: Plug, active: isRouteActive(pathname, CONNECT_GUIDE_PATH), hidden: !canSeeConnectGuide(role) },
               { label: "Role Guide", href: "/settings/roles", icon: ShieldCheck, active: isRouteActive(pathname, "/settings/roles"), hidden: !isSystemOwner },
               { label: "Commission Settings", href: "/settings/commissions", icon: BadgeDollarSign, active: isRouteActive(pathname, "/settings/commissions"), hidden: !canViewCommissionSettings },
             ],
