@@ -12,7 +12,7 @@ import { applyBrandPriceCheck, canApplyWithClaude, listClaudeChanges, previewBra
 import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
-import { getProjectPaymentStatus, getQuotationSummary, searchQuotations } from "./quotations";
+import { getProjectPaymentStatus, getQuotationLines, getQuotationSummary, searchQuotations } from "./quotations";
 import { getQuotationGuide } from "./quotation-guide";
 import { findQuoteProducts, priceQuoteItem, saveQuotePicksDraft } from "./quote-picks";
 import { findFinishes } from "./finishes";
@@ -272,6 +272,13 @@ const TOOLS: Tool[] = [
     input: z.object({ quotation_id: id.optional(), quotation_no: z.string().optional() }),
     allowed: canUseQuotations,
     run: getQuotationSummary,
+  },
+  {
+    name: "get_quotation_lines",
+    description: "Use to see every line of one quotation: sections and lines with line id, product, specification, dimension, finishes, qty, unit price, discount, net total and image, the totals, the quotation version, and whether Claude may edit it (editable, edit_blocked_reason). Line ids belong to that version only. Read only.",
+    input: z.object({ quotation_id: id.optional(), quotation_no: z.string().optional() }),
+    allowed: canUseQuotations,
+    run: getQuotationLines,
   },
   {
     name: "get_quotation_guide",

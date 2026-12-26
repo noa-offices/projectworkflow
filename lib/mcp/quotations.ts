@@ -4,6 +4,7 @@ import { calculateClientPaymentSummary, deriveClientPaymentStatus, filsToDecimal
 import { clientApprovalDraftFromLayoutSettings } from "../quotations/client-approval-draft";
 import { projectFileFromLayoutSettings } from "../quotations/project-file";
 import { MAX_ROWS, searchTerm, trim, unwrap } from "./format";
+import { quotationEditBlockedReason } from "./quotation-edit";
 
 const SELECT = "id,quotation_no,title,legacy_reference,client_id,project_id,status,quotation_date,currency,subtotal,discount_total,vat_percent,vat_amount,grand_total,revision_no,option_no,is_active,salesperson_id,layout_settings";
 
@@ -129,6 +130,96 @@ export async function getQuotationSummary(client: SupabaseClient, args: { quotat
     other_quotations_in_project: siblings.filter((row) => row.id !== quotation.id)
       .map((row) => ({ id: row.id, number: row.quotation_no, revision: row.revision_no, option: row.option_no, status: status(row.status), total: row.grand_total })),
   };
+}
+
+const LINE_SELECT = "id,section_id,item_type,source_template_id,manual_serial,item_code_snapshot,item_name_snapshot,brand_name_snapshot,specified_image_url_snapshot,proposed_image_url_snapshot,specification_snapshot,finish_selections_snapshot,model_snapshot,finish_snapshot,size_snapshot,qty,unit_label,unit_price,discount_type,discount_value,net_price,net_total,sort_order,is_optional,parent_item_id,include_in_total,is_rate_only,line_style,notes";
+const MAX_LINES = 1000;
+
+type QuotationLine = {
+  id: string; section_id: string | null; item_type: string | null; source_template_id: string | null; manual_serial: string | null;
+  item_code_snapshot: string | null; item_name_snapshot: string | null; brand_name_snapshot: string | null;
+  specified_image_url_snapshot: string | null; proposed_image_url_snapshot: string | null; specification_snapshot: string | null;
+  finish_selections_snapshot: unknown; model_snapshot: string | null; finish_snapshot: string | null; size_snapshot: string | null;
+  qty: number | null; unit_label: string | null; unit_price: number | null; discount_type: string | null; discount_value: number | null;
+  net_price: number | null; net_total: number | null; sort_order: number | null; is_optional: boolean | null; parent_item_id: string | null;
+  include_in_total: boolean | null; is_rate_only: boolean | null; line_style: string | null; notes: string | null;
+};
+
+async function workspaceVersion(client: SupabaseClient, id: string) {
+  const row = unwrap(await client.from("quotations").select("workspace_version").eq("id", id).maybeSingle(), "the quotation version") as { workspace_version?: string } | null;
+  return row?.workspace_version ?? null;
+}
+
+/** Read only. Every section and line with ids and the workspace version they belong to; line ids change whenever the quotation is saved again. */
+export async function getQuotationLines(client: SupabaseClient, args: { quotation_id?: string; quotation_no?: string }) {
+  const quotation = await findQuotation(client, args);
+  const versionBefore = await workspaceVersion(client, quotation.id);
+  const [sectionResult, itemResult] = await Promise.all([
+    client.from("quotation_sections").select("id,section_title,section_kind,parent_section_id,section_notes,sort_order").eq("quotation_id", quotation.id).eq("is_active", true).order("sort_order").order("id").limit(300),
+    client.from("quotation_items").select(LINE_SELECT, { count: "exact" }).eq("quotation_id", quotation.id).eq("is_active", true).order("sort_order").order("id").range(0, MAX_LINES - 1),
+  ]);
+  const sections = (unwrap(sectionResult, "sections") ?? []) as Array<{ id: string; section_title: string | null; section_kind: string | null; parent_section_id: string | null; section_notes: string | null }>;
+  const lines = (unwrap(itemResult, "lines") ?? []) as unknown as QuotationLine[];
+  const versionAfter = await workspaceVersion(client, quotation.id);
+  if (!versionBefore || versionBefore !== versionAfter) throw new Error("The quotation was saved while it was being read. Read it again.");
+  const blocked = quotationEditBlockedReason(quotation);
+  const line = (row: QuotationLine) => ({
+    line_id: row.id,
+    serial: row.manual_serial,
+    type: row.item_type,
+    parent_line_id: row.parent_item_id,
+    product_template_id: row.source_template_id,
+    code: row.item_code_snapshot,
+    name: row.item_name_snapshot,
+    brand: row.brand_name_snapshot,
+    specification: trim(row.specification_snapshot, 2000),
+    dimension: row.size_snapshot,
+    model: row.model_snapshot,
+    finish: row.finish_snapshot,
+    finishes: row.finish_selections_snapshot ?? null,
+    qty: row.qty,
+    unit: row.unit_label,
+    unit_price: row.unit_price,
+    discount: row.discount_value ? { type: row.discount_type, value: row.discount_value } : null,
+    net_price: row.net_price,
+    net_total: row.net_total,
+    image: row.proposed_image_url_snapshot || row.specified_image_url_snapshot || null,
+    optional: Boolean(row.is_optional),
+    rate_only: Boolean(row.is_rate_only),
+    in_total: row.include_in_total !== false,
+    style: row.line_style,
+    notes: trim(row.notes, 500),
+  });
+  const placed = new Set<string>();
+  const result = {
+    id: quotation.id,
+    number: quotation.quotation_no,
+    status: status(quotation.status),
+    version: versionBefore,
+    editable: !blocked,
+    edit_blocked_reason: blocked,
+    note: "Line ids belong to this version only. Read the lines again after anyone saves the quotation.",
+    sections: sections.map((section) => {
+      const rows = lines.filter((row) => row.section_id === section.id);
+      rows.forEach((row) => placed.add(row.id));
+      return {
+        section_id: section.id,
+        title: section.section_title,
+        kind: section.section_kind,
+        parent_section_id: section.parent_section_id,
+        notes: trim(section.section_notes, 500),
+        lines: rows.map(line),
+      };
+    }),
+    lines_without_section: lines.filter((row) => !placed.has(row.id)).map(line),
+    line_count: itemResult.count ?? lines.length,
+    all_lines_listed: (itemResult.count ?? lines.length) <= lines.length,
+    totals: {
+      currency: quotation.currency, subtotal: quotation.subtotal, discount: quotation.discount_total,
+      vat_percent: quotation.vat_percent, vat: quotation.vat_amount, total_including_vat: quotation.grand_total,
+    },
+  };
+  return result;
 }
 
 export async function getProjectPaymentStatus(client: SupabaseClient, args: { order_no?: string; quotation_no?: string }) {
