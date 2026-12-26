@@ -136,6 +136,10 @@ export async function listClaudeChanges(client: SupabaseClient, args: { offset?:
     offset,
     changes: (data ?? []).map((row) => {
       const item = row as unknown as LogRow & { product_templates: { template_name: string } | null };
+      if (item.action === "quotation_edit") {
+        const edit = item.changes as unknown as { summary?: string };
+        return { change_id: item.id, when: item.created_at, kind: "quotation_edit", summary: edit?.summary ?? null, undone: Boolean(item.undone_at) };
+      }
       if (item.action === "material_group_link") {
         const link = (item.changes as unknown as LinkChange[])[0];
         return { change_id: item.id, when: item.created_at, kind: "material_group_link", product: item.product_templates?.template_name ?? item.template_id, material_group_id: link?.group_id ?? null, finishes_linked: link?.selection_mode === "full_group" ? "whole group" : link?.items ?? 0, undone: Boolean(item.undone_at) };
@@ -151,6 +155,11 @@ export async function undoClaudeChange(client: SupabaseClient, args: { change_id
   const { data, error } = await client.from("mcp_change_log").select("id,action,template_id,version_after,changes,undone_at").eq("id", args.change_id).maybeSingle<LogRow>();
   if (error || !data) throw new Error("Change not found.");
   if (data.undone_at) throw new Error("This change was already undone.");
+  if (data.action === "quotation_edit") {
+    const result = await client.rpc("mcp_undo_quotation_edit", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    return { undone: true, change_id: data.id, note: "The quotation lines, section titles and totals are back as they were before Claude's edit." };
+  }
   if (data.action === "material_group_link") {
     const result = await client.rpc("mcp_undo_material_link", { p_change_id: data.id });
     if (result.error) throw new Error(result.error.message);
