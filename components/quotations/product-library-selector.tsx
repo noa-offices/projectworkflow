@@ -6,6 +6,7 @@ import { ManualPriceLinesButton } from "./manual-price-lines-button";
 import { SupplierPriceLinesAction } from "./supplier-price-lines-popup";
 import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useTransition, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { addProductTemplateToQuotation } from "@/app/quotations/actions";
+import { finishRowsForVisibleLinks, isMaterialGroupVisibleFor, materialGroupVisibilitySelections } from "@/lib/products/material-group-visibility";
 import { linkProductTemplateMaterialGroup } from "@/app/products/templates/actions";
 import type { SavedMaterialGroupLink } from "./link-material-group-picker";
 import { SaveToMyCollectionButton } from "./save-to-my-collection-button";
@@ -2347,7 +2348,17 @@ export function ProductLibrarySelector({
                   const templateMaterialItems = templateMaterialGroupItems.filter((item) =>
                     templateMaterialLinkIds.has(item.product_template_material_group_id),
                   );
-                  const selectedFinishes = selectedFinishesByTemplate[template.id] ?? [];
+                  // "Show only for these variants": linked groups hidden for the chosen group/row are not offered, and their finishes never reach the line.
+                  const materialVisibilitySelections = materialGroupVisibilitySelections([
+                    ...selectedMainAccessoryTargets,
+                    ...(usesVariantPricing && selectedVariantGroup?.id ? [{ kind: "base_model", group_id: selectedVariantGroup.id, row_id: selectedVariantRow?.id ?? null }] : []),
+                    ...(usesCategoryPricing && !modularModeActive && selectedCategoryGroup?.id ? [{ kind: "price_matrix", group_id: selectedCategoryGroup.id, row_id: selectedCategoryRow?.id ?? null }] : []),
+                    ...(usesWorkstationFlow && selectedWorkstationGroup?.id ? [{ kind: "workstation", group_id: selectedWorkstationGroup.id, row_id: selectedSizeRow?.id ?? null }] : []),
+                  ]);
+                  const hiddenMaterialLinkIds = templateMaterialLinks
+                    .filter((link) => !isMaterialGroupVisibleFor(link.visible_for_targets, materialVisibilitySelections))
+                    .map((link) => link.id);
+                  const selectedFinishes = finishRowsForVisibleLinks(selectedFinishesByTemplate[template.id] ?? [], templateMaterialLinks, materialVisibilitySelections);
 
                   for (const component of templateComponents) {
                     const groupKey = `${component.option_type}:${component.component_group}`;
@@ -5487,6 +5498,7 @@ export function ProductLibrarySelector({
                               brands={finishBrands}
                               initialBrandId={template.brand_id}
                               initialFinishes={selectedFinishes}
+                              hiddenTemplateMaterialGroupIds={hiddenMaterialLinkIds}
                               linkMaterialGroup={canManageProductLibrary && onMaterialGroupLinked ? { productTemplateId: template.id, brandId: template.brand_id, save: linkProductTemplateMaterialGroup, onLinked: onMaterialGroupLinked } : undefined}
                               materialGroups={materialGroups}
                               materials={materials}

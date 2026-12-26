@@ -1,3 +1,4 @@
+import { normalizeMaterialGroupVisibilityTargets, type MaterialGroupVisibilityTarget } from "@/lib/products/material-group-visibility";
 import type { ProductTemplateMaterialGroupItemLink, ProductTemplateMaterialGroupLink } from "@/components/quotations/finish-selections-editor";
 import { materialDisplayCategoryLabel } from "@/lib/products/material-classification";
 import type { createClient } from "@/lib/supabase/server";
@@ -13,6 +14,8 @@ export type TemplateMaterialGroupLinkInput = {
   showInSpecification: boolean;
   showInQuotation: boolean;
   sortOrder: number;
+  /** "Show only for these variants"; absent or empty = every variant. */
+  visibleForTargets?: MaterialGroupVisibilityTarget[];
 };
 
 export type TemplateMaterialGroupLinkResult =
@@ -39,6 +42,7 @@ export async function saveTemplateMaterialGroupLink(
     show_in_quotation: input.showInQuotation,
     sort_order: input.sortOrder,
     is_active: true,
+    visible_for_targets: normalizeMaterialGroupVisibilityTargets(input.visibleForTargets ?? []),
   };
 
   if (!productTemplateId || !materialGroupId) return failed("Select a product template and material group.");
