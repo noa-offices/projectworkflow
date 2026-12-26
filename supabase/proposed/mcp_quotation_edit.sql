@@ -46,13 +46,14 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   q public.quotations; blocked text; c jsonb; f jsonb; cols text; line public.quotation_items; sec public.quotation_sections;
   before_lines jsonb := '[]'::jsonb; before_sections jsonb := '[]'::jsonb; added jsonb := '[]'::jsonb; new_id uuid; log_id uuid;
-  allowed text[] := public.mcp_quotation_line_columns();
+  old_totals jsonb; allowed text[] := public.mcp_quotation_line_columns();
 begin
   blocked := public.mcp_can_edit_quotation(p_quotation_id);
   if blocked is not null then raise exception '%', blocked using errcode = '42501'; end if;
   select * into q from public.quotations where id = p_quotation_id for update;
   if q.workspace_version <> p_base_version then
     raise exception 'The quotation was saved after the preview. Read it again and make a new preview.' using errcode = '40001'; end if;
+  old_totals := jsonb_build_object('subtotal', q.subtotal, 'discount_total', q.discount_total, 'vat_amount', q.vat_amount, 'grand_total', q.grand_total);
   if jsonb_typeof(p_changes) <> 'array' or jsonb_array_length(p_changes) = 0 or jsonb_array_length(p_changes) > 200 then
     raise exception 'Give 1 to 200 changes.' using errcode = '22023'; end if;
 
@@ -111,7 +112,7 @@ begin
   insert into public.mcp_change_log (user_id, action, quotation_id, before_state, changes)
   values (auth.uid(), 'quotation_edit', p_quotation_id,
     jsonb_build_object('lines', before_lines, 'sections', before_sections, 'version', p_base_version,
-      'totals', jsonb_build_object('subtotal', q.subtotal, 'discount_total', q.discount_total, 'vat_amount', q.vat_amount, 'grand_total', q.grand_total)),
+      'totals', old_totals),
     jsonb_build_object('changes', p_changes, 'added', added, 'version_after', q.workspace_version, 'summary', left(p_summary, 500)))
   returning id into log_id;
   insert into public.audit_activity_log(entity_type, entity_id, action, title, description, created_by)
