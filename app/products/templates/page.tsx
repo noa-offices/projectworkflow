@@ -45,6 +45,9 @@ import { ProductCompactCard, productCardGridClass } from "@/components/products/
 import { loadBrandPriceAnnouncements, type AnnouncementView } from "@/lib/products/price-announcements";
 import { brandAndCategoryLine, oneLineText, templateCodeLine } from "@/lib/products/product-card-text";
 import { TemplateMaterialGroupSelectionPanel } from "@/components/products/template-material-group-selection-panel";
+import { MaterialGroupVariantVisibilityField } from "@/components/products/material-group-variant-visibility-field";
+import { materialGroupVisibilityChoices, materialGroupVisibilityGroupsByKind } from "@/lib/products/material-group-visibility-choices";
+import { materialGroupVisibilityLabels } from "@/lib/products/material-group-visibility";
 import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-template-picker";
 import { ProductTemplateForm } from "@/components/products/product-template-form";
 import { parseSourceImageHints } from "@/lib/products/source-image-hints";
@@ -447,6 +450,7 @@ type ProductTemplateMaterialGroup = {
   show_in_quotation: boolean;
   sort_order: number;
   is_active: boolean;
+  visible_for_targets?: unknown;
 };
 
 type ProductTemplateMaterialGroupItem = {
@@ -1194,6 +1198,7 @@ function TemplateMaterialGroupForm({
           material_name: material.material_name,
         }))}
       />
+      <MaterialGroupVariantVisibilityField choices={materialGroupVisibilityChoices(template)} initialTargets={link?.visible_for_targets} />
       <div className="flex flex-wrap items-end gap-4 md:col-span-2 xl:col-span-4">
         <Checkbox name="is_required" label="Required" defaultChecked={link?.is_required ?? false} />
         <Checkbox name="show_in_specification" label="Show in Specification" defaultChecked={link?.show_in_specification ?? true} />
@@ -1787,7 +1792,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
       .order("id", { ascending: true }).range(from, to).returns<BrandMaterial[]>()),
     readProductPages((from, to) => supabase
       .from("product_template_material_groups")
-      .select("id,product_template_id,material_group_id,selection_mode,label_override,is_required,allow_multiple,show_in_specification,show_in_quotation,sort_order,is_active")
+      .select("id,product_template_id,material_group_id,selection_mode,label_override,is_required,allow_multiple,show_in_specification,show_in_quotation,sort_order,is_active,visible_for_targets")
       .order("product_template_id", { ascending: true })
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true }).range(from, to).returns<ProductTemplateMaterialGroup[]>()),
@@ -3396,6 +3401,10 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                                 <div className="mt-3 grid gap-1 text-sm text-zinc-600">
                                   <p><span className="font-semibold text-zinc-900">Mode:</span> {materialSelectionModeLabel(link.selection_mode)}</p>
                                   <p><span className="font-semibold text-zinc-900">Selected:</span> {availableSummary}</p>
+                                  <p><span className="font-semibold text-zinc-900">Shows for:</span> {(() => {
+                                    const labels = materialGroupVisibilityLabels(link.visible_for_targets, materialGroupVisibilityGroupsByKind(materialGroupVisibilityChoices(template)));
+                                    return labels.length ? `${labels.slice(0, 3).join(", ")}${labels.length > 3 ? ` +${labels.length - 3} more` : ""}` : "All variants";
+                                  })()}</p>
                                   <p><span className="font-semibold text-zinc-900">Required:</span> {link.is_required ? "Yes" : "No"}</p>
                                   <p><span className="font-semibold text-zinc-900">Show in Specification:</span> {link.show_in_specification ? "Yes" : "No"}</p>
                                   <p><span className="font-semibold text-zinc-900">Show in Quotation:</span> {link.show_in_quotation ? "Yes" : "No"}</p>

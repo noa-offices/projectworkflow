@@ -4,6 +4,8 @@ import { SaveLineToMyCollectionButton } from "@/components/quotations/save-line-
 import { SaveAsCustomItemButton } from "@/components/quotations/save-as-custom-item-button";
 import { CustomItemTargetProvider } from "@/components/quotations/custom-item-picker-pane";
 import { overlayFields, rowOverlayFromCustomItem } from "@/lib/products/saved-setups/custom-item-line";
+import { LINE_RECIPE_KEY, parseLineConfigurationRecipe } from "@/lib/products/saved-setups/line-recipe";
+import { isMaterialGroupVisibleFor, materialGroupVisibilitySelectionsFromRecipe } from "@/lib/products/material-group-visibility";
 import type { CustomItemListItem } from "@/lib/products/saved-setups/custom-item";
 import { imageMessage, type CustomItemWithImage } from "@/lib/products/saved-setups/custom-item-image";
 import { copyCustomItemImageToQuote } from "@/lib/products/saved-setups/saved-custom-images-actions";
@@ -3484,7 +3486,13 @@ export function LocalQuotationBuilder({
 
   function renderRowDetailsModalContent(item: LocalQuotationItem) {
     const snapshotDetails = sourceSnapshotDetails(item);
-    const templateLinkedGroups = templateMaterialGroups.filter((group) => group.product_template_id === item.source_template_id);
+    // Linked groups hidden for this line's variant are not offered here; finishes already on the line are left as they are.
+    const lineRecipe = item.source_template_id
+      ? parseLineConfigurationRecipe((item.source_component_data as Record<string, unknown> | null)?.[LINE_RECIPE_KEY], item.source_template_id)
+      : null;
+    const lineVisibilitySelections = materialGroupVisibilitySelectionsFromRecipe(lineRecipe?.recipe.selections);
+    const templateLinkedGroups = templateMaterialGroups.filter((group) =>
+      group.product_template_id === item.source_template_id && isMaterialGroupVisibleFor(group.visible_for_targets, lineVisibilitySelections));
     const linkedGroupIds = new Set(templateLinkedGroups.map((group) => group.id));
     const editTemplateHref = item.source_template_id
       ? `/products/templates?manage=1&template=${encodeURIComponent(item.source_template_id)}&editTemplate=${encodeURIComponent(item.source_template_id)}&returnTo=${encodeURIComponent(`/quotations/${workspace.server_quotation_id}/local-builder`)}`

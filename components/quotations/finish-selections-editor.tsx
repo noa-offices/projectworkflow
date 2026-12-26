@@ -73,6 +73,8 @@ export type ProductTemplateMaterialGroupLink = {
   show_in_specification: boolean;
   show_in_quotation: boolean;
   sort_order: number;
+  /** "Show only for these variants": pricing groups/rows; empty or missing = every variant. */
+  visible_for_targets?: unknown;
 };
 
 export type ProductTemplateMaterialGroupItemLink = {
@@ -613,6 +615,7 @@ export function FinishSelectionsEditor({
   brands,
   initialBrandId,
   initialFinishes,
+  hiddenTemplateMaterialGroupIds,
   linkedOnly = false,
   itemId,
   linkMaterialGroup,
@@ -627,6 +630,8 @@ export function FinishSelectionsEditor({
   brands?: FinishMaterialBrand[];
   initialBrandId?: string | null;
   initialFinishes: FinishSelectionEditorRow[];
+  /** Linked groups hidden for the chosen variant: never listed, and finishes already picked from them are removed. */
+  hiddenTemplateMaterialGroupIds?: readonly string[];
   linkedOnly?: boolean;
   itemId?: string | null;
   linkMaterialGroup?: LinkMaterialGroupControls;
@@ -654,7 +659,10 @@ export function FinishSelectionsEditor({
   const isEditing = editingIndex !== null;
   const brandsById = new Map((brands ?? []).map((brand) => [brand.id, brand]));
   const groupsById = new Map((materialGroups ?? []).map((group) => [group.id, group]));
-  const linkedGroups = [...(templateMaterialGroups ?? [])].sort((left, right) => left.sort_order - right.sort_order);
+  const hiddenLinkKey = [...(hiddenTemplateMaterialGroupIds ?? [])].sort().join("|");
+  const linkedGroups = [...(templateMaterialGroups ?? [])]
+    .filter((link) => !hiddenTemplateMaterialGroupIds?.includes(link.id))
+    .sort((left, right) => left.sort_order - right.sort_order);
   const linkedItemIdsByGroupLink = new Map<string, Set<string>>();
 
   for (const item of templateMaterialGroupItems ?? []) {
@@ -731,6 +739,16 @@ export function FinishSelectionsEditor({
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
+
+  // A variant change can hide a linked group: drop the finishes picked from it, so it never reaches the specification.
+  useEffect(() => {
+    if (!hiddenLinkKey) return;
+    const hidden = new Set(hiddenLinkKey.split("|"));
+    setFinishes((current) => {
+      const next = current.filter((finish) => !finish.product_template_material_group_id || !hidden.has(finish.product_template_material_group_id));
+      return next.length === current.length ? current : next;
+    });
+  }, [hiddenLinkKey]);
 
   useEffect(() => {
     onChangeRef.current?.(finishes);
@@ -997,7 +1015,7 @@ export function FinishSelectionsEditor({
             <LinkMaterialGroupDialog
               controls={linkMaterialGroup}
               groups={materialGroups ?? []}
-              linkedGroupIds={new Set(linkedGroups.map((link) => link.material_group_id))}
+              linkedGroupIds={new Set((templateMaterialGroups ?? []).map((link) => link.material_group_id))}
               materials={availableMaterials}
               onClose={() => setLinkingGroup(false)}
             />

@@ -39,6 +39,7 @@ import { bulkDeleteResultMessage, bulkLifecycleResultMessage } from "@/lib/produ
 import { brandPriceBaselineDate, latestBrandPriceListUpdate, scheduledBrandPriceListUpdate } from "@/lib/product-price-check";
 import { createClient } from "@/lib/supabase/server";
 import { saveTemplateMaterialGroupLink, type TemplateMaterialGroupLinkInput, type TemplateMaterialGroupLinkResult } from "@/lib/products/template-material-group-link";
+import { normalizeMaterialGroupVisibilityTargets } from "@/lib/products/material-group-visibility";
 import { PRODUCT_SOURCE_BUCKET, temporaryProductSourcePath } from "@/lib/products/temporary-product-source";
 
 const allowedOptionTypes = new Set([
@@ -2504,6 +2505,7 @@ function materialGroupLinkInput(formData: FormData): TemplateMaterialGroupLinkIn
     showInSpecification: boolValue(formData, "show_in_specification"),
     showInQuotation: boolValue(formData, "show_in_quotation"),
     sortOrder: Math.trunc(numberValue(formData, "sort_order", 0)),
+    visibleForTargets: normalizeMaterialGroupVisibilityTargets(formData.get("visible_for_targets")),
   };
 }
 
@@ -2546,6 +2548,8 @@ export async function updateProductTemplateMaterialGroup(formData: FormData) {
     show_in_quotation: boolValue(formData, "show_in_quotation"),
     sort_order: Math.trunc(numberValue(formData, "sort_order", 0)),
     is_active: boolValue(formData, "is_active"),
+    // Only a form that shows the variant picker changes it; any other save keeps what is stored.
+    ...(formData.has("visible_for_targets") ? { visible_for_targets: normalizeMaterialGroupVisibilityTargets(formData.get("visible_for_targets")) } : {}),
   };
 
   if (!id) {

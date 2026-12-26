@@ -125,6 +125,7 @@ import {
 } from "@/lib/quotations/product-template-snapshot";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
+import { finishRowsForVisibleLinks, materialGroupVisibilitySelections } from "@/lib/products/material-group-visibility";
 
 const quotationStatuses = allowedQuotationStatuses;
 const discountTypes = new Set(["amount", "percent"]);
@@ -7454,7 +7455,26 @@ export async function addProductTemplateToQuotation(formData: FormData) {
     selectedSizePricing?.supplier_price_list_code?.trim() ||
     selectedWorkstationVariantPricingRow?.supplier_price_list_code?.trim() ||
     null;
-  const submittedFinishSelections = finishSelectionsValue(formData);
+  // "Show only for these variants": finishes of a linked group that is hidden for the chosen group/row never reach the line (and so never the specification).
+  const { data: visibilityLinks, error: visibilityLinksError } = await supabase
+    .from("product_template_material_groups")
+    .select("id,visible_for_targets")
+    .eq("product_template_id", template.id)
+    .eq("is_active", true);
+  if (visibilityLinksError) {
+    console.error("TEMPLATE MATERIAL GROUP VISIBILITY LOOKUP ERROR", visibilityLinksError.message);
+    redirectWithMessage(redirectPath, "Material groups for this product could not be checked.");
+  }
+  const submittedFinishSelections = finishRowsForVisibleLinks(
+    finishSelectionsValue(formData),
+    (visibilityLinks ?? []) as Array<{ id: string; visible_for_targets: unknown }>,
+    materialGroupVisibilitySelections([
+      ...(selectedVariantGroup?.id && !modularInUse ? [{ kind: "base_model", group_id: selectedVariantGroup.id, row_id: selectedVariantPricingRow?.id ?? null }] : []),
+      ...(selectedCategoryGroup?.id && !modularInUse ? [{ kind: "price_matrix", group_id: selectedCategoryGroup.id, row_id: selectedCategoryPricingRow?.id ?? null }] : []),
+      ...(selectedWorkstationGroup?.id ? [{ kind: "workstation", group_id: selectedWorkstationGroup.id, row_id: selectedSizePricing?.id ?? null }] : []),
+      ...(modularInUse ? selectedModularItems.filter((item) => item.qty > 0).map((item) => ({ kind: "modular", group_id: item.group_id, row_id: item.id })) : []),
+    ]),
+  );
   const submittedRecipe = parseLineConfigurationRecipe(formData.get(LINE_RECIPE_FORM_FIELD), template.id);
   const submittedConfigurationRecipe = submittedRecipe ? { [LINE_RECIPE_KEY]: submittedRecipe } : {};
   const payload = {

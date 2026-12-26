@@ -306,7 +306,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "find_finishes",
-    description: "Lists the finishes (fabric, leather, wood, metal swatches) a product offers: only the material groups linked to it in Product Setup, and only materials of the product's own brand. Filter by link_id (a group from get_product_template's finish_groups), search words (name, code, colour) or grade. For a fabric or leather pick the finish grade must match the price_column (Grade A finish with the Grade A price). Use the material_id and link_id in save_quote_picks_draft's finishes. Read only.",
+    description: "Lists the finishes (fabric, leather, wood, metal swatches) a product offers: only the material groups linked to it in Product Setup, and only materials of the product's own brand. Filter by link_id (a group from get_product_template's finish_groups), search words (name, code, colour) or grade. For a fabric or leather pick the finish grade must match the price_column (Grade A finish with the Grade A price). Use the material_id and link_id in save_quote_picks_draft's finishes. A group with shows_only_for is only for those variant groups (group_id is the pricing group of variant_row_id or category_row_id); leave it out for any other variant. Read only.",
     input: z.object({ template_id: id, link_id: id.optional(), search: z.string().max(80).optional(), grade: z.string().max(40).optional(), limit: z.number().int().min(1).max(100).optional() }),
     allowed: canManageProductLibrary,
     run: findFinishes,

@@ -251,7 +251,7 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
       .order("id", { ascending: true }).range(from, to).returns<FinishMaterial[]>()),
     readProductPages((from, to) => supabase
       .from("product_template_material_groups")
-      .select("id,product_template_id,material_group_id,selection_mode,label_override,is_required,allow_multiple,show_in_specification,show_in_quotation,sort_order")
+      .select("id,product_template_id,material_group_id,selection_mode,label_override,is_required,allow_multiple,show_in_specification,show_in_quotation,sort_order,visible_for_targets")
       .eq("is_active", true)
       .order("product_template_id", { ascending: true })
       .order("sort_order", { ascending: true })
