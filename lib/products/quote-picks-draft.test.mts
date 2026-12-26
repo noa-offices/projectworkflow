@@ -53,3 +53,29 @@ test("picked finishes become the same finish fields the Product Library sends", 
   assert.deepEqual(all("finish_show_in_quotation_0"), []);
   assert.deepEqual(all("finish_show_in_quotation_1"), ["on"]);
 });
+
+test("a main section with products becomes a section of its own; an empty main stays a header", async () => {
+  const { pickSectionPlacement, spread } = await import("./quote-picks-draft");
+  assert.equal(pickSectionPlacement({ kind: "main", items: [{}] }), "standalone");
+  assert.equal(pickSectionPlacement({ kind: "main", items: [] }), "main");
+  assert.equal(pickSectionPlacement({ kind: "sub", items: [{}] }), "sub");
+  assert.deepEqual(spread(4, 4), [1, 1, 1, 1]);
+  assert.deepEqual(spread(3, 4), [1, 1, 1, 0]);
+  assert.deepEqual(spread(6, 4), [2, 2, 1, 1]);
+});
+
+test("4 linked screens with brackets go in as 4 screens of 1 when the link allows several", () => {
+  const pick = { template_id: "t", name: "Oxi_L", qty: 1, linked: [{ link_id: "L", qty: 4, category_row_id: "r", price_column: "cat-b", accessory_quantities: { stirrup: 4 } }] };
+  const base = { quotationId: "q", sectionId: "s", defaultComponentIds: [] };
+  const selections = (fields: Array<[string, string]>) => fields.filter(([key]) => key === "linked_product_selection").map(([, value]) => JSON.parse(value));
+  const accessories = (fields: Array<[string, string]>) => fields.filter(([key]) => key === "linked_product_accessory_qty").map(([, value]) => JSON.parse(value));
+  const split = addProductFormFields(pick, { ...base, multipleLinkIds: new Set(["L"]) });
+  assert.deepEqual(selections(split).map((row) => row.qty), [1, 1, 1, 1]);
+  assert.equal(new Set(selections(split).map((row) => row.instanceId)).size, 4);
+  assert.deepEqual(accessories(split).map((row) => row.qty), [1, 1, 1, 1]);
+  assert.deepEqual(accessories(split).map((row) => row.instanceId), selections(split).map((row) => row.instanceId));
+  const kept = addProductFormFields(pick, base);
+  assert.deepEqual(selections(kept).map((row) => row.qty), [4], "a link that allows one instance is left as it was");
+  const noAccessory = addProductFormFields({ ...pick, linked: [{ link_id: "L", qty: 4, category_row_id: "r" }] }, { ...base, multipleLinkIds: new Set(["L"]) });
+  assert.deepEqual(selections(noAccessory).map((row) => row.qty), [4], "without accessories one line of 4 is fine");
+});
