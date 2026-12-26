@@ -4,7 +4,7 @@ import { QuotePicksApply } from "@/components/quotations/quote-picks-apply";
 import { QuotePicksNewQuote } from "@/components/quotations/quote-picks-new-quote";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireRecordsManager } from "@/lib/auth";
-import { parseQuotePicksPayload, type QuotePicksPayload } from "@/lib/products/quote-picks-draft";
+import { parseQuotePicksPayload, pickSectionPlacement, type QuotePicksPayload } from "@/lib/products/quote-picks-draft";
 import { createClient } from "@/lib/supabase/server";
 
 const money = (value: number) => value.toLocaleString("en-GB", { maximumFractionDigits: 0 });
@@ -44,8 +44,8 @@ export default async function ClaudeQuotePicksPage({ params }: { params: Promise
             <ul className="mt-1 list-disc pl-5 text-xs text-amber-900">{payload.skipped.map((item, index) => <li key={index}>{item.section}: {item.name} × {item.qty}. {item.reason}{item.note ? ` (${item.note})` : ""}</li>)}</ul>
           </div> : null}
         </section>
-        {draft.status === "pending" && payload.new_quote ? <QuotePicksNewQuote draftId={draft.id} sections={payload.sections.map((section) => ({ title: section.title, kind: section.kind }))} newQuote={payload.new_quote} salespeople={salespeople} defaultSalespersonId={defaultSalesperson(payload, salespeople, user.id)} addByHand={(payload.skipped ?? []).map((item) => `${item.name} × ${item.qty}`)} /> : null}
-        {draft.status === "pending" ? <QuotePicksApply draftId={draft.id} sections={payload.sections.map((section) => ({ title: section.title, kind: section.kind }))} quotations={((quotations ?? []) as Array<{ id: string; quotation_no: string | null; title: string | null; revision_no: number | null }>).map((row) => ({ id: row.id, label: [row.quotation_no, row.title].filter(Boolean).join(" · ") || "Untitled quotation" }))} /> : <div className="flex flex-wrap items-center gap-3"><p className="text-sm text-zinc-500">These picks were already {draft.status}.</p>{draft.status === "applied" && draft.applied_record_id ? <Link href={`/quotations/${draft.applied_record_id}/local-builder`} className="inline-flex h-9 items-center rounded-md bg-emerald-800 px-4 text-sm font-semibold text-white">Open quotation</Link> : null}</div>}
+        {draft.status === "pending" && payload.new_quote ? <QuotePicksNewQuote draftId={draft.id} sections={payload.sections.map((section) => ({ title: section.title, kind: pickSectionPlacement(section) }))} newQuote={payload.new_quote} salespeople={salespeople} defaultSalespersonId={defaultSalesperson(payload, salespeople, user.id)} addByHand={(payload.skipped ?? []).map((item) => `${item.name} × ${item.qty}`)} /> : null}
+        {draft.status === "pending" ? <QuotePicksApply draftId={draft.id} sections={payload.sections.map((section) => ({ title: section.title, kind: pickSectionPlacement(section) }))} quotations={((quotations ?? []) as Array<{ id: string; quotation_no: string | null; title: string | null; revision_no: number | null }>).map((row) => ({ id: row.id, label: [row.quotation_no, row.title].filter(Boolean).join(" · ") || "Untitled quotation" }))} /> : <div className="flex flex-wrap items-center gap-3"><p className="text-sm text-zinc-500">These picks were already {draft.status}.</p>{draft.status === "applied" && draft.applied_record_id ? <Link href={`/quotations/${draft.applied_record_id}/local-builder`} className="inline-flex h-9 items-center rounded-md bg-emerald-800 px-4 text-sm font-semibold text-white">Open quotation</Link> : null}</div>}
       </>}
     </div>
   </ErpAppShell>;

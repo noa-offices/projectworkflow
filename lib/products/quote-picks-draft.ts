@@ -97,8 +97,25 @@ export function parseQuotePicksPayload(value: unknown): QuotePicksPayload | null
   return payload as QuotePicksPayload;
 }
 
+/**
+ * Where a picks section goes in the quotation. In the builder a main section is only a header (a floor or a building): its
+ * own products are not shown. So a main section that holds products is added as a section of its own (a sub section with no
+ * parent), which shows its rows; a main section without products stays a header for the sub sections after it.
+ */
+export type PickSectionPlacement = "main" | "sub" | "standalone";
+export function pickSectionPlacement(section: { kind: string; items: unknown[] }): PickSectionPlacement {
+  if (section.kind === "main") return section.items.length ? "standalone" : "main";
+  return "sub";
+}
+
+/** Splits a quantity into n parts as evenly as possible (the first parts take the remainder). */
+export function spread(total: number, parts: number): number[] {
+  const base = Math.floor(total / parts);
+  return Array.from({ length: parts }, (_, index) => base + (index < total % parts ? 1 : 0));
+}
+
 /** The fields the app's "add product" action reads, for one pick (quantity is set afterwards). */
-export function addProductFormFields(pick: QuotePickItem, input: { quotationId: string; sectionId: string; variantGroupId?: string | null; categoryGroupId?: string | null; modularGroupOf?: (rowId: string) => string | null; defaultComponentIds: string[] }): Array<[string, string]> {
+export function addProductFormFields(pick: QuotePickItem, input: { quotationId: string; sectionId: string; variantGroupId?: string | null; categoryGroupId?: string | null; modularGroupOf?: (rowId: string) => string | null; defaultComponentIds: string[]; multipleLinkIds?: ReadonlySet<string> }): Array<[string, string]> {
   const fields: Array<[string, string]> = [
     ["quotation_id", input.quotationId],
     ["section_id", input.sectionId],
@@ -121,9 +138,17 @@ export function addProductFormFields(pick: QuotePickItem, input: { quotationId: 
   }
   for (const link of pick.linked ?? []) {
     if (!Number.isInteger(link.qty) || link.qty <= 0) continue;
-    const instanceId = `${link.link_id}-default`;
-    fields.push(["linked_product_selection", JSON.stringify({ linkId: link.link_id, instanceId, qty: link.qty, categoryRowId: link.category_row_id ?? "", category: link.price_column ?? "", variantRowId: link.variant_row_id ?? "", label: "" })]);
-    for (const [accessoryId, qty] of Object.entries(link.accessory_quantities ?? {})) if (Number.isInteger(qty) && qty > 0) fields.push(["linked_product_accessory_qty", JSON.stringify({ linkId: link.link_id, instanceId, accessoryId, qty })]);
+    const accessories = Object.entries(link.accessory_quantities ?? {}).filter(([, qty]) => Number.isInteger(qty) && qty > 0);
+    // The add action takes accessories only on a linked product of quantity 1 (the builder handles more). When the link
+    // allows several, 4 screens with 4 brackets go in as 4 screens of 1 with their brackets spread over them: same items, same total.
+    const split = link.qty > 1 && accessories.length > 0 && input.multipleLinkIds?.has(link.link_id) === true && link.qty <= 50;
+    const instances = split ? link.qty : 1;
+    const shares = accessories.map(([accessoryId, qty]) => [accessoryId, spread(qty, instances)] as const);
+    for (let index = 0; index < instances; index += 1) {
+      const instanceId = index === 0 ? `${link.link_id}-default` : `linked-instance-claude-${link.link_id}-${index + 1}`;
+      fields.push(["linked_product_selection", JSON.stringify({ linkId: link.link_id, instanceId, qty: split ? 1 : link.qty, categoryRowId: link.category_row_id ?? "", category: link.price_column ?? "", variantRowId: link.variant_row_id ?? "", label: "" })]);
+      for (const [accessoryId, parts] of shares) if (parts[index] > 0) fields.push(["linked_product_accessory_qty", JSON.stringify({ linkId: link.link_id, instanceId, accessoryId, qty: parts[index] })]);
+    }
   }
   for (const [id, qty] of Object.entries(pick.accessory_quantities ?? {})) if (Number.isInteger(qty) && qty > 0) fields.push(["accessory_pricing_qty", `${id}:${qty}`]);
   for (const id of input.defaultComponentIds) fields.push(["selected_component_id", id]);

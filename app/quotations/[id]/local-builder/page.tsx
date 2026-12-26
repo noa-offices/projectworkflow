@@ -9,7 +9,7 @@ import { isQuotationLocked } from "@/lib/quotations/quotation-lock";
 import { DocumentSetupDialog } from "@/components/quotations/document-setup-dialog";
 import { LocalQuotationBuilder } from "@/components/quotations/local-quotation-builder";
 import { ClaudePicksAutoAdd } from "@/components/quotations/claude-picks-auto-add";
-import { parseQuotePicksPayload } from "@/lib/products/quote-picks-draft";
+import { parseQuotePicksPayload, pickSectionPlacement } from "@/lib/products/quote-picks-draft";
 import { canReconfigureLocalQuotation } from "@/components/quotations/local-reconfigure";
 import { OpportunityQuotationLinkSync } from "@/components/quotations/opportunity-quotation-link-sync";
 import {
@@ -117,7 +117,7 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
     const picks = draft?.kind === "quote_picks" ? parseQuotePicksPayload(draft.payload) : null;
     if (draft && picks && draft.status === "pending" && draft.target_record_id === quotation.id && quotation.status === "draft") {
       return <ClaudePicksAutoAdd draftId={draft.id} quotationId={quotation.id} quotationLabel={quotation.quotation_no ?? quotation.title} title={picks.title}
-        sections={picks.sections.map((section) => ({ title: section.title, kind: section.kind }))}
+        sections={picks.sections.map((section) => ({ title: section.title, kind: pickSectionPlacement(section) }))}
         addByHand={(picks.skipped ?? []).map((item) => `${item.name} × ${item.qty}`)} />;
     }
     message = message ?? (draft?.status === "applied" ? "Claude's picks were already added to a quotation." : "Claude's picks could not be added here. Open the picks link to choose a quotation.");

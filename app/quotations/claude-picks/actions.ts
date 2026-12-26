@@ -1,7 +1,7 @@
 "use server";
 
 import { requireRecordsManager } from "@/lib/auth";
-import { addProductFormFields, finishFormFields, groupOfRow, parseQuotePicksPayload, redirectMessage, type FinishFormRow, type QuotePickItem } from "@/lib/products/quote-picks-draft";
+import { addProductFormFields, finishFormFields, groupOfRow, parseQuotePicksPayload, pickSectionPlacement, redirectMessage, type FinishFormRow, type QuotePickItem } from "@/lib/products/quote-picks-draft";
 import { materialDisplayCategory } from "@/lib/products/material-classification";
 import { createClient } from "@/lib/supabase/server";
 import { addProductTemplateToQuotation, createQuotation, createQuotationClient, createQuotationSection, recalculateQuotationTotals, updateQuotationItemInline } from "@/app/quotations/actions";
@@ -89,8 +89,9 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
   const section = payload.sections[sectionIndex];
   if (!section) throw Error("Section not found.");
   const returnTo = `/quotations/${quotationId}`;
-  const parent = section.kind === "sub" && parentSectionId && UUID.test(parentSectionId) ? parentSectionId : null;
-  const created = await run(createQuotationSection, [["quotation_id", quotationId], ["section_title", section.title], ["section_kind", section.kind === "main" ? "main" : "sub"], ...(parent ? [["parent_section_id", parent]] as Array<[string, string]> : []), ["is_active", "on"], ["return_to", returnTo]]);
+  const placement = pickSectionPlacement(section);
+  const parent = placement === "sub" && parentSectionId && UUID.test(parentSectionId) ? parentSectionId : null;
+  const created = await run(createQuotationSection, [["quotation_id", quotationId], ["section_title", section.title], ["section_kind", placement === "main" ? "main" : "sub"], ...(parent ? [["parent_section_id", parent]] as Array<[string, string]> : []), ["is_active", "on"], ["return_to", returnTo]]);
   if (created !== "Section created.") return { sectionId: null, added: 0, failed: [{ name: section.title, reason: created || "Section could not be created." }] };
   const { data: newSection } = await client.from("quotation_sections").select("id").eq("quotation_id", quotationId).eq("section_title", section.title).eq("created_by", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle<{ id: string }>();
   if (!newSection) return { sectionId: null, added: 0, failed: [{ name: section.title, reason: "The new section could not be found." }] };
@@ -101,9 +102,10 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
   const failed: PickSectionResult["failed"] = [];
   let added = 0;
   for (const pick of section.items) {
-    const [{ data: template }, { data: components }] = await Promise.all([
+    const [{ data: template }, { data: components }, { data: links }] = await Promise.all([
       client.from("product_templates").select("brand_id,variant_pricing,category_pricing").eq("id", pick.template_id).maybeSingle<{ brand_id: string | null; variant_pricing: unknown; category_pricing: unknown }>(),
       client.from("product_components").select("id").eq("template_id", pick.template_id).eq("is_active", true).eq("is_default_selected", true),
+      pick.linked?.length ? client.from("product_template_linked_families").select("id,allow_multiple").eq("parent_template_id", pick.template_id).eq("is_active", true) : Promise.resolve({ data: [] }),
     ]);
     if (!template) { failed.push({ name: pick.name, reason: "This product is no longer available." }); continue; }
     const fields = addProductFormFields(pick, {
@@ -112,6 +114,7 @@ export async function addPickSectionAction(draftId: string, quotationId: string,
       categoryGroupId: groupOfRow(template.category_pricing, pick.category_row_id),
       modularGroupOf: (rowId) => groupOfRow(template.category_pricing, rowId),
       defaultComponentIds: ((components ?? []) as Array<{ id: string }>).map((row) => row.id),
+      multipleLinkIds: new Set(((links ?? []) as Array<{ id: string; allow_multiple: boolean }>).filter((link) => link.allow_multiple).map((link) => link.id)),
     });
     const finishes = await pickFinishRows(client, template.brand_id, pick);
     const message = await run(addProductTemplateToQuotation, [...fields, ...finishFormFields(finishes.rows), ...rateFields, ["return_to", returnTo]]);

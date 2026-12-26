@@ -21,8 +21,10 @@ export async function runQuotePicks(draftId: string, quotationId: string, sectio
   let parent: string | null = null;
   for (let index = 0; index < sections.length; index += 1) {
     onProgress(`Adding section ${index + 1} of ${sections.length}: ${sections[index].title}...`);
+    // kind is the section's placement: "main" (a header), "sub" (under the last main) or "standalone" (a section of its own).
     const result = await addPickSectionAction(draftId, quotationId, index, sections[index].kind === "sub" ? parent : null);
     if (sections[index].kind === "main") parent = result.sectionId;
+    else if (sections[index].kind === "standalone") parent = null;
     added += result.added;
     problems.push(...result.failed);
   }
