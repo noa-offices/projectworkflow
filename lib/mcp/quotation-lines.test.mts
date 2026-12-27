@@ -55,3 +55,18 @@ test("the same changes give the same preview id; different ones do not", () => {
   assert.equal(planQuotationEdit(quotation, lines, sections, [{ type: "qty", line_id: "a", qty: 2 }]).previewId, one);
   assert.notEqual(planQuotationEdit(quotation, lines, sections, [{ type: "qty", line_id: "a", qty: 3 }]).previewId, one);
 });
+
+test("a duplicate keeps origin, supplier, warranty and row layout, but not the manual serial", () => {
+  const original = line("a", { origin_snapshot: "FAR EAST", supplier_name_snapshot: "Colan", supplier_notes_snapshot: "note", warranty_snapshot: "5 years", room_name_snapshot: "Lobby", row_height: 40, cell_layout: { a: 1 }, allow_material_continuation_page: true, manual_serial: "A1" } as Partial<EditLine>);
+  const plan = planQuotationEdit(quotation, [original], sections, [{ type: "duplicate", line_id: "a" }]);
+  const fields = plan.ops[0].fields as Record<string, unknown>;
+  assert.equal(fields.origin_snapshot, "FAR EAST");
+  assert.equal(fields.supplier_name_snapshot, "Colan");
+  assert.equal(fields.supplier_notes_snapshot, "note");
+  assert.equal(fields.warranty_snapshot, "5 years");
+  assert.equal(fields.room_name_snapshot, "Lobby");
+  assert.equal(fields.row_height, 40);
+  assert.deepEqual(fields.cell_layout, { a: 1 });
+  assert.equal(fields.allow_material_continuation_page, true);
+  assert.equal("manual_serial" in fields, false);
+});
