@@ -83,9 +83,12 @@ const LINE_COLUMNS = ["section_id", "sort_order", "parent_item_id", "item_type",
   "specified_image_url_snapshot", "proposed_image_url_snapshot", "specification_snapshot", "finish_selections_snapshot",
   "selected_options_snapshot", "internal_components_snapshot", "model_snapshot", "finish_snapshot", "size_snapshot",
   "qty", "unit_label", "unit_price", "discount_type", "discount_value", "net_price", "net_total", "currency",
-  "internal_cost", "margin_type", "margin_value", "is_optional", "include_in_total", "is_rate_only", "line_style", "notes"] as const;
+  "internal_cost", "margin_type", "margin_value", "is_optional", "include_in_total", "is_rate_only", "line_style", "notes",
+  // Origin / supplier / warranty and row layout, so a duplicate keeps them and undo restores them (migration mcp_quotation_line_columns_v2).
+  "room_name_snapshot", "origin_snapshot", "warranty_snapshot", "supplier_name_snapshot", "supplier_notes_snapshot",
+  "row_height", "cell_layout", "allow_material_continuation_page"] as const;
 
-export type EditLine = Record<(typeof LINE_COLUMNS)[number], unknown> & { id: string; is_active: boolean; origin_snapshot?: string | null; supplier_name_snapshot?: string | null };
+export type EditLine = Record<(typeof LINE_COLUMNS)[number], unknown> & { id: string; is_active: boolean };
 type EditSection = { id: string; section_title: string | null };
 type QuotationRow = { id: string; quotation_no: string | null; status: string | null; currency?: string | null; layout_settings: unknown; workspace_version: string; vat_percent: number | null; overall_discount_type: string | null; overall_discount_value: number | null; subtotal: number | null; discount_total: number | null; vat_amount: number | null; grand_total: number | null };
 export type RpcOp = Record<string, unknown> & { op: string };
@@ -200,6 +203,8 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
         qty: change.qty, unit_label: change.unit?.trim().slice(0, 30) || "Pc", unit_price: pricing.unitPrice, discount_type: discount?.type ?? "amount", discount_value: pricing.discountValue,
         net_price: pricing.netPrice, net_total: pricing.netTotal, currency: quotation.currency || "AED",
         internal_cost: 0, margin_type: "amount", margin_value: 0, is_optional: false, include_in_total: true, is_rate_only: false, line_style: "normal", notes: null,
+        room_name_snapshot: null, origin_snapshot: null, warranty_snapshot: null, supplier_name_snapshot: null, supplier_notes_snapshot: null,
+        row_height: null, cell_layout: {}, allow_material_continuation_page: false,
       };
       working.set(row.id, row);
       ops.push({ op: "add_line", key: row.id, fields: Object.fromEntries(LINE_COLUMNS.map((key) => [key, row[key]])) });
@@ -274,7 +279,8 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
 
 /** The real brand / country of a line and what the client sees with the given source_component_data. */
 function clientBrandShown(line: EditLine, sourceComponentData: unknown) {
-  const real = { brandName: typeof line.brand_name_snapshot === "string" ? line.brand_name_snapshot : null, origin: line.origin_snapshot ?? null, supplier: line.supplier_name_snapshot ?? null };
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  const real = { brandName: text(line.brand_name_snapshot), origin: text(line.origin_snapshot), supplier: text(line.supplier_name_snapshot) };
   const shown = resolveClientFacingBrandOrigin({ ...real, sourceComponentData });
   const join = (...parts: Array<string | null | undefined>) => parts.map((part) => part?.trim()).filter(Boolean).join(" - ") || "nothing";
   return { line_id: line.id, name: line.item_name_snapshot, real: join(real.brandName, real.origin), client_sees: join(shown.brand, shown.origin), changed_for_client: shown.overridden };
@@ -338,7 +344,7 @@ async function loadForEdit(client: SupabaseClient, args: EditArgs) {
   if (blocked) throw new Error(blocked);
   if (quotation.workspace_version !== args.version) throw new Error("The quotation was saved after you read it. Call get_quotation_lines again and make a new preview.");
   const [lineResult, sectionResult] = await Promise.all([
-    client.from("quotation_items").select(`id,is_active,origin_snapshot,supplier_name_snapshot,${LINE_COLUMNS.join(",")}`).eq("quotation_id", quotation.id).eq("is_active", true).order("sort_order").order("id").range(0, 1999),
+    client.from("quotation_items").select(`id,is_active,${LINE_COLUMNS.join(",")}`).eq("quotation_id", quotation.id).eq("is_active", true).order("sort_order").order("id").range(0, 1999),
     client.from("quotation_sections").select("id,section_title").eq("quotation_id", quotation.id).eq("is_active", true).limit(500),
   ]);
   if (lineResult.error || sectionResult.error) throw new Error("Could not read the quotation lines.");
