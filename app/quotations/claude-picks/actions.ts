@@ -1,7 +1,7 @@
 "use server";
 
 import { requireRecordsManager } from "@/lib/auth";
-import { addProductFormFields, customRowFields, finishFormFields, pickConfigurationRecipeField, groupOfRow, parseQuotePicksPayload, pickSectionPlacement, redirectMessage, type FinishFormRow, type QuotePickCustom, type QuotePickHistory, type QuotePickItem } from "@/lib/products/quote-picks-draft";
+import { addProductFormFields, customRowFields, finishFormFields, pickConfigurationRecipeField, groupOfRow, parseQuotePicksPayload, pickSectionPlacement, redirectMessage, type FinishFormRow, type QuotePickCustom, type QuotePickHistory, type QuotePickItem, type QuotePickLayoutChanges, type QuotePickSection } from "@/lib/products/quote-picks-draft";
 import { latestMcpDraftImages, mcpDraftImageFolder, MCP_DRAFT_IMAGE_BUCKET } from "@/lib/products/mcp-draft-images";
 import { buildQuoteRowImagePath, quoteRowImageRef, QUOTE_IMAGE_BUCKET } from "@/lib/products/saved-setups/custom-item-image";
 import { materialDisplayCategory } from "@/lib/products/material-classification";
@@ -22,7 +22,7 @@ async function load(draftId: string, quotationId: string) {
   if (draft.status !== "pending") throw Error("These picks were already added or discarded.");
   const payload = parseQuotePicksPayload(draft.payload);
   if (!payload) throw Error("These picks can't be read.");
-  if (payload.replace) throw Error("This is Claude's change of one line. Open the link Claude gave in the chat.");
+  if (payload.replace || payload.changes) throw Error("This is Claude's change of lines already in a quotation. Open the link Claude gave in the chat.");
   const { data: quotation } = await client.from("quotations").select("id,status,is_active,currency").eq("id", quotationId).maybeSingle<{ id: string; status: string; is_active: boolean; currency: string | null }>();
   if (!quotation || !quotation.is_active) throw Error("Quotation not found.");
   if (quotation.status !== "draft") throw Error("Choose a quotation that is still a draft.");
@@ -276,7 +276,7 @@ export async function createQuotationForPicksAction(draftId: string, input: NewQ
   }
 }
 
-export type ReplaceLineResult = { ok: true; name: string; notes: string[] } | { ok: false; reason: string };
+export type ReplaceLineResult = { ok: true; name: string; notes: string[]; many?: boolean } | { ok: false; reason: string };
 
 /**
  * Claude's line replacement (another variant, size or finish): adds the new pick with the app's own add action in the old line's
@@ -289,6 +289,10 @@ export async function replaceQuoteLineAction(draftId: string, quotationId: strin
   const client = await createClient();
   const { data: draft } = await client.from("mcp_drafts").select("id,kind,status,payload").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; payload: unknown }>();
   const payload = draft?.kind === "quote_picks" ? parseQuotePicksPayload(draft.payload) : null;
+  if (payload?.changes) {
+    if (!draft || payload.changes.quotation_id !== quotationId) return { ok: false, reason: "Draft not found." };
+    return applyLayoutChanges(client, user.id, draft, payload.changes, payload.sections, quotationId);
+  }
   const replace = payload?.replace;
   const pick = payload?.sections[0]?.items[0];
   if (!draft || !payload || !replace || !pick || replace.quotation_id !== quotationId) return { ok: false, reason: "Draft not found." };
@@ -317,4 +321,75 @@ export async function replaceQuoteLineAction(draftId: string, quotationId: strin
   await recalculateQuotationTotals(quotationId);
   await client.from("mcp_drafts").update({ status: "applied", applied_record_id: quotationId }).eq("id", draftId).eq("status", "pending");
   return { ok: true, name: pick.name, notes };
+}
+
+type OldLine = { id: string; section_id: string | null; sort_order: number; discount_type: string | null; discount_value: number | null; is_active: boolean };
+
+/** Puts a new line where the old one was and carries the old line's discount. Returns notes for the person. */
+async function takeOldPlace(client: SupabaseServerClient, quotationId: string, newId: string, old: OldLine, name: string): Promise<string[]> {
+  if (!newId) return [`${name}: added at the end of the section.`];
+  const notes: string[] = [];
+  if (Number(old.discount_value ?? 0) > 0) {
+    const { data: added } = await client.from("quotation_items").select("discount_type").eq("id", newId).maybeSingle<{ discount_type: string | null }>();
+    if ((added?.discount_type ?? "none") === (old.discount_type ?? "none")) {
+      await run(updateQuotationItemInline, [["id", newId], ["quotation_id", quotationId], ["discount_value", String(old.discount_value)], ["return_to", `/quotations/${quotationId}`]]);
+    } else notes.push(`${name}: the old line had a discount; set it again on the new line.`);
+  }
+  await client.from("quotation_items").update({ sort_order: old.sort_order }).eq("id", newId);
+  return notes;
+}
+
+/**
+ * Claude's layout changes (several lines in one link): each new product goes where its old line was (or at the end of the chosen
+ * section) with the app's own add action; replaced and removed lines and their option rows are switched off, never deleted.
+ * Refused as a whole if anyone saved the quotation after Claude prepared it. A replacement whose new product cannot be added
+ * leaves its old line in place.
+ */
+async function applyLayoutChanges(client: SupabaseServerClient, userId: string, draft: { id: string; status: string }, changes: QuotePickLayoutChanges, sections: QuotePickSection[], quotationId: string): Promise<ReplaceLineResult> {
+  if (draft.status !== "pending") return { ok: false, reason: "These changes were already made or discarded." };
+  const { data: quotation } = await client.from("quotations").select("id,status,layout_settings,workspace_version,is_active").eq("id", quotationId).maybeSingle<{ id: string; status: string; layout_settings: unknown; workspace_version: string; is_active: boolean }>();
+  if (!quotation || !quotation.is_active) return { ok: false, reason: "Quotation not found." };
+  const blocked = quotationEditBlockedReason(quotation);
+  if (blocked) return { ok: false, reason: blocked };
+  if (quotation.workspace_version !== changes.version) return { ok: false, reason: "This quotation was saved after Claude prepared the changes, so nothing was changed. Ask Claude to prepare them again." };
+  const oldIds = changes.list.flatMap((change) => change.type === "add" ? [] : [change.line_id]);
+  const { data: oldRows } = oldIds.length ? await client.from("quotation_items").select("id,section_id,sort_order,discount_type,discount_value,is_active").eq("quotation_id", quotationId).in("id", oldIds) : { data: [] };
+  const olds = new Map(((oldRows ?? []) as OldLine[]).map((row) => [row.id, row]));
+  const missing = oldIds.filter((id) => !olds.get(id)?.is_active);
+  if (missing.length) return { ok: false, reason: "Some lines to change are no longer in this quotation, so nothing was changed. Ask Claude to prepare the changes again." };
+  const { data: sectionRows } = await client.from("quotation_sections").select("id").eq("quotation_id", quotationId).eq("is_active", true);
+  const sectionIds = new Set(((sectionRows ?? []) as Array<{ id: string }>).map((row) => row.id));
+  if (changes.list.some((change) => change.type === "add" && !sectionIds.has(change.section_id))) return { ok: false, reason: "A section to add to is no longer in this quotation, so nothing was changed. Ask Claude to prepare the changes again." };
+
+  const rateFields = await currencyRateFields(client);
+  const done: string[] = [];
+  const notes: string[] = [];
+  const switchOff: string[] = [];
+  for (const change of changes.list) {
+    if (change.type === "remove") { switchOff.push(change.line_id); done.push(`${change.old_name ?? "a line"} removed`); continue; }
+    const pick = sections[change.section]?.items[0];
+    if (!pick) { notes.push("One change could not be read and was skipped."); continue; }
+    const old = change.type === "replace" ? olds.get(change.line_id)! : null;
+    const sectionId = old ? old.section_id : change.type === "add" ? change.section_id : null;
+    if (!sectionId) { notes.push(`${pick.name}: no section, skipped.`); continue; }
+    const failed: PickSectionResult["failed"] = [];
+    const newId = await addPickItem(client, userId, pick, quotationId, sectionId, rateFields, failed);
+    notes.push(...failed.map((item) => `${item.name}: ${item.reason}`));
+    if (newId === null) {
+      if (change.type === "replace") notes.push(`${change.old_name ?? "The old line"} was kept because ${pick.name} could not be added.`);
+      continue;
+    }
+    if (old && change.type === "replace") {
+      notes.push(...await takeOldPlace(client, quotationId, newId, old, pick.name));
+      switchOff.push(old.id);
+      done.push(`${change.old_name ?? "a line"} → ${pick.name} × ${pick.qty}`);
+    } else done.push(`${pick.name} × ${pick.qty} added`);
+  }
+  if (switchOff.length) {
+    await client.from("quotation_items").update({ is_active: false }).eq("quotation_id", quotationId).or(switchOff.flatMap((id) => [`id.eq.${id}`, `parent_item_id.eq.${id}`]).join(","));
+  }
+  await recalculateQuotationTotals(quotationId);
+  await client.from("mcp_drafts").update({ status: "applied", applied_record_id: quotationId }).eq("id", draft.id).eq("status", "pending");
+  if (!done.length) return { ok: false, reason: notes.join(" ") || "Nothing could be changed." };
+  return { ok: true, name: done.join("; "), notes, many: true };
 }

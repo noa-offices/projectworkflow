@@ -30,10 +30,12 @@ export function ClaudePicksAutoAdd({ draftId, quotationId, quotationLabel, title
       }
       try {
         if (replaceLine) {
-          setStatus("Changing the line...");
+          setStatus("Changing the lines...");
           const result = await replaceQuoteLineAction(draftId, quotationId);
           if (!result.ok) { setBlocked("error"); setStatus(`Nothing was changed. ${result.reason}`); return; }
-          const message = `Claude's change: ${result.name} replaces the old line (the old line is switched off, not deleted).${result.notes.length ? ` ${result.notes.join(" ")}` : ""}`;
+          const message = result.many
+            ? `Claude's changes: ${result.name}. Old lines are switched off, not deleted.${result.notes.length ? ` ${result.notes.join(" ")}` : ""}`
+            : `Claude's change: ${result.name} replaces the old line (the old line is switched off, not deleted).${result.notes.length ? ` ${result.notes.join(" ")}` : ""}`;
           router.replace(`${builder}?message=${encodeURIComponent(message.slice(0, 900))}`);
           return;
         }

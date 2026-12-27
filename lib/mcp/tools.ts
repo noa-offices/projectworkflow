@@ -14,7 +14,7 @@ import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
 import { getProjectPaymentStatus, getQuotationLines, getQuotationSummary, searchQuotations } from "./quotations";
-import { applyQuotationEdit, attachQuoteImage, getLineProductImages, getQuoteImageUploadLink, previewQuotationEdit, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
+import { applyQuotationEdit, attachQuoteImage, getLineProductImages, getQuoteImageUploadLink, MAX_LAYOUT_CHANGES, previewQuotationEdit, saveLayoutChanges, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
 import { getClientHistory } from "./client-history";
 import { getQuotationGuide } from "./quotation-guide";
 import { findQuoteProducts, priceQuoteItem, saveQuotePicksDraft } from "./quote-picks";
@@ -37,6 +37,18 @@ type Tool = {
 const everyone = () => true;
 const discountInput = z.object({ type: z.enum(["percent", "amount"]), value: z.number().positive().max(100000000) }).describe("Line discount: percent (0-100) or an amount per unit.");
 const id = z.uuid();
+const layoutItemInput = z.object({
+  template_id: id,
+  variant_row_id: z.string().max(200).optional(),
+  category_row_id: z.string().max(200).optional(),
+  price_column: z.string().max(100).optional(),
+  workstation_size_id: z.string().max(200).optional(),
+  accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+  modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+  linked: z.array(z.object({ link_id: z.string().max(200), qty: z.number().int().min(1).max(999), variant_row_id: z.string().max(200).optional(), category_row_id: z.string().max(200).optional(), price_column: z.string().max(100).optional(), accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional() })).max(10).optional(),
+  finishes: z.array(z.object({ link_id: id, material_id: id })).max(10).optional(),
+  note: z.string().max(300).optional(),
+});
 const offset = z.number().int().min(0).optional().describe("Skip this many results to read the next page.");
 const quotationEditChange = z.discriminatedUnion("type", [
   z.object({ type: z.literal("qty"), line_id: id, qty: z.number().positive().max(100000) }),
@@ -313,7 +325,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "preview_quotation_edit",
-    description: "Use when the person asks to change an existing quotation: qty, specification text, dimension, image (copied from another line of the same quotation, or one of the product's own images by number from get_line_product_images), remove a line, move a line to another section, duplicate a line, rename a section, add a manual item that is not in the Product Library (add_custom: name, specification, size, qty, the unit price the person gave in the quotation's currency, optional discount, optional picture from get_quote_image_upload_link), or add a manual item quoted to this client before (add_from_history with history_id from get_client_history). Manual items are added directly after the person's yes, with no link. Give quotation_id, the version and line/section ids from get_quotation_lines, and the changes. Returns before and after for each change and the new totals, and a preview_id. Read only: show the result to the person and get their yes before apply_quotation_edit. Works on every status before client confirmation; confirmed or project-locked quotations need a revision. For another variant, size or finish use save_line_replacement. To add a new product to this quotation, use save_quote_picks_draft with its quotation_no.",
+    description: "Use when the person asks to change an existing quotation: qty, specification text, dimension, image (copied from another line of the same quotation, or one of the product's own images by number from get_line_product_images), remove a line, move a line to another section, duplicate a line, rename a section, add a manual item that is not in the Product Library (add_custom: name, specification, size, qty, the unit price the person gave in the quotation's currency, optional discount, optional picture from get_quote_image_upload_link), or add a manual item quoted to this client before (add_from_history with history_id from get_client_history). Manual items are added directly after the person's yes, with no link. Give quotation_id, the version and line/section ids from get_quotation_lines, and the changes. Returns before and after for each change and the new totals, and a preview_id. Read only: show the result to the person and get their yes before apply_quotation_edit. Works on every status before client confirmation; confirmed or project-locked quotations need a revision. For another product, variant, size or finish in place of a line, or library products added into a section already there, use save_layout_changes (or save_line_replacement for one line). For new rooms or sections, use save_quote_picks_draft with its quotation_no.",
     input: quotationEditInput,
     allowed: canUseQuotations,
     run: previewQuotationEdit,
@@ -358,6 +370,23 @@ const TOOLS: Tool[] = [
     input: z.object({ quotation_id: id, line_id: id }),
     allowed: canUseQuotations,
     run: getLineProductImages,
+  },
+  {
+    name: "save_layout_changes",
+    description: "Use when the person asks to change, replace, swap or correct library products in an existing quotation in the same layout (for example 'replace the sofa and chairs to match the layout'), including qty changes, extra products in a room already there, and products to take out. Read get_quotation_lines first. Give quotation_id, version and up to 40 changes: replace (line_id and item: the new product or choice, any product, with the same choice ids as price_quote_item; qty optional, default the old line's qty), add (section_id of a section already in the quotation and item with qty) or remove (line_id). Every new product is priced with the app's pricing and saved as ONE draft; nothing in the quotation changes yet. Returns each change with before and after, approximate new totals and open_link. Show them as a table; when the person agrees, give open_link: the app puts each new product where its old line was (added ones at the end of their section), keeps the old line's discount and switches the old lines off (never deletes). Refused as a whole if the quotation was saved after you read it. Works on every status before client confirmation. Only removals: use preview_quotation_edit.",
+    input: z.object({
+      quotation_id: id,
+      version: z.uuid(),
+      title: z.string().max(200).optional(),
+      changes: z.array(z.discriminatedUnion("type", [
+        z.object({ type: z.literal("replace"), line_id: id, item: layoutItemInput.extend({ qty: z.number().int().min(1).max(9999).optional() }) }),
+        z.object({ type: z.literal("add"), section_id: id, item: layoutItemInput.extend({ qty: z.number().int().min(1).max(9999) }) }),
+        z.object({ type: z.literal("remove"), line_id: id }),
+      ])).min(1).max(MAX_LAYOUT_CHANGES),
+    }),
+    allowed: canUseQuotations,
+    writes: true,
+    run: saveLayoutChanges,
   },
   {
     name: "save_line_replacement",
@@ -478,11 +507,12 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_quote_picks_draft",
-    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask where the picks go: an existing draft quotation (its number, for example QN-0003-002, as quotation_no) or a new quotation (new_quote: the client from find_clients as client_id, or client_name for a new client, the project or reference name, and optional contact, city, location and sales person). For a new client, check find_clients first and ask the person when a similar name exists. Optional finishes per product: link_id and material_id from find_finishes, with the fabric or leather grade matching price_column; name the finishes in the picks table. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order: kind sub for a room or area that holds products; kind main only for a floor or building header with no products of its own, followed by its rooms as sub sections (a main section with products is added as a section of its own) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines (and finishes) there with the app's normal pricing; with new_quote, a page where the person checks the client, reference and sales person and presses one button to create the client (if new) and a Draft quotation with the app's own number and add the lines; with neither, a page where the person picks a quotation. Nothing is created before the person acts on the link. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts. To add products to an existing quotation, give its quotation_no; to change a line already in a quotation, use save_line_replacement instead. A section can also hold custom (manual items not in the Product Library, with the price the person gave; upload their pictures with get_draft_image_upload_links using this draft_id and each item's key) and history (manual items from get_client_history). All of them go in through the same open_link, together with the products. For an existing quotation that is no longer a draft, add manual items with preview_quotation_edit (add_custom / add_from_history) instead.",
+    description: "Use ONLY after the person agreed to the picks table in the chat. Before saving, ask where the picks go: an existing draft quotation (its number, for example QN-0003-002, as quotation_no) or a new quotation (new_quote: the client from find_clients as client_id, or client_name for a new client, the project or reference name, and optional contact, city, location and sales person). For a new client, check find_clients first and ask the person when a similar name exists. Optional finishes per product: link_id and material_id from find_finishes, with the fabric or leather grade matching price_column; name the finishes in the picks table. Saves the quotation picks as ONE draft owned by the signed-in person: sections in order: kind sub for a room or area that holds products; kind main only for a floor or building header with no products of its own, followed by its rooms as sub sections (a main section with products is added as a section of its own) with products (template_id, qty and the same choice ids used for price_quote_item). In the picks table name anything from the guide's starter set you left out and why. Every product is priced again; one that cannot be priced is listed on the picks page to add by hand (returned as add_by_hand) and the rest are saved. Returns open_link: with quotation_no it opens that quotation's builder and adds the lines (and finishes) there with the app's normal pricing; with new_quote, a page where the person checks the client, reference and sales person and presses one button to create the client (if new) and a Draft quotation with the app's own number and add the lines; with neither, a page where the person picks a quotation. Nothing is created before the person acts on the link. Nothing is added to a quotation before the person opens the link. Give draft_id to replace one of your pending picks drafts. To add NEW rooms or sections to an existing quotation, give its quotation_no. Picks always add new sections at the end and never change or remove products already there: when the person asks to change, replace, swap or correct products in the same layout or rooms already in the quotation (also when counts change), use get_quotation_lines and save_layout_changes instead. A picks save is refused when a section name is already in the quotation. A section can also hold custom (manual items not in the Product Library, with the price the person gave; upload their pictures with get_draft_image_upload_links using this draft_id and each item's key) and history (manual items from get_client_history). All of them go in through the same open_link, together with the products. For an existing quotation that is no longer a draft, add manual items with preview_quotation_edit (add_custom / add_from_history) instead.",
     input: z.object({
       title: z.string().min(1).max(200),
       budget: z.enum(["entry", "mid", "premium", "mixed"]).optional(),
       quotation_no: z.string().max(40).optional(),
+      new_sections_ok: z.boolean().optional().describe("Only when the person wants extra NEW sections with the same names as sections already in quotation_no. Never to change products already there: use save_layout_changes."),
       new_quote: z.object({
         client_id: id.optional(),
         client_name: z.string().min(2).max(200).optional(),

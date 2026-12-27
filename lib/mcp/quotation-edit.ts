@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { lineImageThumbnails } from "./product-photos";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saveQuotePicksDraft, type PickInput } from "./quote-picks";
+import type { QuotePickLayoutChange } from "../products/quote-picks-draft";
 import { quotationLinePricing, quotationMoneyValue, readPricingRule, wholeAedTotals, type PricingRule } from "../quotation-pricing";
 import { lockedQuotationStatuses, quotationLockReason } from "../quotations/quotation-lock";
 import { getClientHistoryItemForAdd } from "../quotations/client-history/client-history-service";
@@ -408,6 +409,102 @@ export async function saveLineReplacement(client: SupabaseClient, args: { quotat
     approx_totals_after: aed ? quotationTotals(rule, quotation, lines.map((line) => line.id === old.id ? after : line)) : null,
     open_link: saved.open_link,
     next_step: "Show before, after and the approximate totals. Nothing has changed yet. When the person agrees, give them open_link: the app adds the new choice where the old line was with its own pricing, keeps the qty and discount, and switches the old line off. If they saved the builder after this, ask Claude again.",
+  };
+}
+
+export type LayoutChangeInput =
+  | { type: "replace"; line_id: string; item: Omit<PickInput, "qty"> & { qty?: number } }
+  | { type: "add"; section_id: string; item: PickInput }
+  | { type: "remove"; line_id: string };
+
+export const MAX_LAYOUT_CHANGES = 40;
+
+/**
+ * Pure check of a layout change list against the quotation's lines and sections. Returns the picks sections (one pick each) and
+ * the stored change list, or throws on anything unclear.
+ */
+export function planLayoutChanges(lines: EditLine[], sections: EditSection[], changes: LayoutChangeInput[]) {
+  if (!changes.length || changes.length > MAX_LAYOUT_CHANGES) throw new Error(`Give 1 to ${MAX_LAYOUT_CHANGES} changes.`);
+  if (!changes.some((change) => change.type !== "remove")) throw new Error("Only removals: use preview_quotation_edit with type remove instead.");
+  const titles = new Map(sections.map((section) => [section.id, section.section_title ?? "Section"]));
+  const seen = new Set<string>();
+  const picks: Array<{ title: string; kind: "sub"; items: PickInput[] }> = [];
+  const list: QuotePickLayoutChange[] = [];
+  for (const change of changes) {
+    if (change.type === "add") {
+      const title = titles.get(change.section_id);
+      if (!title) throw new Error(`Section ${change.section_id} is not in this quotation. Use the section ids from get_quotation_lines.`);
+      list.push({ type: "add", section_id: change.section_id, section: picks.length });
+      picks.push({ title, kind: "sub", items: [change.item] });
+      continue;
+    }
+    const old = lines.find((line) => line.id === change.line_id);
+    if (!old || !old.is_active) throw new Error(`Line ${change.line_id} is not an active line of this quotation. Read the lines again.`);
+    if (old.parent_item_id) throw new Error(`Line ${change.line_id} is an option row of another line; change its main line instead.`);
+    if (seen.has(old.id)) throw new Error(`Line ${change.line_id} is in the list twice.`);
+    seen.add(old.id);
+    const oldName = typeof old.item_name_snapshot === "string" ? old.item_name_snapshot : null;
+    if (change.type === "remove") {
+      list.push({ type: "remove", line_id: old.id, old_name: oldName, old_qty: num(old.qty) });
+      continue;
+    }
+    if (!old.section_id) throw new Error(`Line ${change.line_id} has no section.`);
+    list.push({ type: "replace", line_id: old.id, old_name: oldName, old_qty: num(old.qty), section: picks.length });
+    picks.push({ title: titles.get(String(old.section_id)) ?? "Section", kind: "sub", items: [{ ...change.item, qty: change.item.qty ?? num(old.qty) }] });
+  }
+  return { picks, list };
+}
+
+/**
+ * Changes products already in a quotation from ONE link, in the same layout: swap lines for other products or choices (qty may
+ * change), add products into existing sections, switch lines off. Prices every new pick; nothing changes before the link.
+ */
+export async function saveLayoutChanges(client: SupabaseClient, args: { quotation_id: string; version: string; changes: LayoutChangeInput[]; title?: string }) {
+  const { quotation, lines, sections } = await loadForEdit(client, { quotation_id: args.quotation_id, version: args.version, changes: [] });
+  const { picks, list } = planLayoutChanges(lines, sections, args.changes);
+  const saved = await saveQuotePicksDraft(client, {
+    title: (args.title ?? "Layout changes").slice(0, 200),
+    sections: picks,
+    changes: { quotation_id: quotation.id, version: quotation.workspace_version, list },
+  });
+  if (!saved.saved) return saved;
+  const rule = readPricingRule(quotation.layout_settings);
+  const priced = saved.priced_sections;
+  const byId = new Map(lines.map((line) => [line.id, line]));
+  const after: EditLine[] = lines.map((line) => ({ ...line }));
+  const rows = list.map((change) => {
+    if (change.type === "remove") {
+      const line = after.find((row) => row.id === change.line_id);
+      if (line) line.is_active = false;
+      return { change: "remove", before: shown(byId.get(change.line_id)), after: null };
+    }
+    const pick = priced[change.section]?.[0];
+    const unit = pick?.unit_price_aed ?? 0;
+    const qty = pick?.qty ?? 1;
+    const base = change.type === "replace" ? byId.get(change.line_id)! : ({ discount_type: "none", discount_value: 0, is_optional: false, include_in_total: true, is_rate_only: false, line_style: null, item_type: "product" } as unknown as EditLine);
+    const next = { ...base, id: `new-${change.section}`, is_active: true, qty, unit_price: unit, ...repricedLine(rule, { ...base, unit_price: unit } as EditLine, qty) } as EditLine;
+    if (change.type === "replace") {
+      const line = after.find((row) => row.id === change.line_id);
+      if (line) line.is_active = false;
+    }
+    after.push(next);
+    return {
+      change: change.type,
+      ...(change.type === "add" ? { section: picks[change.section]?.title } : {}),
+      before: change.type === "replace" ? shown(byId.get(change.line_id)) : null,
+      after: { name: pick?.name ?? null, qty, unit_price_aed: Math.round(unit), approx_net_total_aed: Math.round(num(next.net_total)) },
+    };
+  });
+  const aed = !quotation.currency || quotation.currency.toUpperCase() === "AED";
+  return {
+    saved: true as const,
+    draft_id: saved.draft_id,
+    changes: rows,
+    totals_before: { subtotal: quotation.subtotal, discount_total: quotation.discount_total, vat_amount: quotation.vat_amount, grand_total: quotation.grand_total },
+    approx_totals_after: aed ? quotationTotals(rule, quotation, after) : null,
+    ...(saved.finish_notes ? { finish_notes: saved.finish_notes } : {}),
+    open_link: saved.open_link,
+    next_step: "Show each change (old line and new product, qty, price) and the approximate totals. Nothing has changed yet. When the person agrees, give them open_link: the app puts each new product where its old line was (or at the end of the chosen section) with its own pricing, keeps the old line's discount, and switches the old lines off (never deletes). If they saved the builder after this, read the lines again and prepare it again.",
   };
 }
 
