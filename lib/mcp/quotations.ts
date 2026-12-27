@@ -4,7 +4,8 @@ import { calculateClientPaymentSummary, deriveClientPaymentStatus, filsToDecimal
 import { clientApprovalDraftFromLayoutSettings } from "../quotations/client-approval-draft";
 import { projectFileFromLayoutSettings } from "../quotations/project-file";
 import { MAX_ROWS, searchTerm, trim, unwrap } from "./format";
-import { quotationEditBlockedReason } from "./quotation-edit";
+import { loadSavedClientBrands, quotationEditBlockedReason } from "./quotation-edit";
+import { resolveClientFacingBrandOrigin } from "../quotations/client-facing-brand";
 
 const SELECT = "id,quotation_no,title,legacy_reference,client_id,project_id,status,quotation_date,currency,subtotal,discount_total,vat_percent,vat_amount,grand_total,revision_no,option_no,is_active,salesperson_id,layout_settings";
 
@@ -122,6 +123,10 @@ export async function getQuotationSummary(client: SupabaseClient, args: { quotat
     })),
     section_count: sections.length,
     section_values_complete: count <= items.length,
+    client_brand_options: {
+      saved_names: await loadSavedClientBrands(client),
+      note: "Lines show brand, origin and supplier as they really are; client_sees is set when the client is shown another brand or country. To change it, use preview_quotation_edit with type client_brand and a saved name only.",
+    },
     totals: {
       currency: quotation.currency, subtotal: quotation.subtotal, discount: quotation.discount_total,
       vat_percent: quotation.vat_percent, vat: quotation.vat_amount, total_including_vat: quotation.grand_total,
@@ -132,7 +137,7 @@ export async function getQuotationSummary(client: SupabaseClient, args: { quotat
   };
 }
 
-const LINE_SELECT = "id,section_id,item_type,source_template_id,manual_serial,item_code_snapshot,item_name_snapshot,brand_name_snapshot,specified_image_url_snapshot,proposed_image_url_snapshot,specification_snapshot,finish_selections_snapshot,model_snapshot,finish_snapshot,size_snapshot,qty,unit_label,unit_price,discount_type,discount_value,net_price,net_total,sort_order,is_optional,parent_item_id,include_in_total,is_rate_only,line_style,notes";
+const LINE_SELECT = "id,section_id,item_type,source_template_id,manual_serial,item_code_snapshot,item_name_snapshot,brand_name_snapshot,specified_image_url_snapshot,proposed_image_url_snapshot,specification_snapshot,finish_selections_snapshot,model_snapshot,finish_snapshot,size_snapshot,qty,unit_label,unit_price,discount_type,discount_value,net_price,net_total,sort_order,is_optional,parent_item_id,include_in_total,is_rate_only,line_style,notes,origin_snapshot,supplier_name_snapshot,client_facing:source_component_data->client_facing";
 const MAX_LINES = 1000;
 
 type QuotationLine = {
@@ -143,7 +148,15 @@ type QuotationLine = {
   qty: number | null; unit_label: string | null; unit_price: number | null; discount_type: string | null; discount_value: number | null;
   net_price: number | null; net_total: number | null; sort_order: number | null; is_optional: boolean | null; parent_item_id: string | null;
   include_in_total: boolean | null; is_rate_only: boolean | null; line_style: string | null; notes: string | null;
+  origin_snapshot: string | null; supplier_name_snapshot: string | null; client_facing: unknown;
 };
+
+/** The ORIGIN / SUPPLIER cell: real values, and what the client sees when a client brand is set. */
+function originCell(row: QuotationLine) {
+  const shown = resolveClientFacingBrandOrigin({ brandName: row.brand_name_snapshot, origin: row.origin_snapshot, supplier: row.supplier_name_snapshot, sourceComponentData: { client_facing: row.client_facing } });
+  const join = (...parts: Array<string | null | undefined>) => parts.map((part) => part?.trim()).filter(Boolean).join(" - ") || "nothing";
+  return { origin: row.origin_snapshot, supplier: row.supplier_name_snapshot, client_sees: shown.overridden ? join(shown.brand, shown.origin) : null };
+}
 
 async function workspaceVersion(client: SupabaseClient, id: string) {
   const row = unwrap(await client.from("quotations").select("workspace_version").eq("id", id).maybeSingle(), "the quotation version") as { workspace_version?: string } | null;
@@ -189,6 +202,7 @@ export async function getQuotationLines(client: SupabaseClient, args: { quotatio
     in_total: row.include_in_total !== false,
     style: row.line_style,
     notes: trim(row.notes, 500),
+    ...originCell(row),
   });
   const placed = new Set<string>();
   const result = {

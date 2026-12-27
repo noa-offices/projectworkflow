@@ -7,6 +7,9 @@ import { quotationLinePricing, quotationMoneyValue, readPricingRule, wholeAedTot
 import { lockedQuotationStatuses, quotationLockReason } from "../quotations/quotation-lock";
 import { getClientHistoryItemForAdd } from "../quotations/client-history/client-history-service";
 import { historyCustomLine } from "../quotations/client-history/client-history";
+import { readClientFacing, resolveClientFacingBrandOrigin, withClientFacing, type ClientFacing } from "../quotations/client-facing-brand";
+import { clientBrandTextWarning, eligibleClientBrandRows, sentQuotationWarning, sharedSupplierWarnings } from "../quotations/client-brand-bulk";
+import type { LocalQuotationItem } from "../local/quotation-workspace";
 import { imageNameFromPath, imageTypeFromPath, quoteImageStoragePath, quoteRowImageRef, QUOTE_IMAGE_BUCKET, validateCopyableStored } from "../products/saved-setups/custom-item-image";
 
 /** Why Claude may not edit this quotation, or null. Every status before client confirmation stays editable. */
@@ -33,7 +36,23 @@ export type QuotationEditChange =
   | { type: "duplicate"; line_id: string; section_id?: string; qty?: number }
   | { type: "rename_section"; section_id: string; title: string }
   | AddCustomChange
-  | { type: "add_from_history"; section_id: string; history_id: string; qty?: number };
+  | { type: "add_from_history"; section_id: string; history_id: string; qty?: number }
+  | ClientBrandChange
+  | ClientBrandSet;
+
+/**
+ * What the CLIENT sees as brand and country on lines (the builder's "Client brand" action). Brands come only from the saved
+ * list (public.client_brand_names); the country may be the saved name's default, the real one, hidden, or a typed country,
+ * as in the app's dialog. Only source_component_data.client_facing changes; the real brand, origin and supplier stay.
+ */
+export type ClientBrandChange = {
+  type: "client_brand"; line_ids: string[];
+  brand_mode: "real" | "saved" | "hidden"; brand_name?: string;
+  country_mode?: "real" | "saved" | "custom" | "hidden"; country?: string;
+};
+/** Set by the server from a client_brand change once the saved name is checked. origin undefined = each line keeps its own. */
+export type ClientBrandSet = { type: "client_brand_set"; line_ids: string[]; patch: Partial<ClientFacing> };
+export type SavedClientBrand = { name: string; default_country: string | null };
 
 /** A manual item (not in the Product Library), added as an ordinary manual row like the builder's "+ Item Row". */
 export type AddCustomChange = {
@@ -66,7 +85,7 @@ const LINE_COLUMNS = ["section_id", "sort_order", "parent_item_id", "item_type",
   "qty", "unit_label", "unit_price", "discount_type", "discount_value", "net_price", "net_total", "currency",
   "internal_cost", "margin_type", "margin_value", "is_optional", "include_in_total", "is_rate_only", "line_style", "notes"] as const;
 
-export type EditLine = Record<(typeof LINE_COLUMNS)[number], unknown> & { id: string; is_active: boolean };
+export type EditLine = Record<(typeof LINE_COLUMNS)[number], unknown> & { id: string; is_active: boolean; origin_snapshot?: string | null; supplier_name_snapshot?: string | null };
 type EditSection = { id: string; section_title: string | null };
 type QuotationRow = { id: string; quotation_no: string | null; status: string | null; currency?: string | null; layout_settings: unknown; workspace_version: string; vat_percent: number | null; overall_discount_type: string | null; overall_discount_value: number | null; subtotal: number | null; discount_total: number | null; vat_amount: number | null; grand_total: number | null };
 export type RpcOp = Record<string, unknown> & { op: string };
@@ -109,6 +128,8 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
   const titles = new Map(sections.map((section) => [section.id, section.section_title]));
   const ops: RpcOp[] = [];
   const results: Array<{ change: string; before: unknown; after: unknown; note?: string }> = [];
+  const warnings: string[] = [];
+  let clientBrandChanged = false;
   const lineOf = (id: string) => {
     const line = working.get(id);
     if (!line || !line.is_active) throw new Error(`Line ${id} is not an active line of this quotation. Read the lines again.`);
@@ -132,6 +153,33 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
       continue;
     }
     if (change.type === "add_from_history") throw new Error("History items are looked up before planning.");
+    if (change.type === "client_brand") throw new Error("Client brand names are looked up before planning.");
+    if (change.type === "client_brand_set") {
+      const ids = [...new Set(change.line_ids)];
+      if (!ids.length) throw new Error("Give the line_ids to change.");
+      const rows = ids.map(lineOf);
+      const noCell = rows.filter((row) => !eligibleClientBrandRows([row as unknown as LocalQuotationItem]).length);
+      if (noCell.length) throw new Error(`These lines have no brand / origin cell (note, heading or subtotal rows): ${noCell.map((row) => row.item_name_snapshot ?? row.id).join(", ")}.`);
+      for (const line of rows) {
+        const before = clientBrandShown(line, line.source_component_data);
+        const next = withClientFacing(line.source_component_data, change.patch);
+        if (JSON.stringify(readClientFacing(next)) === JSON.stringify(readClientFacing(line.source_component_data))) {
+          results.push({ change: "client_brand", before, after: before, note: "Already shows this; nothing changes on this line." });
+          continue;
+        }
+        line.source_component_data = next;
+        ops.push({ op: "update_line", line_id: line.id, fields: { source_component_data: next } });
+        results.push({ change: "client_brand", before, after: clientBrandShown(line, next) });
+      }
+      if (change.patch.brand && change.patch.brand.mode !== "original") {
+        const all = [...working.values()].filter((row) => row.is_active) as unknown as LocalQuotationItem[];
+        warnings.push(...sharedSupplierWarnings(all, ids));
+        const text = clientBrandTextWarning(rows as unknown as LocalQuotationItem[]);
+        if (text) warnings.push(text);
+      }
+      clientBrandChanged = true;
+      continue;
+    }
     if (change.type === "add_custom") {
       if (!sectionIds.has(change.section_id)) throw new Error(`Section ${change.section_id} is not in this quotation.`);
       const name = change.name.trim();
@@ -212,10 +260,73 @@ export function planQuotationEdit(quotation: QuotationRow, lines: EditLine[], se
     }
     results.push({ change: change.type, before, after: shown(line) });
   }
+  if (!ops.length) throw new Error("Nothing would change: the lines already show this.");
+  if (ops.length > 200) throw new Error("Too many line changes at once (more than 200). Split them into smaller previews.");
+  if (clientBrandChanged) {
+    const sent = sentQuotationWarning(String(quotation.status ?? "draft"));
+    if (sent) warnings.unshift(sent);
+  }
   const totalsBefore = { subtotal: quotation.subtotal, discount_total: quotation.discount_total, vat_amount: quotation.vat_amount, grand_total: quotation.grand_total };
   const totalsAfter = quotationTotals(rule, quotation, [...working.values()]);
   const previewId = createHash("sha256").update(JSON.stringify({ v: quotation.workspace_version, ops, totalsAfter })).digest("hex").slice(0, 24);
-  return { ops, results, totalsBefore, totalsAfter, previewId };
+  return { ops, results, totalsBefore, totalsAfter, previewId, warnings: [...new Set(warnings)] };
+}
+
+/** The real brand / country of a line and what the client sees with the given source_component_data. */
+function clientBrandShown(line: EditLine, sourceComponentData: unknown) {
+  const real = { brandName: typeof line.brand_name_snapshot === "string" ? line.brand_name_snapshot : null, origin: line.origin_snapshot ?? null, supplier: line.supplier_name_snapshot ?? null };
+  const shown = resolveClientFacingBrandOrigin({ ...real, sourceComponentData });
+  const join = (...parts: Array<string | null | undefined>) => parts.map((part) => part?.trim()).filter(Boolean).join(" - ") || "nothing";
+  return { line_id: line.id, name: line.item_name_snapshot, real: join(real.brandName, real.origin), client_sees: join(shown.brand, shown.origin), changed_for_client: shown.overridden };
+}
+
+/** Turns a client_brand change into a checked client_brand_set. Brand names must be on the saved list. Pure. */
+export function resolveClientBrandChange(change: ClientBrandChange, saved: readonly SavedClientBrand[]): ClientBrandSet {
+  const savedNames = saved.map((row) => row.name).join(", ") || "none yet";
+  let brand: ClientFacing["brand"];
+  let savedRow: SavedClientBrand | undefined;
+  if (change.brand_mode === "real") brand = { mode: "original" };
+  else if (change.brand_mode === "hidden") brand = { mode: "hidden" };
+  else {
+    const name = change.brand_name?.trim().toLowerCase();
+    if (!name) throw new Error(`brand_mode saved needs brand_name. Saved names: ${savedNames}.`);
+    savedRow = saved.find((row) => row.name.trim().toLowerCase() === name);
+    if (!savedRow) throw new Error(`"${change.brand_name}" is not on the saved client brand list (saved names: ${savedNames}). A manager can add it in Settings > Client brands, or anyone from the builder's Client brand dialog.`);
+    brand = { mode: "custom", value: savedRow.name.trim() };
+  }
+  const savedCountry = savedRow?.default_country?.trim() || null;
+  let origin: ClientFacing["origin"] | undefined;
+  switch (change.country_mode) {
+    case "real": origin = { mode: "original" }; break;
+    case "hidden": origin = { mode: "hidden" }; break;
+    case "custom": {
+      const text = change.country?.trim();
+      if (!text || text.length > 80) throw new Error("country_mode custom needs a country of 1 to 80 characters.");
+      origin = { mode: "custom", value: text };
+      break;
+    }
+    case "saved":
+      if (!savedCountry) throw new Error(savedRow ? `"${savedRow.name}" has no default country on the saved list. Use country_mode real, custom or hidden.` : "country_mode saved needs brand_mode saved.");
+      origin = { mode: "custom", value: savedCountry };
+      break;
+    default:
+      // Same as the app's dialog: picking a saved name fills in its country; otherwise each line keeps its own country setting.
+      origin = savedCountry ? { mode: "custom", value: savedCountry } : undefined;
+  }
+  return { type: "client_brand_set", line_ids: change.line_ids, patch: origin ? { brand, origin } : { brand } };
+}
+
+/** The active saved client brand names. Empty when the person may not read the list or it is missing. */
+export async function loadSavedClientBrands(client: SupabaseClient): Promise<SavedClientBrand[]> {
+  const { data, error } = await client.from("client_brand_names").select("name,default_country").eq("is_active", true).order("name").limit(200);
+  return error ? [] : ((data ?? []) as SavedClientBrand[]);
+}
+
+async function resolveClientBrands(client: SupabaseClient, changes: QuotationEditChange[]): Promise<QuotationEditChange[]> {
+  if (changes.some((change) => change.type === "client_brand_set")) throw new Error("Use type client_brand.");
+  if (!changes.some((change) => change.type === "client_brand")) return changes;
+  const saved = changes.some((change) => change.type === "client_brand" && change.brand_mode === "saved") ? await loadSavedClientBrands(client) : [];
+  return changes.map((change) => change.type === "client_brand" ? resolveClientBrandChange(change, saved) : change);
 }
 
 async function loadForEdit(client: SupabaseClient, args: EditArgs) {
@@ -227,7 +338,7 @@ async function loadForEdit(client: SupabaseClient, args: EditArgs) {
   if (blocked) throw new Error(blocked);
   if (quotation.workspace_version !== args.version) throw new Error("The quotation was saved after you read it. Call get_quotation_lines again and make a new preview.");
   const [lineResult, sectionResult] = await Promise.all([
-    client.from("quotation_items").select(`id,is_active,${LINE_COLUMNS.join(",")}`).eq("quotation_id", quotation.id).eq("is_active", true).order("sort_order").order("id").range(0, 1999),
+    client.from("quotation_items").select(`id,is_active,origin_snapshot,supplier_name_snapshot,${LINE_COLUMNS.join(",")}`).eq("quotation_id", quotation.id).eq("is_active", true).order("sort_order").order("id").range(0, 1999),
     client.from("quotation_sections").select("id,section_title").eq("quotation_id", quotation.id).eq("is_active", true).limit(500),
   ]);
   if (lineResult.error || sectionResult.error) throw new Error("Could not read the quotation lines.");
@@ -327,12 +438,13 @@ export async function getLineProductImages(client: SupabaseClient, args: { quota
 
 export async function previewQuotationEdit(client: SupabaseClient, args: EditArgs) {
   const { quotation, lines, sections } = await loadForEdit(client, args);
-  args = { ...args, changes: await resolveHistoryItems(client, quotation, await resolveProductImages(client, lines, args.changes)) };
+  args = { ...args, changes: await resolveClientBrands(client, await resolveHistoryItems(client, quotation, await resolveProductImages(client, lines, args.changes))) };
   await checkUploadedImages(client, quotation.id, args.changes);
   const plan = planQuotationEdit(quotation, lines, sections, args.changes);
   return {
     quotation: quotation.quotation_no, version: quotation.workspace_version, preview_id: plan.previewId,
     changes: plan.results, totals_before: plan.totalsBefore, totals_after: plan.totalsAfter,
+    ...(plan.warnings.length ? { warnings: plan.warnings } : {}),
     next_step: "Show this to the person. Before they say yes, ask them to press Save to Software (or close the builder) if this quotation is open in the builder with unsaved changes. Then call apply_quotation_edit with the same changes, version and preview_id, and confirmed true.",
   };
 }
@@ -340,7 +452,7 @@ export async function previewQuotationEdit(client: SupabaseClient, args: EditArg
 export async function applyQuotationEdit(client: SupabaseClient, args: EditArgs & { preview_id: string; confirmed: boolean }) {
   if (args.confirmed !== true) throw new Error("Show the preview, get the person's yes in the chat, then call again with confirmed true.");
   const { quotation, lines, sections } = await loadForEdit(client, args);
-  const changes = await resolveHistoryItems(client, quotation, await resolveProductImages(client, lines, args.changes));
+  const changes = await resolveClientBrands(client, await resolveHistoryItems(client, quotation, await resolveProductImages(client, lines, args.changes)));
   await checkUploadedImages(client, quotation.id, changes);
   const plan = planQuotationEdit(quotation, lines, sections, changes);
   if (plan.previewId !== args.preview_id) throw new Error("These changes are not the ones previewed. Make a new preview and ask again.");
@@ -354,7 +466,9 @@ export async function applyQuotationEdit(client: SupabaseClient, args: EditArgs 
     if (ref.length > 5 && !copied) pictureNotes.push(`${String(fields?.item_name_snapshot ?? "A history item")} was added without its old picture (it could not be copied).`);
     fields!.proposed_image_url_snapshot = copied;
   }
-  const summary = plan.results.map((result) => result.change).join(", ");
+  const counts = new Map<string, number>();
+  for (const result of plan.results) counts.set(result.change, (counts.get(result.change) ?? 0) + 1);
+  const summary = [...counts].map(([change, count]) => count > 1 ? `${change} x${count}` : change).join(", ");
   const { data, error } = await client.rpc("mcp_apply_quotation_edit", {
     p_quotation_id: quotation.id, p_base_version: quotation.workspace_version, p_changes: plan.ops, p_totals: plan.totalsAfter,
     p_summary: `Claude: ${summary}`.slice(0, 500),
