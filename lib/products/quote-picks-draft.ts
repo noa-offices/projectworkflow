@@ -72,7 +72,24 @@ export type QuotePickNewQuote = {
 };
 /** A picks draft that swaps one existing line for a new pick (another variant, size or finish). */
 export type QuotePickReplace = { quotation_id: string; line_id: string; version: string; old_name: string | null; old_qty: number };
-export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[]; skipped?: QuotePickSkipped[]; new_quote?: QuotePickNewQuote; replace?: QuotePickReplace };
+/**
+ * Claude's changes to products already in a quotation, applied from one link: swap a line for another product or choice (qty may
+ * change), add a product into an existing section, or switch a line off. `section` points at the payload section that holds the
+ * one pick for that change. Old lines are switched off, never deleted.
+ */
+export type QuotePickLayoutChange =
+  | { type: "replace"; line_id: string; old_name: string | null; old_qty: number; section: number }
+  | { type: "add"; section_id: string; section: number }
+  | { type: "remove"; line_id: string; old_name: string | null; old_qty: number };
+export type QuotePickLayoutChanges = { quotation_id: string; version: string; list: QuotePickLayoutChange[] };
+export type QuotePicksPayload = { title: string; budget?: string; sections: QuotePickSection[]; skipped?: QuotePickSkipped[]; new_quote?: QuotePickNewQuote; replace?: QuotePickReplace; changes?: QuotePickLayoutChanges };
+
+/** Same-named sections: a picks section whose title is already a section of the quotation (case and spaces ignored). */
+export function duplicateSectionTitles(pickTitles: string[], existingTitles: Array<string | null>): string[] {
+  const key = (title: string) => title.trim().replace(/\s+/g, " ").toLowerCase();
+  const existing = new Set(existingTitles.filter((title): title is string => Boolean(title?.trim())).map(key));
+  return [...new Set(pickTitles.filter((title) => existing.has(key(title))).map((title) => title.trim()))];
+}
 
 /** One finish as the app's add action reads it: the same fields the Product Library sends for a recommended finish. */
 export type FinishFormRow = {

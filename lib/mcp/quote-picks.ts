@@ -4,7 +4,7 @@ import { priceRecipe, type GalleryPriceComponent, type GalleryPriceLink, type Ga
 import { brandPriceTargets } from "../products/supplier-price-targets";
 import type { ProductPriceInput } from "../products/supplier-price-contracts";
 import { searchTerm } from "./format";
-import { CUSTOM_KEY, groupOfRow, MAX_PICK_CUSTOM, MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickCustom, type QuotePickDiscount, type QuotePickHistory, type QuotePickItem, type QuotePickNewQuote, type QuotePickReplace, type QuotePickSection, type QuotePickSkipped, type QuotePicksPayload } from "../products/quote-picks-draft";
+import { CUSTOM_KEY, duplicateSectionTitles, groupOfRow, MAX_PICK_CUSTOM, MAX_PICK_ITEMS, MAX_PICK_SECTIONS, type QuotePickCustom, type QuotePickDiscount, type QuotePickHistory, type QuotePickItem, type QuotePickLayoutChanges, type QuotePickNewQuote, type QuotePickReplace, type QuotePickSection, type QuotePickSkipped, type QuotePicksPayload } from "../products/quote-picks-draft";
 import { allowedMaterials, gradeMismatch, priceColumnsOf, productFinishLinks, type FinishLink } from "./finishes";
 import { clientNameMatches } from "./clients";
 import { materialDisplayCategory } from "../products/material-classification";
@@ -339,12 +339,12 @@ async function checkNewQuote(client: SupabaseClient, input: NewQuoteInput): Prom
 }
 
 /** Saves the picks the person agreed to as ONE draft. Every item is priced again first; one that cannot be priced is listed as "add by hand" and the rest are saved. */
-export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; quotation_no?: string; new_quote?: NewQuoteInput; sections: SectionInput[]; draft_id?: string; replace?: QuotePickReplace }) {
+export async function saveQuotePicksDraft(client: SupabaseClient, args: { title: string; budget?: string; quotation_no?: string; new_quote?: NewQuoteInput; sections: SectionInput[]; draft_id?: string; replace?: QuotePickReplace; changes?: QuotePickLayoutChanges; new_sections_ok?: boolean }) {
   const items = args.sections.flatMap((section) => section.items ?? []);
   const customCount = args.sections.reduce((sum, section) => sum + (section.custom?.length ?? 0), 0);
   const historyCount = args.sections.reduce((sum, section) => sum + (section.history?.length ?? 0), 0);
   if (!items.length && !customCount && !historyCount) return { saved: false as const, reason: "Add at least one product, manual item or client history item." };
-  if (args.replace && (customCount || historyCount)) return { saved: false as const, reason: "A line replacement takes one library product only." };
+  if ((args.replace || args.changes) && (customCount || historyCount)) return { saved: false as const, reason: "A line replacement takes library products only." };
   if (customCount + historyCount > MAX_PICK_CUSTOM) return { saved: false as const, reason: `At most ${MAX_PICK_CUSTOM} manual and history items in one draft.` };
   if (args.quotation_no?.trim() && args.new_quote) return { saved: false as const, reason: "Give either quotation_no (an existing draft quotation) or new_quote, not both." };
   let newQuote: QuotePickNewQuote | undefined;
@@ -355,9 +355,9 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
   }
   if (args.sections.length > MAX_PICK_SECTIONS || items.length > MAX_PICK_ITEMS) return { saved: false as const, reason: `At most ${MAX_PICK_SECTIONS} sections and ${MAX_PICK_ITEMS} products in one draft.` };
   let quotation: { id: string; quotation_no: string; title: string | null; client_id?: string | null; currency?: string | null } | null = null;
-  if (args.replace) {
-    // A line replacement: the caller (saveLineReplacement) already checked the quotation can be edited and the line exists.
-    const { data } = await client.from("quotations").select("id,quotation_no,title").eq("id", args.replace.quotation_id).maybeSingle();
+  if (args.replace || args.changes) {
+    // A line replacement or layout change: the caller (saveLineReplacement / saveLayoutChanges) already checked the quotation can be edited and the lines exist.
+    const { data } = await client.from("quotations").select("id,quotation_no,title").eq("id", (args.replace ?? args.changes)!.quotation_id).maybeSingle();
     if (!data) return { saved: false as const, reason: "No matching quotation is visible to you." };
     quotation = data as { id: string; quotation_no: string; title: string | null };
   } else if (args.quotation_no?.trim()) {
@@ -366,6 +366,16 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
     if (rows.length !== 1) return { saved: false as const, reason: `No single active quotation numbered ${args.quotation_no.trim()} is visible to you. Ask the person for the exact number, or save without quotation_no.` };
     if (rows[0].status !== "draft") return { saved: false as const, reason: `${rows[0].quotation_no} is not a draft any more, so picks cannot be added to it. Ask for a draft quotation.` };
     quotation = rows[0];
+    if (!args.new_sections_ok) {
+      // Picks always add new sections. A room that is already in the quotation usually means the person wants its products changed.
+      const { data: existing } = await client.from("quotation_sections").select("section_title").eq("quotation_id", rows[0].id).eq("is_active", true).limit(500);
+      const same = duplicateSectionTitles(args.sections.map((section) => section.title), ((existing ?? []) as Array<{ section_title: string | null }>).map((row) => row.section_title));
+      if (same.length) return {
+        saved: false as const,
+        reason: `${rows[0].quotation_no} already has ${same.length === 1 ? "a section" : "sections"} named ${same.join(", ")}. Picks would add a second one at the end and leave the old products in place. To change, swap, add or remove products in the rooms already there (the same layout), use get_quotation_lines and save_layout_changes. Only if the person wants extra new sections with these names, save again with new_sections_ok true.`,
+        existing_sections: same,
+      };
+    }
   }
   const problems: string[] = [];
   const customCheck = checkCustomItems(args.sections, (quotation?.currency || "AED").toUpperCase());
@@ -411,7 +421,8 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
   }
   if (problems.length) return { saved: false as const, reason: "Fix these and save again. Nothing was saved.", problems: problems.slice(0, 50) };
   if (!sections.some((section) => section.items.length || section.custom?.length || section.history?.length)) return { saved: false as const, reason: "None of the products could be priced, so nothing was saved. Check the choice ids with price_quote_item.", skipped };
-  const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections, ...(skipped.length ? { skipped } : {}), ...(newQuote ? { new_quote: newQuote } : {}), ...(args.replace ? { replace: args.replace } : {}) };
+  if (args.changes && skipped.length) return { saved: false as const, reason: "Some products could not be priced, so nothing was saved. Check their choice ids with price_quote_item.", skipped };
+  const payload: QuotePicksPayload = { title: args.title.slice(0, 200), ...(args.budget ? { budget: args.budget.slice(0, 40) } : {}), sections, ...(skipped.length ? { skipped } : {}), ...(newQuote ? { new_quote: newQuote } : {}), ...(args.replace ? { replace: args.replace } : {}), ...(args.changes ? { changes: args.changes } : {}) };
   const totalAed = sections.flatMap((section) => section.items).reduce((sum, item) => sum + (item.unit_price_aed ?? 0) * item.qty, 0)
     + sections.flatMap((section) => section.custom ?? []).reduce((sum, item) => sum + (item.currency === "AED" ? item.unit_price * item.qty : 0), 0)
     + sections.flatMap((section) => section.history ?? []).reduce((sum, item) => sum + (item.currency === "AED" ? (item.unit_price ?? 0) * (item.qty ?? 1) : 0), 0);
@@ -430,6 +441,7 @@ export async function saveQuotePicksDraft(client: SupabaseClient, args: { title:
     ...(customCount ? { manual_items: customKeys, manual_items_note: "To add a picture to a manual item, call get_draft_image_upload_links (or attach_draft_image) with this draft_id and row_id = the item's key, before the person opens the link. Manual items are added as ordinary rows with the price the person gave." } : {}),
     ...(historyCount ? { history_items: historyCount } : {}),
     approx_total_aed: Math.round(totalAed),
+    priced_sections: sections.map((section) => section.items.map((item) => ({ name: item.name, qty: item.qty, unit_price_aed: item.unit_price_aed ?? null }))),
     ...(skipped.length ? { add_by_hand: skipped.map((item) => `${item.section} – ${item.name} × ${item.qty}`), add_by_hand_note: "These could not be priced, so they are listed on the picks page to add by hand; they are not in approx_total_aed. Tell the person." } : {}),
     open_link: quotePicksLink(data, quotation?.id),
     ...(quotation ? { quotation: `${quotation.quotation_no}${quotation.title ? ` · ${quotation.title}` : ""}` } : {}),
