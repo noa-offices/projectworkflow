@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/server";
+import { getProductPhotos, isMcpContentResult, MAX_PHOTO_PRODUCTS, MAX_PHOTOS_PER_PRODUCT } from "./product-photos";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { canManageProductLibrary, canUseQuotations, canViewClientPayments } from "../auth";
@@ -341,8 +342,19 @@ const TOOLS: Tool[] = [
     run: getClientHistory,
   },
   {
+    name: "get_product_photos",
+    description: "Shows catalogue photos of library products as pictures you can see: up to 4 products (template_ids from find_quote_products or search_product_templates), up to 3 photos each per call (main photo first). A product can have up to 21 photos (often other models or kinds): each product reports total_photos and next_skip, so when none of the shown photos match, call again with skip to see the next ones. Use it before picking when the person gave a layout, render or reference picture, or asked for a look (curved sofa, shell chair, sled base): compare the shapes and say which product matches and why. Never sign in to the ERP in a browser to see photos. Read only.",
+    input: z.object({
+      template_ids: z.array(id).min(1).max(MAX_PHOTO_PRODUCTS).describe("One to four product template ids."),
+      photos_per_product: z.number().int().min(1).max(MAX_PHOTOS_PER_PRODUCT).optional().describe("Photos per product, 1-3 (default 3)."),
+      skip: z.number().int().min(0).max(20).optional().describe("Photos to skip per product, for the next page: use next_skip from the last call (default 0)."),
+    }),
+    allowed: (role) => canUseQuotations(role) || canManageProductLibrary(role),
+    run: getProductPhotos,
+  },
+  {
     name: "get_line_product_images",
-    description: "Lists the images of the library product a quotation line comes from (default and 1-20), with the line's current image. Use before a product_image change in preview_quotation_edit. Read only.",
+    description: "Lists the images of the library product a quotation line comes from (default and 1-20) with the line's current image, and shows the first 6 as pictures. Use before a product_image change in preview_quotation_edit. Read only.",
     input: z.object({ quotation_id: id, line_id: id }),
     allowed: canUseQuotations,
     run: getLineProductImages,
@@ -392,7 +404,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "find_quote_products",
-    description: "Use when building a quotation, after get_quotation_guide: lists the active products of a sub category (or category, brand or search) with a from-price in AED and a price band (entry, mid, premium by thirds of THIS list), cheapest first, 40 at a time. Follow the guide's room starter set (for example workstations with screens and one pedestal per seat). Use the band for the budget level the person asked for, then open candidates with get_product_template and price the exact model, grade and accessories with price_quote_item. Read only.",
+    description: "Use when building a quotation, after get_quotation_guide: lists the active products of a sub category (or category, brand or search) with a from-price in AED and a price band (entry, mid, premium by thirds of THIS list), cheapest first, 40 at a time. Follow the guide's room starter set (for example workstations with screens and one pedestal per seat). Use the band for the budget level the person asked for. When the person gave a layout or reference picture, look at the top candidates with get_product_photos and keep the ones whose shape matches. Then open candidates with get_product_template and price the exact model, grade and accessories with price_quote_item. Read only.",
     input: z.object({ sub_category_id: id.optional(), category_id: id.optional(), brand_id: id.optional(), search: z.string().max(100).optional(), offset }),
     allowed: canManageProductLibrary,
     run: findQuoteProducts,
@@ -548,6 +560,7 @@ export function buildMcpServer(client: SupabaseClient, user: McpUser): McpServer
         try {
           const value = await tool.run(client, args as never, user);
           ok = true;
+          if (isMcpContentResult(value)) return { content: value.mcpContent };
           return { content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 1) }] };
         } catch (error) {
           return { content: [{ type: "text" as const, text: error instanceof Error ? error.message : "The tool failed." }], isError: true };

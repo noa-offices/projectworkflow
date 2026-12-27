@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { lineImageThumbnails } from "./product-photos";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saveQuotePicksDraft, type PickInput } from "./quote-picks";
 import { quotationLinePricing, quotationMoneyValue, readPricingRule, wholeAedTotals, type PricingRule } from "../quotation-pricing";
@@ -318,7 +319,9 @@ export async function getLineProductImages(client: SupabaseClient, args: { quota
     ...(row.default_image_url ? [{ image: "default" as const, url: row.default_image_url }] : []),
     ...Array.from({ length: 20 }, (_, index) => ({ image: index + 1, url: row[`proposed_image_url_${index + 1}`] })).filter((item) => item.url),
   ];
-  return { product: row.template_name ?? null, current_image: line.proposed_image_url_snapshot, images, note: "Look at the images, describe them to the person, then use preview_quotation_edit with type product_image and the image number." };
+  const summary = { product: row.template_name ?? null, current_image: line.proposed_image_url_snapshot, images, note: "The first images follow as pictures with their numbers. Look at them, describe them to the person, then use preview_quotation_edit with type product_image and the image number." };
+  const thumbs = await lineImageThumbnails(client, row.template_name ?? null, images);
+  return { mcpContent: [{ type: "text" as const, text: JSON.stringify(summary, null, 1) }, ...thumbs] };
 }
 
 export async function previewQuotationEdit(client: SupabaseClient, args: EditArgs) {
