@@ -140,12 +140,41 @@ function reviewedAccessoryConfiguration(group: ProductTemplateDraft["optionGroup
   })) };
 }
 
+/** Kinds of target ("price_matrix" / "base_model") that other groups' rules point at inside each price matrix. */
+function matrixTargetKinds(draft: ProductTemplateDraft) {
+  const kinds = new Map<string, Set<string>>();
+  const add = (target: { kind?: string; group_id?: string } | null | undefined) => {
+    if (!target?.group_id || (target.kind !== "price_matrix" && target.kind !== "base_model")) return;
+    const set = kinds.get(target.group_id) ?? new Set<string>(); set.add(target.kind); kinds.set(target.group_id, set);
+  };
+  draft.optionGroups.forEach((group) => {
+    (group.conditionalConfiguration?.applicability ?? []).forEach((rule) => add(rule.target ? rule.target as { kind?: string; group_id?: string } : { kind: "base_model", group_id: rule.base_model_group_id }));
+    group.items.forEach((item) => (item.compatibleTargets ?? []).forEach((target) => add(target as { kind?: string; group_id?: string })));
+  });
+  return kinds;
+}
+
+/**
+ * Default destination of a price matrix, from its data shape only:
+ *   - rows that other groups' rules point at as Category / Matrix (or Base / Model) rows keep that destination;
+ *   - otherwise the classifier's recommendation, but only when the matrix supports it (several columns = Category / Matrix).
+ * Never depends on the extraction focus.
+ */
+function defaultMatrixDestination(matrix: ProductTemplateDraft["pricing"]["priceMatrices"][number], supported: SmartReviewDestination[], targetKinds: Set<string> | undefined): SmartReviewDestination {
+  if (targetKinds?.has("price_matrix")) return "category_matrix";
+  if (targetKinds?.has("base_model") && supported.includes("base_model")) return "base_model";
+  const recommendation = classifyDraftPriceMatrix(matrix);
+  const recommended: SmartReviewDestination = recommendation.kind === "base_model" ? "base_model" : recommendation.kind === "companion" ? "accessory" : "category_matrix";
+  return supported.includes(recommended) ? recommended : "category_matrix";
+}
+
 export function createSmartSetupReviewRouting(draft: ProductTemplateDraft): SmartSetupReviewRoutingPlan {
+  const targetKinds = matrixTargetKinds(draft);
   const matrixRoutes: SmartReviewRoute[] = draft.pricing.priceMatrices.map((matrix) => {
-    const recommendation = classifyDraftPriceMatrix(matrix);
-    const recommendedDestination = recommendation.kind === "base_model" ? "base_model" : recommendation.kind === "companion" ? "accessory" : "category_matrix";
     const oneColumn = matrix.columns.length === 1;
-    return { key: `matrix:${matrix.id}`, sourceId: matrix.id, sourceKind: "matrix", sourceName: matrix.label ?? matrix.id, groupName: matrix.label ?? matrix.id, rowCount: matrix.rows.length, columnCount: matrix.columns.length, recommendedDestination, destination: recommendedDestination, supportedDestinations: [...(oneColumn ? ["base_model", "category_matrix", "accessory"] as SmartReviewDestination[] : ["category_matrix"] as SmartReviewDestination[]), "skip"], ...(recommendedDestination === "accessory" ? { accessory: accessoryDefaults(matrix.label ?? matrix.id) } : {}) };
+    const supportedDestinations: SmartReviewDestination[] = [...(oneColumn ? ["base_model", "category_matrix", "accessory"] as SmartReviewDestination[] : ["category_matrix"] as SmartReviewDestination[]), "skip"];
+    const recommendedDestination = defaultMatrixDestination(matrix, supportedDestinations, targetKinds.get(matrix.id));
+    return { key: `matrix:${matrix.id}`, sourceId: matrix.id, sourceKind: "matrix", sourceName: matrix.label ?? matrix.id, groupName: matrix.label ?? matrix.id, rowCount: matrix.rows.length, columnCount: matrix.columns.length, recommendedDestination, destination: recommendedDestination, supportedDestinations, ...(recommendedDestination === "accessory" ? { accessory: accessoryDefaults(matrix.label ?? matrix.id) } : {}) };
   });
   const optionRoutes: SmartReviewRoute[] = draft.optionGroups.map((group) => ({ key: `option:${group.id}`, sourceId: group.id, sourceKind: "option", sourceName: group.label ?? group.id, groupName: group.label ?? group.id, rowCount: group.items.length, columnCount: null, recommendedDestination: "accessory", destination: "accessory", supportedDestinations: ["accessory", "skip"], accessory: reviewedAccessoryConfiguration(group) ?? accessoryDefaults(group.label ?? group.id, group.selection) }));
   const ungroupedBaseModelRows = draftUngroupedBaseModelRows(draft.pricing);

@@ -47,7 +47,6 @@ import {
   addReviewedModularItem,
   moveReviewedModularItem,
   removeReviewedModularItem,
-  ACCESSORY_REVIEW_REQUIRED_MESSAGE,
   addReviewedOptionLine,
   addReviewedOptionGroup,
   syncReviewedOptionItemLists,
@@ -105,16 +104,17 @@ import {
 import { ConnectedOptionsAuthoring, ConnectedOptionQuantityNotice } from "./connected-options-authoring";
 import { modelApplicabilityRules, optionApplicabilityText } from "@/lib/products/smart-product-connected-options";
 import { SMART_OPTION_RELATIONSHIP_LABELS, SMART_OPTION_SECTION_LABELS, describeOptionItemRelationships, optionGroupRelationshipType, optionItemRelationshipType, optionItemRolePatch, orderSmartOptionRoutes, rebuildApplicableModelRules } from "@/lib/products/smart-product-option-relationships";
-import { describeSmartSetupApplyError, previewSmartSetupApply, runGuardedSmartSetupApply, type SmartSetupApplyProblem } from "@/lib/products/smart-setup-apply-preview";
+import { runGuardedSmartSetupApply, type SmartSetupApplyProblem } from "@/lib/products/smart-setup-apply-preview";
 import { SmartSetupErrorBoundary } from "@/components/products/smart-setup-error-boundary";
-import { revealSmartSetupGroup, smartRouteElementId, smartSetupBlockingIssues } from "@/lib/products/smart-product-review-issues";
+import { revealSmartSetupGroup, smartRouteElementId } from "@/lib/products/smart-product-review-issues";
 import { editSourceCropTargets, sourceCropTargets } from "@/lib/products/source-qa-crop";
 import type { SourceImageHint } from "@/lib/products/source-image-hints";
 import { matrixImageScope, modularImageScope, optionImageScope, UNGROUPED_BASE_MODEL_IMAGE_SCOPE, WORKSTATION_IMAGE_SCOPE } from "@/lib/products/review-paste-rows";
 import { canonicalSubgroupsForSmartSetupApply, disposeStagedReviewedRowImages, pendingRowImagesForSmartSetupApply, pendingSubgroupImagesForSmartSetupApply, reviewedRowImageKey, reviewedSubgroupImageKey, updateStagedReviewedRowImage, type PendingProductTemplateRowImage, type PendingProductTemplateSubgroupImage, type SmartAppliedPricingSubgroups, type SmartReviewedPricingSubgroups, type StagedReviewedRowImage } from "@/lib/products/smart-product-row-images";
 import { smartSubgroupRowLabel } from "@/lib/products/smart-subgroup-row-display";
 import { assignVisualSubgroupRows, visualSubgroupRowSections } from "@/lib/products/smart-product-subgroup-presentation";
-import { assignNewRowsToNativeFamilies, inferBaseModelVisualSubgroups, inferNativeMainProductFamilies } from "@/lib/products/smart-product-base-model-auto-subgroups";
+import { assignNewRowsToNativeFamilies } from "@/lib/products/smart-product-base-model-auto-subgroups";
+import { initialSmartSetupReviewSubgroups, smartSetupApplyBlockingIssues } from "@/lib/products/smart-setup-apply-gate";
 import { optionItemReviewFingerprint, smartRouteConversionDestination } from "@/lib/products/smart-product-route-conversion";
 import { reviewDestinationExpanded, setReviewDestinationExpanded } from "@/lib/products/smart-product-review-section-state";
 import { applySmartAdditionalJson, compatible, smartAdditionalDuplicateRows, smartAdditionalJsonGroups, smartAdditionalRulesReport, type SmartAdditionalGroupDecision } from "@/lib/products/smart-product-additional-json";
@@ -1159,13 +1159,7 @@ function SmartProductJsonImportInner({ selectedBrandId = "", brands = [], savedB
     // subgroup metadata exists yet at this point), and only when at least one family label repeats.
     // The user can still freely edit/remove/reassign afterward via the existing manual controls.
     if (nextDraft) {
-      const baseModelRows = draftUngroupedBaseModelRows(nextDraft.pricing);
-      setReviewedSubgroups({
-        "base_model:rows": mode === "edit_existing"
-          ? inferBaseModelVisualSubgroups(baseModelRows)
-          : inferBaseModelVisualSubgroups(baseModelRows, undefined, { includeSingleRowFamilies: true }),
-        ...Object.fromEntries(draftBaseModelGroupIds(nextDraft.pricing).map((groupId) => [baseModelGroupRouteKey(groupId), inferNativeMainProductFamilies(draftBaseModelGroupRows(nextDraft.pricing, groupId))])),
-      });
+      setReviewedSubgroups(initialSmartSetupReviewSubgroups(nextDraft, mode));
     } else {
       setReviewedSubgroups({});
     }
@@ -1212,18 +1206,8 @@ function SmartProductJsonImportInner({ selectedBrandId = "", brands = [], savedB
   const currencyState = reviewedDraft ? deriveSmartProductReviewCurrencyState(reviewedDraft) : null;
   const currencyValue = currencyState?.kind === "mixed" ? "mixed" : currencyState?.hasUnresolvedPricedRows ? "" : currencyState?.currency ?? "";
   const accessoryReviewBlocked = reviewedDraft ? hasUnresolvedAccessoryReview(reviewedDraft) : false;
-  const structuralSupportCompatibilityMessages = reviewedDraft && routingPlan
-    ? structuralSupportUnresolvedCompatibility(reviewedDraft, routingPlan.routes, reviewedSubgroups).map((entry) => `${routingPlan.routes.find((route) => route.key === `option:${entry.groupId}`)?.sourceName ?? "Structural Support"} has an unresolved Compatible Main Products target on "${entry.itemLabel}".`)
-    : [];
-  // Dry run of Apply: the same mapping, so a failure shows as a blocking issue before the click. Only checked once routing itself is valid.
-  const applyPreview = useMemo(() => {
-    if (!reviewedDraft || !routingPlan || !routingValidation.valid) return null;
-    try { return previewSmartSetupApply(reviewedProductTemplateDraftForApply(reviewedDraft), routingPlan, canonicalSubgroupsForSmartSetupApply(reviewedDraft, routingPlan, reviewedSubgroups)); }
-    catch (error) { return describeSmartSetupApplyError(error); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reviewedDraft, routingPlan, reviewedSubgroups]);
-  const applyPreviewMessages = applyPreview ? [applyPreview.message === applyPreview.details ? applyPreview.message : `${applyPreview.message} Details: ${applyPreview.details}`] : [];
-  const blockingIssues = routingPlan ? smartSetupBlockingIssues({ routes: routingPlan.routes, routingErrors: [...routingValidation.errors, ...structuralSupportCompatibilityMessages, ...applyPreviewMessages], currencyBlocked: currencyState?.hasUnresolvedPricedRows === true, accessoryReviewMessage: accessoryReviewBlocked ? ACCESSORY_REVIEW_REQUIRED_MESSAGE : null }) : [];
+  // Same list Claude's draft check uses (lib/products/smart-setup-apply-gate.ts): routing, structural support, the Apply dry run, currency and accessory review.
+  const blockingIssues = useMemo(() => reviewedDraft && routingPlan ? smartSetupApplyBlockingIssues(reviewedDraft, routingPlan, reviewedSubgroups) : [], [reviewedDraft, routingPlan, reviewedSubgroups]);
   const addMoreTargetRoute = addMoreTarget ? routingPlan?.routes.find((route) => route.key === addMoreTarget.targetRouteKey) : undefined;
   const addMoreTargetSubgroup = addMoreTarget?.targetSubgroupId ? (reviewedSubgroups[addMoreTarget.targetRouteKey] ?? []).find((subgroup) => subgroup.id === addMoreTarget.targetSubgroupId) : undefined;
   const addMoreTargetLabel = addMoreTargetRoute ? (addMoreTargetSubgroup ? `${addMoreTargetRoute.groupName} - ${addMoreTargetSubgroup.subgroup_name}` : addMoreTargetRoute.groupName) : undefined;

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { validateCommercialDraft } from "../products/product-template-commercial-validation";
 import { parseSmartProductJsonImport } from "../products/smart-product-json-import";
-import { previewSmartSetupApply } from "../products/smart-setup-apply-preview";
+import { smartSetupDraftApplyCheck } from "../products/smart-setup-apply-gate";
 import { MAX_ROWS, trim, unwrap } from "./format";
 
 type Note = { where: string; message: string };
@@ -24,8 +24,8 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
 
   const draft = "validation" in parsed && parsed.kind === "valid" ? parsed.validation.draft : null;
   if (draft) {
-    const problem = previewSmartSetupApply(draft);
-    if (problem) blocking.push(note("apply", `${problem.message} ${problem.details}`));
+    // The same checks that disable Apply on the Smart Setup screen, with the default destinations it opens with.
+    for (const issue of smartSetupDraftApplyCheck(draft).issues) blocking.push(note("apply", issue.text));
     for (const finding of validateCommercialDraft(draft)) {
       const { kind, groupId, rowId, columnId, itemId, field } = finding.location;
       warnings.push(note([kind, groupId, rowId, columnId, itemId, field].filter(Boolean).join(" / "), `${finding.title}: ${finding.message}`));
