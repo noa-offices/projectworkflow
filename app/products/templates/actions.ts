@@ -41,6 +41,7 @@ import { createClient } from "@/lib/supabase/server";
 import { saveTemplateMaterialGroupLink, type TemplateMaterialGroupLinkInput, type TemplateMaterialGroupLinkResult } from "@/lib/products/template-material-group-link";
 import { normalizeMaterialGroupVisibilityTargets } from "@/lib/products/material-group-visibility";
 import { PRODUCT_SOURCE_BUCKET, temporaryProductSourcePath } from "@/lib/products/temporary-product-source";
+import { removeMcpDraftPagePictures } from "@/lib/products/mcp-draft-page-cleanup";
 
 const allowedOptionTypes = new Set([
   "material_finish",
@@ -1359,7 +1360,7 @@ function componentPayload(formData: FormData, userId?: string) {
 }
 
 /** The new template came from a Claude connector draft: record that it was applied. Never blocks the save. */
-async function markMcpDraftApplied(supabase: Awaited<ReturnType<typeof createClient>>, formData: FormData, templateId: string) {
+async function markMcpDraftApplied(supabase: Awaited<ReturnType<typeof createClient>>, formData: FormData, templateId: string, userId?: string) {
   const draftId = textValue(formData, "mcp_draft_id");
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(draftId)) return;
   const { error } = await supabase
@@ -1368,6 +1369,8 @@ async function markMcpDraftApplied(supabase: Awaited<ReturnType<typeof createCli
     .eq("id", draftId)
     .eq("status", "pending");
   if (error) console.error("[mcp] could not mark draft applied", { draftId, code: error.code });
+  // The price list page pictures were only crop sources; the template keeps the cropped photos.
+  else if (userId) await removeMcpDraftPagePictures(supabase, userId, draftId);
 }
 
 export async function createProductTemplate(formData: FormData) {
@@ -1445,7 +1448,7 @@ export async function createProductTemplate(formData: FormData) {
   });
 
   const sourceCleanupWarning = await cleanupTemporarySourceAfterSave(supabase, formData);
-  await markMcpDraftApplied(supabase, formData, template.id);
+  await markMcpDraftApplied(supabase, formData, template.id, user.id);
 
   revalidatePath("/products/templates");
   // Merge onto the validated return_to origin (Management vs Library, and its manage/panelBrand/etc.
@@ -1610,7 +1613,7 @@ async function saveProductTemplateUpdate(formData: FormData, userId: string, dis
   });
 
   const sourceCleanupWarning = await cleanupTemporarySourceAfterSave(supabase, formData);
-  await markMcpDraftApplied(supabase, formData, id);
+  await markMcpDraftApplied(supabase, formData, id, userId);
 
   revalidatePath("/products/templates");
   return {
