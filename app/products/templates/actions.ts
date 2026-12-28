@@ -1,6 +1,6 @@
 "use server";
 
-import { validateSubSelection } from "@/lib/products/template-sub-categories";
+import { MAIN_CATEGORY_REQUIRED_MESSAGE, validateSubSelection } from "@/lib/products/template-sub-categories";
 import { categoryImageItemsToSave, splitItemsByImage } from "@/lib/products/template-category-images";
 import { PROPOSED_IMAGE_SLOTS, type HeroTemplate } from "@/lib/products/category-hero";
 import { revalidatePath } from "next/cache";
@@ -746,6 +746,21 @@ function boolValueFromNames(formData: FormData, names: string[]) {
   return names.some((name) => formData.get(name) === "on");
 }
 
+/**
+ * New templates must carry a Main Category. An empty one is filled from the primary sub category's
+ * parent (same brand); without either the save is refused with a plain message.
+ */
+async function requireMainCategoryForNewTemplate<T extends { brand_id: string; main_category_id: string | null; sub_category_id: string | null }>(payload: T): Promise<{ ok: true; payload: T } | { ok: false; message: string }> {
+  if (payload.main_category_id) return { ok: true, payload };
+  if (payload.sub_category_id) {
+    const supabase = await createClient();
+    const { data } = await supabase.from("product_categories").select("parent_id,brand_id").eq("id", payload.sub_category_id).maybeSingle<{ parent_id: string | null; brand_id: string }>();
+    const parent = data && data.brand_id === payload.brand_id ? data.parent_id : null;
+    if (parent) return { ok: true, payload: { ...payload, main_category_id: parent } };
+  }
+  return { ok: false, message: MAIN_CATEGORY_REQUIRED_MESSAGE };
+}
+
 async function validateProductTemplateCategories({
   brandId,
   mainCategoryId,
@@ -1371,6 +1386,9 @@ export async function createProductTemplate(formData: FormData) {
   if (!initialPayload.brand_id || !initialPayload.template_name) {
     return { ok: false, message: "Brand and item name/template name are required." };
   }
+  const withMainCategory = await requireMainCategoryForNewTemplate(initialPayload);
+  if (!withMainCategory.ok) return { ok: false, message: withMainCategory.message };
+  initialPayload = withMainCategory.payload;
 
   try {
     await validateProductTemplateCategories({
@@ -1751,12 +1769,15 @@ export async function updateProductTemplateForQuotationModal(formData: FormData)
 export async function createProductTemplateForQuotationModal(formData: FormData): Promise<ProductTemplateModalActionResult> {
   try {
     const { user, displayName } = await requireProductLibraryManager();
-    const initialPayload = createTemplatePayload(formData, user.id);
+    let initialPayload = createTemplatePayload(formData, user.id);
     const templateId = textValue(formData, "id");
 
     if (!initialPayload.brand_id || !initialPayload.template_name) {
       return { ok: false, message: "Brand and item name/template name are required." };
     }
+    const withMainCategory = await requireMainCategoryForNewTemplate(initialPayload);
+    if (!withMainCategory.ok) return { ok: false, message: withMainCategory.message };
+    initialPayload = withMainCategory.payload;
 
     await validateProductTemplateCategories({
       brandId: initialPayload.brand_id,
