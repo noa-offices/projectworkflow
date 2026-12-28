@@ -13,6 +13,7 @@ import { applyBrandPriceCheck, canApplyWithClaude, listClaudeChanges, previewBra
 import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
+import { checkTemplateUpdateJson, getTemplateUpdateKit, saveTemplateUpdateDraft } from "./template-update";
 import { getProjectPaymentStatus, getQuotationLines, getQuotationSummary, searchQuotations } from "./quotations";
 import { applyQuotationEdit, attachQuoteImage, getLineProductImages, getQuoteImageUploadLink, MAX_LAYOUT_CHANGES, previewQuotationEdit, saveLayoutChanges, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
 import { getClientHistory } from "./client-history";
@@ -187,6 +188,28 @@ const TOOLS: Tool[] = [
     run: savePriceUpdateDraft,
   },
   {
+    name: "get_template_update_kit",
+    description: "Use when the person wants to change a product that is already in the app (its texts, specification, dimensions, prices, or add rows or accessory items). Returns the saved product as Smart Setup JSON (current_template_json). Change only what they asked, keep every id, code and label you are not changing, then run check_template_update_json. For a price-only update from a new price list, use get_price_update_kit instead.",
+    input: z.object({ template_id: id }),
+    allowed: canManageProductLibrary,
+    run: getTemplateUpdateKit,
+  },
+  {
+    name: "check_template_update_json",
+    description: "Use to compare your changed product JSON against the saved product, as the app's Selected Sections review does. Returns ok or blocked, each changed field with current and new value (25 at a time, use offset), new items, and saved rows the JSON leaves out (they are never deleted). Saves nothing. Show the person the changes in the chat before saving a draft.",
+    input: z.object({ template_id: id, json: z.string(), offset }),
+    allowed: canManageProductLibrary,
+    run: checkTemplateUpdateJson,
+  },
+  {
+    name: "save_template_update_draft",
+    description: "Use only after the person has seen the changes from check_template_update_json and wants them in the app. Runs the check again and, only if it passes, saves a draft owned by the signed-in person. Returns open_link: it opens that product's Selected Sections review with current and new values; they tick what to apply and press Save. Nothing changes until they save, and nothing is deleted. Give draft_id to replace one of your pending template update drafts.",
+    input: z.object({ template_id: id, json: z.string(), title: z.string().max(200).optional(), draft_id: id.optional() }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: saveTemplateUpdateDraft,
+  },
+  {
     name: "list_price_list_files",
     description: "Use to see which supplier price lists were uploaded as PDF Extractor JSON (per brand, with title, list date and item count). Prefer these prices over reading them yourself from a PDF; the person gives you the PDF in the chat for photos and to check the JSON.",
     input: z.object({ brand_id: id.optional(), offset }),
@@ -271,7 +294,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_product_draft",
-    description: "Use to read back one of your drafts, including its JSON, any image hints and which rows already have uploaded images, for example to fix it and save it again with draft_id (save_product_draft or save_price_update_draft, by its kind).",
+    description: "Use to read back one of your drafts, including its JSON, any image hints and which rows already have uploaded images, for example to fix it and save it again with draft_id (save_product_draft, save_price_update_draft or save_template_update_draft, by its kind).",
     input: z.object({ draft_id: id }),
     allowed: canManageProductLibrary,
     run: (client, args, user) => getProductDraft(client, args, user.id),
