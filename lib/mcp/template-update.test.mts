@@ -197,7 +197,9 @@ test("Claude's photo for a row with a saved picture is unticked until the person
 test("a changes draft opens Edit in Smart Setup with the Changes from Claude list, not Selected Sections", async () => {
   const { readFileSync } = await import("node:fs");
   const form = readFileSync("components/products/product-template-form.tsx", "utf8");
-  assert.match(form, /claudeChanges=\{mcpDraft\?\.changes \? \{ title: mcpDraft\.title, patches: mcpDraft\.changes, images: mcpDraft\.images \?\? \[\], productPhotos: mcpDraft\.productPhotos \?\? \[\], productContext: claudeProductContext, onApplyProduct: applyClaudeProductPlan \} : undefined\}/);
+  assert.match(form, /claudeChanges=\{mcpDraft\?\.changes \? \{ title: mcpDraft\.title, patches: mcpDraft\.changes, images: mcpDraft\.images \?\? \[\], productPhotos: mcpDraft\.productPhotos \?\? \[\], productContext: claudeProductContext, onApplyProduct: applyClaudeProductPlan, onUsed: \(\) => setClaudeChangesUsed\(true\) \} : undefined\}/);
+  // A save before Use ticked leaves the changes draft open (no mcp_draft_id on the form).
+  assert.match(form, /mcpDraft && \(!mcpDraft\.changes \|\| claudeChangesUsed\) \? <input type="hidden" name="mcp_draft_id"/);
   assert.match(form, /replaceSubRequest=\{replaceSubRequest\}/);
   assert.match(form, /claudePhotoRequest=\{claudePhotoRequest\}/);
   const page = readFileSync("app/products/templates/page.tsx", "utf8");
