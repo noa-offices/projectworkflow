@@ -287,6 +287,8 @@ export type ProductTemplateDraft = {
   sources: ProductTemplateDraftSource[];
   /** Optional sub category NAMES (under the form's selected main). Matched and applied by the template form. */
   subCategories?: string[];
+  /** Optional image per sub category: sub category NAME -> "@product-N" (one of the product's own reference images). Display only. */
+  subCategoryImages?: Record<string, string>;
 };
 
 export type ProductTemplateDraftIssue = {
@@ -374,6 +376,24 @@ function optionalSubCategoryNames(value: unknown, issues: IssueCollector): strin
     if (!names.some((existing) => existing.toLowerCase() === name.toLowerCase())) names.push(name);
   });
   return names.slice(0, 30);
+}
+
+/** Optional { "<sub category name>": "@product-N" }. Bad entries only warn; this never blocks an import. */
+function optionalSubCategoryImages(value: unknown, subCategories: string[], issues: IssueCollector): Record<string, string> {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) {
+    warning(issues, "draft.subCategoryImages", "subCategoryImages should be an object of sub category name to \"@product-N\". It was ignored.");
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const [rawName, rawImage] of Object.entries(value as Record<string, unknown>).slice(0, 30)) {
+    const name = rawName.trim();
+    const image = typeof rawImage === "string" ? rawImage.trim() : "";
+    if (!name || !/^@product-([1-9]|1\d|20)$/.test(image)) { warning(issues, `draft.subCategoryImages.${rawName}`, "Use a sub category name and \"@product-1\" to \"@product-20\". It was skipped."); continue; }
+    if (!subCategories.some((sub) => sub.toLowerCase() === name.toLowerCase())) { warning(issues, `draft.subCategoryImages.${rawName}`, `"${name}" is not in subCategories. It was skipped.`); continue; }
+    result[name] = image;
+  }
+  return result;
 }
 
 function array(value: unknown, path: string, issues: IssueCollector) {
@@ -883,6 +903,7 @@ export function normalizeProductTemplateDraft(input: unknown, { pricesOnly = fal
   uniqueIds(sources.map((item) => item.id), "draft.sources", issues);
 
   const subCategories = optionalSubCategoryNames(root.subCategories, issues);
+  const subCategoryImages = optionalSubCategoryImages(root.subCategoryImages, subCategories, issues);
   const draft: ProductTemplateDraft = {
     version: PRODUCT_TEMPLATE_DRAFT_VERSION,
     template,
@@ -895,6 +916,7 @@ export function normalizeProductTemplateDraft(input: unknown, { pricesOnly = fal
     confidence,
     sources,
     ...(subCategories.length ? { subCategories } : {}),
+    ...(Object.keys(subCategoryImages).length ? { subCategoryImages } : {}),
   };
   const valid = issues.errors.length === 0;
   return { valid, errors: issues.errors, warnings: issues.warnings, draft: valid ? draft : null };

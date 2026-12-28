@@ -6,8 +6,9 @@ import { canManageProductLibrary, canUseQuotations, canViewClientPayments } from
 import type { AppRole } from "../supabase/types";
 import { getProductTemplate, listBrands, listProductCategories, searchProductTemplates, setupGuide, EXTRACTION_FOCUSES, PLANNING_FOCUSES } from "./products";
 import { checkProductJson } from "./product-json";
-import { discardDraft, getProductDraft, listMyDrafts, saveProductDraft } from "./drafts";
-import { attachDraftImage, getDraftImageUploadLinks } from "./draft-images";
+import { discardDraft, listMyDrafts, saveProductDraft } from "./drafts";
+import { attachDraftImage, cropDraftImages, getDraftImageUploadLinks } from "./draft-images";
+import { DRAFT_SECTIONS, editProductDraft, getProductDraftView, previewProductDraft } from "./product-draft-tools";
 import { getBrandPriceLines, saveBrandPriceCheckDraft } from "./brand-price-check";
 import { applyBrandPriceCheck, canApplyWithClaude, listClaudeChanges, previewBrandPriceCheckApply, undoClaudeChange } from "./apply-price-check";
 import { listPriceListFiles, searchPriceList } from "./price-list-json";
@@ -294,18 +295,63 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_product_draft",
-    description: "Use to read back one of your drafts, including its JSON, any image hints and which rows already have uploaded images, for example to fix it and save it again with draft_id (save_product_draft, save_price_update_draft or save_template_update_draft, by its kind).",
-    input: z.object({ draft_id: id }),
+    description: "Use to read back one of your drafts. For a new product draft it returns a short outline by default: every group with its id, name and row count, the last check's row counts, and which rows, product images and pages have images. Add sections (for example [\"optionGroups\"]) or ids (group, row or item ids) to read just those parts in full. view \"full\" returns the whole JSON (large; only when you must resend all of it). To change a few things use edit_product_draft instead of resending the JSON. Price update and template update drafts are always returned whole.",
+    input: z.object({
+      draft_id: id,
+      view: z.enum(["summary", "full"]).optional().describe("Default summary."),
+      sections: z.array(z.enum(DRAFT_SECTIONS)).max(DRAFT_SECTIONS.length).optional(),
+      ids: z.array(z.string().max(200)).max(100).optional(),
+    }),
     allowed: canManageProductLibrary,
-    run: (client, args, user) => getProductDraft(client, args, user.id),
+    run: (client, args, user) => getProductDraftView(client, args, user.id),
+  },
+  {
+    name: "preview_product_draft",
+    description: "Use to check a pending new product draft without the browser. With the same routing and mapping as Apply, returns per model (Base / Model and Category / Matrix rows): base price per finish, required accessory picks as item x quantity, optional accessory group ids, the total with required items per finish, and whether the row has an image. Give model_ids (row ids) to check only some. Also says when Apply is blocked. Read-only.",
+    input: z.object({ draft_id: id, model_ids: z.array(z.string().max(200)).max(200).optional(), offset }),
+    allowed: canManageProductLibrary,
+    run: (client, args, user) => previewProductDraft(client, args, user.id),
+  },
+  {
+    name: "edit_product_draft",
+    description: "Use to make small changes to one of your pending new product drafts by id, without resending the JSON: rename a group, change a price, change a row's label, display name or specification, set an option group's applicability rules (conditionalConfiguration), set subCategories, or set subCategoryImages (sub category name -> \"@product-N\"). The draft keeps its id, so uploaded images stay. It saves only if the result still passes check_product_json, and returns only what changed and any new warnings. Ask the person before changing prices.",
+    input: z.object({
+      draft_id: id,
+      patches: z.array(z.discriminatedUnion("op", [
+        z.object({ op: z.literal("rename_group"), group_id: z.string().max(200), name: z.string().min(1).max(200) }),
+        z.object({ op: z.literal("set_price"), row_id: z.string().max(200), column_id: z.string().max(200).optional().describe("For rows priced per finish column."), price: z.number().min(0).max(100000000).nullable() }),
+        z.object({ op: z.literal("set_row_text"), row_id: z.string().max(200), field: z.enum(["label", "displayName", "specification"]), value: z.string().max(4000) }),
+        z.object({ op: z.literal("set_applicability"), group_id: z.string().max(200), rules: z.array(z.record(z.string(), z.unknown())).max(300).describe("conditionalConfiguration.applicability rules, as in the product JSON."), role: z.enum(["accessory", "conditional_option", "companion"]).optional(), selection: z.enum(["unrestricted", "exactly_one", "at_least_one", "choose_multiple"]).optional() }),
+        z.object({ op: z.literal("set_sub_categories"), names: z.array(z.string().min(1).max(120)).max(30) }),
+        z.object({ op: z.literal("set_sub_category_images"), images: z.record(z.string().max(120), z.string().regex(/^@product-([1-9]|1\d|20)$/)) }),
+      ])).min(1).max(100),
+    }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: editProductDraft,
+  },
+  {
+    name: "crop_draft_images",
+    description: "Use to make row photos without one upload per row. First upload each needed price list page as a whole image with get_draft_image_upload_links, row_id @page-N where N is the page number in the PDF (first page = 1; about 1600-2400 px wide, WebP or JPEG, max 3 MB). Then call this with crops: row_id, page and box (fractions of the page width and height from the top-left, the same as image_hints). The server crops each photo and saves it as that row's image in the draft. With no crops, the draft's image_hints are used. Page pictures are only crop sources; the app removes them when the person adds the template.",
+    input: z.object({
+      draft_id: id,
+      crops: z.array(z.object({
+        row_id: z.string().max(200),
+        page: z.number().int().min(1).max(200),
+        box: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), width: z.number().min(0).max(1), height: z.number().min(0).max(1) }),
+      })).max(300).optional(),
+    }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: (client, args, user) => cropDraftImages(client, args, user.id),
   },
   {
     name: "get_draft_image_upload_links",
-    description: "Also for a quote picks draft: row_id = a manual item's key (custom-1 ...) to attach the picture the person gave in chat. Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Use @product-1, @product-2 ... for the product's main reference images (@product-1 is the main product photo: a clean full product photo). Photos the person supplies in chat go only to @product-N. For each row or accessory item, use its row id with the diagram cropped from the price list, never a supplied photo. Returns one upload link per row id; PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
+    description: "Also for a quote picks draft: row_id = a manual item's key (custom-1 ...) to attach the picture the person gave in chat. Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Use @product-1, @product-2 ... for the product's main reference images (@product-1 is the main product photo: a clean full product photo). Photos the person supplies in chat go only to @product-N. For each row or accessory item, use its row id with the diagram cropped from the price list, never a supplied photo. To save tokens, upload whole price list pages instead as @page-N (N = PDF page number) and let crop_draft_images cut the row photos on the server. Returns one upload link per row id (url_prefix once + url_end per link); PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
     input: z.object({
       draft_id: id,
       images: z.array(z.object({
-        row_id: z.string().describe("The id of the row or option item in the draft's JSON that the photo belongs to, or @product-1, @product-2 ... (up to @product-20) for the product's own reference images, main photo first."),
+        row_id: z.string().describe("The id of the row or option item in the draft's JSON that the photo belongs to, @product-1, @product-2 ... (up to @product-20) for the product's own reference images, main photo first, or @page-N for a whole price list page to crop from with crop_draft_images."),
         content_type: z.enum(MCP_DRAFT_IMAGE_TYPES).describe("The file's type."),
       })).min(1).max(100),
     }),

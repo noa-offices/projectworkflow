@@ -71,3 +71,15 @@ export function isMcpDraftProductImage(rowId: string): boolean {
 export function mcpDraftProductImageOrder(rowId: string): number {
   return Number(rowId.slice("@product-".length)) || 99;
 }
+
+/**
+ * Row ids "@page-1" .. "@page-200" are whole price list pages Claude uploads so the server can crop
+ * row photos from them (crop_draft_images). They are never product or row images, and the app
+ * removes them once the draft is no longer pending.
+ */
+export function isMcpDraftPageImage(rowId: string): boolean {
+  return /^@page-([1-9]\d?|1\d\d|200)$/.test(rowId);
+}
+
+/** File-name prefix of every page picture: base64url of "@page-" (6 bytes, so it never changes). */
+export const MCP_DRAFT_PAGE_IMAGE_NAME_PREFIX = "r_QHBhZ2Ut";

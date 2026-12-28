@@ -51,7 +51,7 @@ export async function saveProductDraft(
     p_kind: "product_template",
     p_title: draftTitle,
     p_payload: payload,
-    p_check_report: { warnings_total: report.warnings_total, warnings: report.warnings, summary: report.summary ?? null },
+    p_check_report: { warnings_total: report.warnings_total, warnings: report.warnings, summary: report.summary ?? null, row_counts: report.row_counts ?? null },
     p_brand_id: args.brand_id ?? null,
     p_focus: args.focus ?? null,
     p_draft_id: args.draft_id ?? null,
@@ -65,10 +65,11 @@ export async function saveProductDraft(
     open_link: draftLink(data),
     image_hints_saved: hints.length,
     image_hints_dropped: (args.image_hints?.length ?? 0) - hints.length,
-    next_step: "If you cropped the product photos, add them now with get_draft_image_upload_links (or attach_draft_image), one per row id. Then give the person open_link. It opens Smart Setup with the draft already checked, the images in place and applied to the form when nothing blocks it; they look it over and press Add template. Nothing is in the Product Library until they save.",
+    next_step: "Add row photos: upload the price list pages as @page-N with get_draft_image_upload_links and call crop_draft_images (cheapest), or upload cropped photos one per row id. Check prices and required items with preview_product_draft and fix small things with edit_product_draft (no need to resend the JSON). Then give the person open_link. It opens Smart Setup with the draft already checked, the images in place and applied to the form when nothing blocks it; they look it over and press Add template. Nothing is in the Product Library until they save.",
     warnings_total: report.warnings_total,
     warnings: report.warnings,
     summary: report.summary,
+    row_counts: report.row_counts,
   };
 }
 

@@ -1,8 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import sharp from "sharp";
+import { parseSourceImageHints } from "../products/source-image-hints";
 import {
   MCP_DRAFT_IMAGE_BUCKET,
   MCP_DRAFT_IMAGE_MAX_BYTES,
   detectMcpDraftImageType,
+  isMcpDraftPageImage,
   isMcpDraftProductImage,
   latestMcpDraftImages,
   mcpDraftImageFolder,
@@ -46,22 +49,21 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
     return { id: data.id as string, kind: "material_batch" as const, rowIds: new Set(materials.map((item) => item.key).filter((key): key is string => typeof key === "string")) };
   }
   const { imageHints: _hints, ...productJson } = (data.payload && typeof data.payload === "object" ? data.payload : {}) as Record<string, unknown>;
-  void _hints;
   const ids = new Set<string>();
   collectIds(productJson, ids);
-  return { id: data.id as string, kind: "product_template" as const, rowIds: ids };
+  return { id: data.id as string, kind: "product_template" as const, rowIds: ids, imageHints: parseSourceImageHints(_hints) };
 }
 
 type DraftKind = "product_template" | "material_batch" | "quote_picks";
 
 function unknownRows(rowIds: string[], known: Set<string>, kind: DraftKind = "product_template"): string[] {
-  return rowIds.filter((rowId) => !known.has(rowId) && (kind !== "product_template" || !isMcpDraftProductImage(rowId)));
+  return rowIds.filter((rowId) => !known.has(rowId) && (kind !== "product_template" || (!isMcpDraftProductImage(rowId) && !isMcpDraftPageImage(rowId))));
 }
 
 function unknownRowReason(kind: DraftKind): string {
   if (kind === "material_batch") return "These row ids are not material keys of the draft. Use each material's key.";
   if (kind === "quote_picks") return "These row ids are not manual item keys of the picks draft. Use each manual item's key (custom-1 ...) from save_quote_picks_draft.";
-  return "These row ids are not in the draft's JSON. Use the exact id of each row or option item, or @product-1 to @product-20 for the product's own reference images.";
+  return "These row ids are not in the draft's JSON. Use the exact id of each row or option item, @product-1 to @product-20 for the product's own reference images, or @page-1 to @page-200 for whole price list pages to crop from.";
 }
 
 export async function getDraftImageUploadLinks(
@@ -85,10 +87,12 @@ export async function getDraftImageUploadLinks(
     }
     links.push({ row_id: image.row_id, content_type: image.content_type, upload_url: data.signedUrl });
   }
+  // Every link starts the same way; send that part once so each link is only its own token.
+  const prefix = commonPrefix(links.map((link) => link.upload_url));
   return {
     ok: true as const,
-    links,
-    how_to_upload: "For each link, send the image file with an HTTP PUT, the body being the raw file bytes and the Content-Type header set to content_type. Example: curl -X PUT -H \"Content-Type: image/webp\" --data-binary @row.webp \"<upload_url>\". Each link works once, for about 2 hours. Max 3 MB per image. If your code environment can't reach the link, use attach_draft_image instead.",
+    ...(links.length > 1 && prefix.length > 20 ? { url_prefix: prefix, links: links.map(({ upload_url, ...link }) => ({ ...link, url_end: upload_url.slice(prefix.length) })) } : { links }),
+    how_to_upload: "When url_prefix is given, each upload link is url_prefix + url_end. For each link, send the image file with an HTTP PUT, the body being the raw file bytes and the Content-Type header set to content_type. Example: curl -X PUT -H \"Content-Type: image/webp\" --data-binary @row.webp \"<upload_url>\". Each link works once, for about 2 hours. Max 3 MB per image. If your code environment can't reach the link, use attach_draft_image instead.",
     next_step: draft.kind === "quote_picks" ? "After uploading, give the person the picks open_link; each picture is copied into the quotation with its manual item." : "After uploading, call get_product_draft to see which rows have images, then give the person the draft's open_link.",
   };
 }
@@ -120,4 +124,74 @@ export async function listDraftImages(client: SupabaseClient, userId: string, dr
   const { data, error } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(mcpDraftImageFolder(userId, draftId), { limit: 1000 });
   if (error || !data) return [];
   return latestMcpDraftImages(data.map((file) => file.name)).map((image) => ({ row_id: image.rowId, uploaded_at: new Date(image.stamp).toISOString() }));
+}
+
+function commonPrefix(values: string[]): string {
+  if (!values.length) return "";
+  let prefix = values[0];
+  for (const value of values.slice(1)) { let index = 0; while (index < prefix.length && prefix[index] === value[index]) index += 1; prefix = prefix.slice(0, index); }
+  return prefix;
+}
+
+export type DraftImageCrop = { row_id: string; page: number; box: { x: number; y: number; width: number; height: number } };
+const MAX_CROPS = 300;
+const CROP_LONG_SIDE = 1600;
+
+/** The crop box in pixels, clamped inside the page; null when it is too small to be a photo. */
+export function cropRectangle(width: number, height: number, box: DraftImageCrop["box"]): { left: number; top: number; width: number; height: number } | null {
+  const left = Math.max(0, Math.min(width - 1, Math.floor(box.x * width)));
+  const top = Math.max(0, Math.min(height - 1, Math.floor(box.y * height)));
+  const right = Math.max(left + 1, Math.min(width, Math.ceil((box.x + box.width) * width)));
+  const bottom = Math.max(top + 1, Math.min(height, Math.ceil((box.y + box.height) * height)));
+  return right - left < 8 || bottom - top < 8 ? null : { left, top, width: right - left, height: bottom - top };
+}
+
+/**
+ * Crops row photos on the server from price list pages uploaded as @page-N, so Claude needs one
+ * upload link per page instead of one per row. Each crop is saved as that row's image in the same
+ * private draft folder (add only; nothing is changed or deleted). With no crops given, the
+ * draft's saved image_hints are used.
+ */
+export async function cropDraftImages(client: SupabaseClient, args: { draft_id: string; crops?: DraftImageCrop[] }, userId: string) {
+  const draft = await ownPendingProductDraft(client, args.draft_id, userId);
+  if (draft.kind !== "product_template") return { ok: false as const, reason: "Crops from price list pages work on new product drafts only." };
+  const crops: DraftImageCrop[] = (args.crops?.length ? args.crops : draft.imageHints.map((hint) => ({ row_id: hint.rowId, page: hint.page, box: hint.box }))).slice(0, MAX_CROPS);
+  if (!crops.length) return { ok: false as const, reason: "Give crops, or save the draft with image_hints first." };
+  const missing = unknownRows(crops.map((crop) => crop.row_id), draft.rowIds).filter((rowId) => !isMcpDraftPageImage(rowId));
+  if (missing.length) return { ok: false as const, reason: unknownRowReason("product_template"), unknown_row_ids: missing.slice(0, 50) };
+
+  const folder = mcpDraftImageFolder(userId, draft.id);
+  const { data: files, error: listError } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(folder, { limit: 1000 });
+  if (listError) throw new Error("Could not read the draft's images.");
+  const pages = new Map(latestMcpDraftImages((files ?? []).map((file) => file.name)).filter((image) => isMcpDraftPageImage(image.rowId)).map((image) => [Number(image.rowId.slice("@page-".length)), image.name]));
+  const pagesNeeded = [...new Set(crops.map((crop) => crop.page))];
+  const missingPages = pagesNeeded.filter((page) => !pages.has(page));
+
+  const cropped: string[] = [];
+  const failed: Array<{ row_id: string; reason: string }> = [];
+  let stamp = Date.now();
+  for (const page of pagesNeeded.filter((entry) => pages.has(entry))) {
+    const { data: blob, error } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).download(`${folder}/${pages.get(page)}`);
+    if (error || !blob) { crops.filter((crop) => crop.page === page).forEach((crop) => failed.push({ row_id: crop.row_id, reason: `Could not read @page-${page}.` })); continue; }
+    const source = Buffer.from(await blob.arrayBuffer());
+    const meta = await sharp(source).metadata();
+    if (!meta.width || !meta.height) { crops.filter((crop) => crop.page === page).forEach((crop) => failed.push({ row_id: crop.row_id, reason: `@page-${page} is not a readable image.` })); continue; }
+    for (const crop of crops.filter((entry) => entry.page === page)) {
+      const rect = cropRectangle(meta.width, meta.height, crop.box);
+      if (!rect) { failed.push({ row_id: crop.row_id, reason: "The box is too small." }); continue; }
+      const image = await sharp(source).extract(rect).resize({ width: CROP_LONG_SIDE, height: CROP_LONG_SIDE, fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+      if (image.length > MCP_DRAFT_IMAGE_MAX_BYTES) { failed.push({ row_id: crop.row_id, reason: "The crop is larger than 3 MB." }); continue; }
+      stamp += 1;
+      const { error: uploadError } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).upload(`${folder}/${mcpDraftImageObjectName(crop.row_id, "image/webp", stamp)}`, image, { contentType: "image/webp", upsert: false });
+      if (uploadError) { failed.push({ row_id: crop.row_id, reason: "Could not save the crop." }); continue; }
+      cropped.push(crop.row_id);
+    }
+  }
+  return {
+    ok: true as const,
+    cropped: cropped.length,
+    ...(missingPages.length ? { missing_pages: missingPages.map((page) => `@page-${page}`), missing_page_rows: crops.filter((crop) => missingPages.includes(crop.page)).length } : {}),
+    ...(failed.length ? { failed: failed.slice(0, 50) } : {}),
+    next_step: missingPages.length ? "Upload the missing pages with get_draft_image_upload_links (row_id @page-N), then call crop_draft_images again." : "Check with preview_product_draft (image yes/no), then give the person the draft's open_link.",
+  };
 }

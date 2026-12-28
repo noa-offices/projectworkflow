@@ -51,7 +51,7 @@ import { materialGroupVisibilityLabels } from "@/lib/products/material-group-vis
 import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-template-picker";
 import { ProductTemplateForm } from "@/components/products/product-template-form";
 import { parseSourceImageHints } from "@/lib/products/source-image-hints";
-import { MCP_DRAFT_IMAGE_BUCKET, isMcpDraftProductImage, latestMcpDraftImages, mcpDraftImageFolder, mcpDraftProductImageOrder } from "@/lib/products/mcp-draft-images";
+import { MCP_DRAFT_IMAGE_BUCKET, isMcpDraftPageImage, isMcpDraftProductImage, latestMcpDraftImages, mcpDraftImageFolder, mcpDraftProductImageOrder } from "@/lib/products/mcp-draft-images";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
 import {
@@ -560,8 +560,9 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
   const allImages = data.kind === "product_template" ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
   const images = allImages.filter((image) => !isMcpDraftProductImage(image.rowId));
-  const productImages = allImages.filter((image) => isMcpDraftProductImage(image.rowId)).sort((a, b) => mcpDraftProductImageOrder(a.rowId) - mcpDraftProductImageOrder(b.rowId)).map((image) => image.url);
-  return { images, productImages, id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
+  const sortedProductImages = allImages.filter((image) => isMcpDraftProductImage(image.rowId)).sort((a, b) => mcpDraftProductImageOrder(a.rowId) - mcpDraftProductImageOrder(b.rowId));
+  const productImages = sortedProductImages.map((image) => image.url);
+  return { images, productImages, productImageRows: sortedProductImages.map((image) => image.rowId), id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
 }
 
 /** Photos Claude cropped for this draft: short-lived private links, newest file per row. Missing images never block the draft. */
@@ -570,7 +571,8 @@ async function loadMcpDraftImages(supabase: Awaited<ReturnType<typeof createClie
     const folder = mcpDraftImageFolder(ownerId, draftId);
     const { data: files, error } = await supabase.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(folder, { limit: 1000 });
     if (error || !files?.length) return [];
-    const latest = latestMcpDraftImages(files.map((file) => file.name));
+    // Price list pages (@page-N) are only crop sources for crop_draft_images, never row or product images.
+    const latest = latestMcpDraftImages(files.map((file) => file.name)).filter((image) => !isMcpDraftPageImage(image.rowId));
     if (!latest.length) return [];
     const { data: signed } = await supabase.storage.from(MCP_DRAFT_IMAGE_BUCKET).createSignedUrls(latest.map((image) => `${folder}/${image.name}`), 3600);
     return latest.flatMap((image, index) => { const url = signed?.[index]?.signedUrl; return url ? [{ rowId: image.rowId, url }] : []; });
