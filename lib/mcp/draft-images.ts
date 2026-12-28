@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import sharp from "sharp";
 import { parseSourceImageHints } from "../products/source-image-hints";
+import { templateChangesPayload, templateDraftRowIds } from "../products/template-change-patches";
+import { savedWorkspace } from "./prices";
 import {
   MCP_DRAFT_IMAGE_BUCKET,
   MCP_DRAFT_IMAGE_MAX_BYTES,
@@ -30,14 +32,23 @@ function collectIds(value: unknown, ids: Set<string>, depth = 0) {
 }
 
 async function ownPendingProductDraft(client: SupabaseClient, draftId: string, userId: string) {
-  const { data, error } = await client.from("mcp_drafts").select("id,kind,status,created_by,payload").eq("id", draftId).maybeSingle();
+  const { data, error } = await client.from("mcp_drafts").select("id,kind,status,created_by,payload,target_record_id").eq("id", draftId).maybeSingle();
   if (error) {
     console.error("[mcp] read failed", { what: "draft for images", code: error.code });
     throw new Error("Could not read the draft.");
   }
   if (!data || data.created_by !== userId) throw new Error("Draft not found, or it is not yours.");
-  if (data.kind !== "product_template" && data.kind !== "material_batch" && data.kind !== "quote_picks") throw new Error("Images can only be added to new product drafts, new material drafts and quote picks with manual items.");
+  if (data.kind !== "product_template" && data.kind !== "material_batch" && data.kind !== "quote_picks" && data.kind !== "template_update") throw new Error("Images can only be added to new product drafts, template update drafts, new material drafts and quote picks with manual items.");
   if (data.status !== "pending") throw new Error("This draft is no longer pending, so images can't be added. Save a new draft.");
+  if (data.kind === "template_update") {
+    // A saved product: images are keyed by its saved row and accessory item ids.
+    if (!templateChangesPayload(data.payload) || !data.target_record_id) throw new Error("Images go into a template update draft saved without json (save_template_update_draft with only template_id).");
+    const { workspace } = await savedWorkspace(client, data.target_record_id as string);
+    if (workspace.idGaps.rows || workspace.idGaps.groups) throw new Error("Some rows of this product have no saved id yet. Ask the person to open the product and press Save Changes once, then try again.");
+    const { ids, duplicated } = templateDraftRowIds(workspace.draft as unknown as Record<string, unknown>);
+    duplicated.forEach((id) => ids.delete(id));
+    return { id: data.id as string, kind: "template_update" as const, rowIds: ids, duplicated };
+  }
   if (data.kind === "quote_picks") {
     // Quote picks: each manual item's key (custom-1 ...) gets one picture, copied into the quotation when the item is added.
     const sections = Array.isArray((data.payload as { sections?: unknown } | null)?.sections) ? (data.payload as { sections: Array<{ custom?: Array<{ key?: unknown }> }> }).sections : [];
@@ -54,16 +65,17 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
   return { id: data.id as string, kind: "product_template" as const, rowIds: ids, imageHints: parseSourceImageHints(_hints) };
 }
 
-type DraftKind = "product_template" | "material_batch" | "quote_picks";
+type DraftKind = "product_template" | "material_batch" | "quote_picks" | "template_update";
 
 function unknownRows(rowIds: string[], known: Set<string>, kind: DraftKind = "product_template"): string[] {
-  return rowIds.filter((rowId) => !known.has(rowId) && (kind !== "product_template" || (!isMcpDraftProductImage(rowId) && !isMcpDraftPageImage(rowId))));
+  return rowIds.filter((rowId) => !known.has(rowId) && !(kind === "product_template" && isMcpDraftProductImage(rowId)) && !((kind === "product_template" || kind === "template_update") && isMcpDraftPageImage(rowId)));
 }
 
 function unknownRowReason(kind: DraftKind): string {
   if (kind === "material_batch") return "These row ids are not material keys of the draft. Use each material's key.";
   if (kind === "quote_picks") return "These row ids are not manual item keys of the picks draft. Use each manual item's key (custom-1 ...) from save_quote_picks_draft.";
-  return "These row ids are not in the draft's JSON. Use the exact id of each row or option item, @product-1 to @product-20 for the product's own reference images, or @page-1 to @page-200 for whole price list pages to crop from.";
+  if (kind === "template_update") return "These row ids are not rows or accessory items of the saved product (or the id is used twice). Use the ids from get_template_update_kit with rows_only, or @page-1 to @page-2000 for whole price list pages to crop from.";
+  return "These row ids are not in the draft's JSON. Use the exact id of each row or option item, @product-1 to @product-20 for the product's own reference images, or @page-1 to @page-2000 for whole price list pages to crop from.";
 }
 
 export async function getDraftImageUploadLinks(
@@ -93,7 +105,7 @@ export async function getDraftImageUploadLinks(
     ok: true as const,
     ...(links.length > 1 && prefix.length > 20 ? { url_prefix: prefix, links: links.map(({ upload_url, ...link }) => ({ ...link, url_end: upload_url.slice(prefix.length) })) } : { links }),
     how_to_upload: "When url_prefix is given, each upload link is url_prefix + url_end. For each link, send the image file with an HTTP PUT, the body being the raw file bytes and the Content-Type header set to content_type. Example: curl -X PUT -H \"Content-Type: image/webp\" --data-binary @row.webp \"<upload_url>\". Each link works once, for about 2 hours. Max 3 MB per image. If your code environment can't reach the link, use attach_draft_image instead.",
-    next_step: draft.kind === "quote_picks" ? "After uploading, give the person the picks open_link; each picture is copied into the quotation with its manual item." : "After uploading, call get_product_draft to see which rows have images, then give the person the draft's open_link.",
+    next_step: draft.kind === "quote_picks" ? "After uploading, give the person the picks open_link; each picture is copied into the quotation with its manual item." : draft.kind === "template_update" ? "After uploading pages, call crop_draft_images; then get_product_draft shows which rows have images. Give the person the draft's open_link." : "After uploading, call get_product_draft to see which rows have images, then give the person the draft's open_link.",
   };
 }
 
@@ -154,11 +166,12 @@ export function cropRectangle(width: number, height: number, box: DraftImageCrop
  */
 export async function cropDraftImages(client: SupabaseClient, args: { draft_id: string; crops?: DraftImageCrop[] }, userId: string) {
   const draft = await ownPendingProductDraft(client, args.draft_id, userId);
-  if (draft.kind !== "product_template") return { ok: false as const, reason: "Crops from price list pages work on new product drafts only." };
-  const crops: DraftImageCrop[] = (args.crops?.length ? args.crops : draft.imageHints.map((hint) => ({ row_id: hint.rowId, page: hint.page, box: hint.box }))).slice(0, MAX_CROPS);
-  if (!crops.length) return { ok: false as const, reason: "Give crops, or save the draft with image_hints first." };
-  const missing = unknownRows(crops.map((crop) => crop.row_id), draft.rowIds).filter((rowId) => !isMcpDraftPageImage(rowId));
-  if (missing.length) return { ok: false as const, reason: unknownRowReason("product_template"), unknown_row_ids: missing.slice(0, 50) };
+  if (draft.kind !== "product_template" && draft.kind !== "template_update") return { ok: false as const, reason: "Crops from price list pages work on new product drafts and template update drafts only." };
+  const hints = draft.kind === "product_template" ? draft.imageHints : [];
+  const crops: DraftImageCrop[] = (args.crops?.length ? args.crops : hints.map((hint) => ({ row_id: hint.rowId, page: hint.page, box: hint.box }))).slice(0, MAX_CROPS);
+  if (!crops.length) return { ok: false as const, reason: draft.kind === "template_update" ? "Give crops: row_id, page and box for each row." : "Give crops, or save the draft with image_hints first." };
+  const missing = unknownRows(crops.map((crop) => crop.row_id), draft.rowIds, draft.kind).filter((rowId) => !isMcpDraftPageImage(rowId));
+  if (missing.length) return { ok: false as const, reason: unknownRowReason(draft.kind), unknown_row_ids: missing.slice(0, 50) };
 
   const folder = mcpDraftImageFolder(userId, draft.id);
   const { data: files, error: listError } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(folder, { limit: 1000 });
@@ -192,6 +205,6 @@ export async function cropDraftImages(client: SupabaseClient, args: { draft_id: 
     cropped: cropped.length,
     ...(missingPages.length ? { missing_pages: missingPages.map((page) => `@page-${page}`), missing_page_rows: crops.filter((crop) => missingPages.includes(crop.page)).length } : {}),
     ...(failed.length ? { failed: failed.slice(0, 50) } : {}),
-    next_step: missingPages.length ? "Upload the missing pages with get_draft_image_upload_links (row_id @page-N), then call crop_draft_images again." : "Check with preview_product_draft (image yes/no), then give the person the draft's open_link.",
+    next_step: missingPages.length ? "Upload the missing pages with get_draft_image_upload_links (row_id @page-N), then call crop_draft_images again." : draft.kind === "template_update" ? "Check with get_product_draft (which rows have images), then give the person the draft's open_link." : "Check with preview_product_draft (image yes/no), then give the person the draft's open_link.",
   };
 }

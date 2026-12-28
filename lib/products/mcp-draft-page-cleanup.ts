@@ -16,7 +16,7 @@ export async function removeMcpDraftPagePictures(supabase: SupabaseClient, userI
   let removed = 0;
   try {
     // This draft, plus page pictures left by the person's recently discarded drafts (discarding goes through the connector, which can't delete).
-    const { data: discarded } = await supabase.from("mcp_drafts").select("id").eq("created_by", userId).eq("kind", "product_template").eq("status", "discarded").order("updated_at", { ascending: false }).limit(10);
+    const { data: discarded } = await supabase.from("mcp_drafts").select("id").eq("created_by", userId).in("kind", ["product_template", "template_update"]).eq("status", "discarded").order("updated_at", { ascending: false }).limit(10);
     const draftIds = [...new Set([draftId, ...((discarded ?? []) as Array<{ id: string }>).map((row) => row.id)])];
     for (const id of draftIds) {
       const folder = mcpDraftImageFolder(userId, id);

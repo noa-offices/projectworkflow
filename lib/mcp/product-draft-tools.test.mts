@@ -107,5 +107,5 @@ test("only price list page pictures are picked for cleanup", async () => {
   assert.deepEqual(mcpDraftPagePictureNames([image("@page-1"), image("@page-12"), image("desk-303"), image("@product-1"), image("@pages")]), [image("@page-1"), image("@page-12")]);
   assert.equal(isMcpDraftPageImage("@page-200"), true);
   assert.equal(isMcpDraftPageImage("@page-0"), false);
-  assert.equal(isMcpDraftPageImage("@page-201"), false);
+  assert.equal(isMcpDraftPageImage("@page-2001"), false);
 });
