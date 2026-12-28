@@ -750,7 +750,18 @@ export function toolsForRole(role: AppRole | null): Tool[] {
 export function buildMcpServer(client: SupabaseClient, user: McpUser): McpServer {
   // No tools-list-changed notifications: this server is stateless and never sends them. Advertising them made each
   // subscriptions/listen request hold the function open until the 60-second limit.
-  const server = new McpServer({ name: "projectworkflow", version: "1.0.0" }, { capabilities: { tools: { listChanged: false } } });
+  const server = new McpServer({
+    name: "projectworkflow",
+    title: "ProjectWorkflow",
+    version: "1.0.0",
+    websiteUrl: "https://erp.noaoffices.com",
+    // Green "PW" logo. claude.ai does not read serverInfo.icons yet (it shows the noaoffices.com favicon), but
+    // clients that follow the MCP spec do, and claude.ai may later.
+    icons: [
+      { src: "https://erp.noaoffices.com/icons/icon-512.png", mimeType: "image/png", sizes: ["512x512"] },
+      { src: "https://erp.noaoffices.com/icons/icon-192.png", mimeType: "image/png", sizes: ["192x192"] },
+    ],
+  }, { capabilities: { tools: { listChanged: false } } });
   for (const tool of toolsForRole(user.role)) {
     server.registerTool(
       tool.name,
