@@ -300,7 +300,7 @@ const denseCompactRowRegion = denseRowRenderer.slice(denseRowRenderer.indexOf("<
 const denseDetailsRegion = denseRowRenderer.slice(denseRowRenderer.indexOf('{expanded ? <tr id={`priced-row-'));
 
 test("1: Base/Model dense review rows render compact primary fields", () => {
-  [">Image<", ">Model<", ">Supplier Code<", ">Dimension<", ">Price<", ">Currency<", ">Details<"].forEach((expected) => assert.ok(denseTableHeadRegion.includes(expected), `Expected compact Base/Model table column: ${expected}`));
+  [">Row diagram<", ">Model<", ">Supplier Code<", ">Dimension<", ">Price<", ">Currency<", ">Details<"].forEach((expected) => assert.ok(denseTableHeadRegion.includes(expected), `Expected compact Base/Model table column: ${expected}`));
   [
     "StagedPricingRowReferenceImage",
     "row.displayName || row.label || row.id",
