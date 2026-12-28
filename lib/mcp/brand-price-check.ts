@@ -16,8 +16,9 @@ export function brandPriceCheckLink(brandId: string, draftId: string): string {
 }
 
 async function loadBrand(client: SupabaseClient, brandId: string) {
-  const brand = (await supplierRows<{ id: string; name: string }>(client, "brands", "id,name", { id: brandId, is_active: true })).at(0);
+  const brand = (await supplierRows<{ id: string; name: string; price_check_mode: string | null }>(client, "brands", "id,name,price_check_mode", { id: brandId, is_active: true })).at(0);
   if (!brand) throw new Error("Brand not found.");
+  if (brand.price_check_mode === "supplier_codes") throw new Error(`${brand.name} uses supplier code price lists (Supplier Sources imports), not a manual price list. Check its products one at a time with get_template_price_lines (find them with search_product_templates).`);
   const state = (await loadManualPriceState(client, [brand.id])).get(brand.id);
   const today = supplierBusinessDate();
   const release = state ? latestPassedManualRelease(state.releases, today) : null;

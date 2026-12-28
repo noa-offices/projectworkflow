@@ -50,6 +50,7 @@ import { materialGroupVisibilityChoices, materialGroupVisibilityGroupsByKind } f
 import { materialGroupVisibilityLabels } from "@/lib/products/material-group-visibility";
 import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-template-picker";
 import { ProductTemplateForm } from "@/components/products/product-template-form";
+import { SupplierPriceLinesAction } from "@/components/quotations/supplier-price-lines-popup";
 import { parseSourceImageHints } from "@/lib/products/source-image-hints";
 import { MCP_DRAFT_IMAGE_BUCKET, isMcpDraftPageImage, isMcpDraftProductImage, latestMcpDraftImages, mcpDraftImageFolder, mcpDraftProductImageOrder } from "@/lib/products/mcp-draft-images";
 import { requireProductLibraryManager } from "@/lib/auth";
@@ -144,6 +145,7 @@ type Brand = {
   last_price_list_checked_by: string | null;
   price_list_check_interval_days: number | null;
   price_list_check_note: string | null;
+  price_check_mode?: string | null;
 };
 
 type PriceSummaryKey = "current" | "needs_check" | "due" | "no_price_list_date" | "scheduled" | "checked";
@@ -1702,7 +1704,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
 
   const { data: brands, error: brandsError } = await supabase
     .from("brands")
-    .select("id,name,default_currency,last_price_list_checked_at,last_price_list_checked_by,price_list_check_interval_days,price_list_check_note")
+    .select("id,name,default_currency,last_price_list_checked_at,last_price_list_checked_by,price_list_check_interval_days,price_list_check_note,price_check_mode")
     .eq("is_active", true)
     .order("name", { ascending: true })
     .returns<Brand[]>();
@@ -1923,6 +1925,8 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
   const templatePriceHistoryList = templatePriceHistory ?? [];
   const templateDetailPriceHistoryList = templateDetailPriceHistory ?? [];
   const brandMap = new Map(brandList.map((brand) => [brand.id, brand.name]));
+  // Supplier-code brands (Supplier Sources imports) get the Supplier price lines window here too, as in the quotation builder.
+  const supplierCodeBrandIds = new Set(brandList.filter((brand) => brand.price_check_mode === "supplier_codes").map((brand) => brand.id));
   const announcementByBrand = await loadBrandPriceAnnouncements(supabase, brandList.map((brand) => brand.id)).catch(() => new Map<string, AnnouncementView>());
   const toArchivedTemplateResult = (
     template: ProductTemplate,
@@ -2487,6 +2491,11 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                       >
                         Edit Template
                       </Link>
+                      {supplierCodeBrandIds.has(selectedTemplate.brand_id) ? (
+                        <div className="[&>button]:mt-0 [&>button]:h-10 [&>button]:px-4">
+                          <SupplierPriceLinesAction templateId={selectedTemplate.id} templateName={templateSelectionName(selectedTemplate)} />
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 </div>

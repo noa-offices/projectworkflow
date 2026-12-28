@@ -31,7 +31,7 @@ test("an empty or unrelated match set gives no lines and long sets are capped", 
 });
 
 test("the action is role-checked, read-only and the button is for allowed roles on covered supplier products", () => {
-  const action = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const action = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(action, /canApproveBrandPrices\(profile\?\.role, profile\?\.account_status\)/);
   assert.match(action, /throw Error\("Brand price approver permission required\."\)/);
   assert.doesNotMatch(action, /supplierWrite|\.insert\(|\.update\(|\.delete\(|\.upsert\(|\.rpc\(|revalidatePath/);
@@ -106,7 +106,7 @@ test("the popup saves or removes only from the confirm click, through the existi
   const confirm = popup.slice(popup.indexOf("const confirm = async"), popup.indexOf("} finally { setBusy(false); }"));
   assert.ok(confirm.includes("confirmSupplierBindings(") && confirm.includes("removeSupplierBinding("));
   assert.doesNotMatch(popup.replace(confirm, ""), /confirmSupplierBindings\(|removeSupplierBinding\(/);
-  const action = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const action = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.doesNotMatch(action, /supplierWrite|\.insert\(|\.update\(|\.delete\(|\.upsert\(|\.rpc\(|revalidatePath/);
 });
 
@@ -139,7 +139,7 @@ test("empty prices get a hint to set them by hand, never a button; other currenc
 });
 
 test("the lines action only reads: it attaches a batch only when the open review holds the same line", () => {
-  const action = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const action = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(action, /review\.status === "review"/);
   assert.match(action, /\["increased", "decreased", "changed"\]\.includes\(stored\.classification\)/);
   assert.match(action, /stored\.targets\[0\]\.key === line\.apply!\.targetKey/);
@@ -205,7 +205,7 @@ test("Map as shared: no button for different prices, one target, other currencie
 
 test("Map as shared: nothing is written on load or on the first click; confirm saves once with kind shared and the baseline", () => {
   const popup = readFileSync("components/quotations/supplier-price-lines-popup.tsx", "utf8");
-  const actions = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const actions = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.doesNotMatch(actions, /confirmSupplierBindings|supplierWrite|\.insert\(|\.update\(|\.delete\(|\.upsert\(|\.rpc\(/);
   assert.match(popup, /setPending\(\{ kind: "share", line \}\)/, "the button only opens the confirm step");
   const confirm = popup.slice(popup.indexOf("const confirm = async"), popup.indexOf("} finally { setBusy(false); }"));
@@ -260,14 +260,14 @@ test("family scope reaches the matcher: the saved family decides which supplier 
   assert.match(repository, /supplierFamilyScope\(client, source\.definition_id\)/);
   assert.match(repository, /matchSupplierPrices\(identities\.map\(\(identity\) => withoutEvidence\(identity\.data\)\), targets, rules, bindings, familyScope, openedTemplateId\)/, "the family scope is still passed, now with the opened template id");
   assert.match(repository, /supplierBrandMatches\(client: SupabaseClient, sourceId: string, openedTemplateId\?: string\)/);
-  const action = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const action = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(action, /await supplierBrandMatches\(client, current\.id, templateId\)/, "the window passes the opened template id");
   assert.match(action, /const familyRequired = families\.length > 0 && chosen\.length === 0/);
   assert.match(action, /buildPriceLines\(matches, templateId, bindings, \{ familyRequired(, rowNotes)? \}\)/);
 });
 
 test("the lines action returns the families, the chosen set and the missing ones, read only, for approvers", () => {
-  const action = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const action = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(action, /supplierSourceFamilies\(client, current\.id\)/);
   assert.match(action, /supplierListTemplateFamilies\(client, \{ definitionId: definition\.id \}\)/);
   assert.match(action, /supplierMissingTemplateFamilies\(client, definition\.id, current\.id\)/);

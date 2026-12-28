@@ -47,7 +47,7 @@ test("the wrapper passes the name through, and the older function (no key) still
 test("the loader, the lines action and the popup read the name and fall back to today's text", () => {
   const loader = readFileSync("lib/products/supplier-family-price-status-loader.ts", "utf8");
   assert.match(loader, /\.\.\.\(row\.checked_by_name\?\.trim\(\) \? \{ checkedByName: row\.checked_by_name\.trim\(\) \} : \{\}\)/, "a missing, null or blank name adds nothing");
-  const action = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const action = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(action, /checkedByName: newest\.checked_by_name\?\.trim\(\) \|\| null/);
   assert.match(action, /check: \{ checkedAt: string; valid: boolean; \/\*\* The checker's full name, when known\. \*\/ checkedByName: string \| null \} \| null/);
   const popup = readFileSync("components/quotations/supplier-price-lines-popup.tsx", "utf8");

@@ -140,6 +140,12 @@ export async function listClaudeChanges(client: SupabaseClient, args: { offset?:
         const edit = item.changes as unknown as { summary?: string };
         return { change_id: item.id, when: item.created_at, kind: "quotation_edit", summary: edit?.summary ?? null, undone: Boolean(item.undone_at) };
       }
+      if (item.action === "price_line_mappings") {
+        return { change_id: item.id, when: item.created_at, kind: "price_line_mappings", product: item.product_templates?.template_name ?? item.template_id, links: Array.isArray(item.changes) ? item.changes.length : 0, undone: Boolean(item.undone_at) };
+      }
+      if (item.action === "template_price_check") {
+        return { change_id: item.id, when: item.created_at, kind: "price_checked_mark", product: item.product_templates?.template_name ?? item.template_id, undone: Boolean(item.undone_at) };
+      }
       if (item.action === "material_group_link") {
         const link = (item.changes as unknown as LinkChange[])[0];
         return { change_id: item.id, when: item.created_at, kind: "material_group_link", product: item.product_templates?.template_name ?? item.template_id, material_group_id: link?.group_id ?? null, finishes_linked: link?.selection_mode === "full_group" ? "whole group" : link?.items ?? 0, undone: Boolean(item.undone_at) };
@@ -159,6 +165,16 @@ export async function undoClaudeChange(client: SupabaseClient, args: { change_id
     const result = await client.rpc("mcp_undo_quotation_edit", { p_change_id: data.id });
     if (result.error) throw new Error(result.error.message);
     return { undone: true, change_id: data.id, note: "The quotation lines, section titles and totals are back as they were before Claude's edit." };
+  }
+  if (data.action === "price_line_mappings") {
+    const result = await client.rpc("mcp_undo_price_line_mappings", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    return { undone: true, change_id: data.id, note: "The supplier price line links are back as they were before (new links switched off, nothing deleted). Product prices did not change." };
+  }
+  if (data.action === "template_price_check") {
+    const result = await client.rpc("mcp_undo_template_price_check", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    return { undone: true, change_id: data.id, note: "The price checked mark was taken off (nothing deleted). Product prices did not change." };
   }
   if (data.action === "material_group_link") {
     const result = await client.rpc("mcp_undo_material_link", { p_change_id: data.id });

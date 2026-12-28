@@ -112,7 +112,7 @@ test("the server action trusts only two ids, reads the version first, refuses un
   assert.equal((body.match(/await supplierMarkTemplateChecked\(/g) ?? []).length, 1);
   assert.match(body, /expectedPricingVersion: String\(template\.pricing_version\)/);
   assert.doesNotMatch(action, /supplierWrite|saveSupplierDecision|applySupplierReviewedPrice|confirmSupplier|completeSupplier|\.update\(|\.insert\(|\.delete\(|\.rpc\(/);
-  const lines = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const lines = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(lines, /sources\.push\(\{ definitionId: definition\.id, sourceId: current\.id,/);
   // Only the Supplier price lines popup calls it (see supplier-template-check-ui.test.mts); the selector and the builder never do.
   for (const file of ["components/quotations/product-library-selector.tsx", "components/quotations/local-quotation-builder.tsx"]) assert.doesNotMatch(readFileSync(file, "utf8"), /markTemplateSupplierPriceChecked/, file);
