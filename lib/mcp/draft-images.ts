@@ -68,13 +68,13 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
 type DraftKind = "product_template" | "material_batch" | "quote_picks" | "template_update";
 
 function unknownRows(rowIds: string[], known: Set<string>, kind: DraftKind = "product_template"): string[] {
-  return rowIds.filter((rowId) => !known.has(rowId) && !(kind === "product_template" && isMcpDraftProductImage(rowId)) && !((kind === "product_template" || kind === "template_update") && isMcpDraftPageImage(rowId)));
+  return rowIds.filter((rowId) => !known.has(rowId) && !((kind === "product_template" || kind === "template_update") && (isMcpDraftPageImage(rowId) || isMcpDraftProductImage(rowId))));
 }
 
 function unknownRowReason(kind: DraftKind): string {
   if (kind === "material_batch") return "These row ids are not material keys of the draft. Use each material's key.";
   if (kind === "quote_picks") return "These row ids are not manual item keys of the picks draft. Use each manual item's key (custom-1 ...) from save_quote_picks_draft.";
-  if (kind === "template_update") return "These row ids are not rows or accessory items of the saved product (or the id is used twice). Use the ids from get_template_update_kit with rows_only, or @page-1 to @page-2000 for whole price list pages to crop from.";
+  if (kind === "template_update") return "These row ids are not rows or accessory items of the saved product (or the id is used twice). Use the ids from get_template_update_kit with rows_only, @product-1 to @product-20 for product photos (then set_product_photo in edit_template_update_draft), or @page-1 to @page-2000 for whole price list pages to crop from.";
   return "These row ids are not in the draft's JSON. Use the exact id of each row or option item, @product-1 to @product-20 for the product's own reference images, or @page-1 to @page-2000 for whole price list pages to crop from.";
 }
 

@@ -102,8 +102,9 @@ export async function getProductDraftView(client: SupabaseClient, args: { draft_
       open_link: full.open_link ?? null,
       changes_total: changes.patches.length, changes: changes.patches,
       images: {
-        rows_total: images.filter((image) => !isMcpDraftPageImage(image.row_id)).length,
-        rows: images.filter((image) => !isMcpDraftPageImage(image.row_id)).map((image) => image.row_id).slice(0, 300),
+        rows_total: images.filter((image) => !isMcpDraftPageImage(image.row_id) && !isMcpDraftProductImage(image.row_id)).length,
+        rows: images.filter((image) => !isMcpDraftPageImage(image.row_id) && !isMcpDraftProductImage(image.row_id)).map((image) => image.row_id).slice(0, 300),
+        product: images.filter((image) => isMcpDraftProductImage(image.row_id)).map((image) => image.row_id),
         pages: images.filter((image) => isMcpDraftPageImage(image.row_id)).map((image) => image.row_id),
       },
     };

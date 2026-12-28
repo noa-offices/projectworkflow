@@ -133,9 +133,12 @@ export function TemplateReferenceImageFieldManager({
   templateId,
   onSlotsChange,
   draftImageUrls,
+  claudePhotoRequest,
 }: {
   /** Product photos Claude uploaded for this draft (short-lived private links). Copied once into the product's images, in order. */
   draftImageUrls?: string[];
+  /** Saved product, Claude changes draft: photos the person ticked, each for one Image slot (replacing what is there). Applied once per nonce. */
+  claudePhotoRequest?: { nonce: number; photos: Array<{ field: string; url: string }>; onDone?: (placed: number, failed: number) => void };
   /** Reports the live slot values (including pending, unsaved images) to the form. */
   onSlotsChange?: (slots: Array<{ field: string; value: string | null }>) => void;
   initialSlots: ImageSlotState[];
@@ -187,6 +190,32 @@ export function TemplateReferenceImageFieldManager({
       setDraftImageStatus(uploads.length === draftImageUrls.length ? `${uploads.length} product image${uploads.length === 1 ? "" : "s"} from Claude added and compressed. They are saved with the template.` : `${uploads.length} of ${draftImageUrls.length} product images from Claude added.`);
     })();
   }, [draftImageUrls, templateId]);
+  const claudePhotoNonce = useRef(0);
+  useEffect(() => {
+    if (!claudePhotoRequest || claudePhotoRequest.nonce === claudePhotoNonce.current || !claudePhotoRequest.photos.length) return;
+    claudePhotoNonce.current = claudePhotoRequest.nonce;
+    const request = claudePhotoRequest;
+    void (async () => {
+      setDraftImageStatus(`Adding ${request.photos.length} product photo${request.photos.length === 1 ? "" : "s"} from Claude...`);
+      const placed: Array<{ field: string; path: string; info: NonNullable<ImageSlotState["sessionUploadInfo"]> }> = [];
+      for (const photo of request.photos) {
+        try {
+          const response = await fetch(photo.url);
+          if (!response.ok) continue;
+          const blob = await response.blob();
+          const file = new File([blob], `claude-${photo.field}.${blob.type === "image/png" ? "png" : blob.type === "image/jpeg" ? "jpg" : "webp"}`, { type: blob.type || "image/webp" });
+          const compressed = await compressProductImage(file);
+          const upload = await uploadProductTemplateImage({ file: compressed.compressedFile, templateId });
+          placed.push({ field: photo.field, path: upload.path, info: { compressionApplied: compressed.compressionApplied, optimizedSizeBytes: compressed.compressedSizeBytes, originalSizeBytes: compressed.originalSizeBytes } });
+        } catch (error) {
+          console.error("CLAUDE CHANGES PRODUCT PHOTO ERROR", error);
+        }
+      }
+      if (placed.length) setSlots((current) => current.map((slot) => { const next = placed.find((item) => item.field === slot.field); return next ? { ...slot, sessionUploadInfo: next.info, value: next.path } : slot; }));
+      setDraftImageStatus(`${placed.length} of ${request.photos.length} product photo${request.photos.length === 1 ? "" : "s"} from Claude added. They are saved when you press Save Changes.`);
+      request.onDone?.(placed.length, request.photos.length - placed.length);
+    })();
+  }, [claudePhotoRequest, templateId]);
   const filledImageCount = slots.filter((slot) => slot.value).length;
   const hasReachedImageLimit = filledImageCount >= maxTemplateImages;
 

@@ -17,7 +17,7 @@ type AccessoryGroup = {
   conditional_configuration?: { role: "accessory" | "conditional_option" | "companion"; selection: "unrestricted" | "exactly_one" | "at_least_one" | "choose_multiple"; applicability: AccessoryModelApplicabilityRule[] };
 };
 
-function mapReviewedRule(rule: SmartReviewRule): AccessoryModelApplicabilityRule {
+export function mapReviewedRule(rule: SmartReviewRule): AccessoryModelApplicabilityRule {
   const target = smartReviewRuleTarget(rule);
   return {
     ...(rule.target && target ? { target } : { base_model_group_id: rule.baseModelGroupId, base_model_row_id: rule.baseModelRowId }),
