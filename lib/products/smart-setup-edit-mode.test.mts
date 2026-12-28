@@ -47,7 +47,8 @@ test("6-11: edit-mode header, local PDF crop, hidden coverage/source count, Back
   assert.ok(smart.includes("<SmartSetupCropAvailableContext.Provider value={cropAvailability}>"));
   assert.ok(staged.includes("{cropAvailable ? <button"), "per-row Crop from PDF link is hidden without a PDF");
   assert.ok(smart.includes('>Back to Template</button>'));
-  assert.ok(smart.includes('{editMode ? "Save Changes" : "Apply to Product Template"}'));
+  // Save Changes only where the button really saves (a saved template); a new template's review applies to the form.
+  assert.ok(smart.includes('{editMode && saveFeedback ? "Save Changes" : "Apply to Product Template"}'));
   assert.ok(smart.includes("+ Add More JSON"), "Add More JSON stays available");
 });
 
