@@ -231,3 +231,15 @@ export function attachExtraSubCategories<T extends { id: string; main_category_i
   const grouped = groupExtraSubIds(rows, templates, parentById);
   return templates.map((template) => withExtraCategories(template, grouped.get(template.id), parentById));
 }
+
+/**
+ * Main category a template should carry: the chosen one, otherwise the parent of the first selected
+ * sub category that has one (a sub category always sits under one main category). "" when neither exists.
+ */
+export function mainCategoryForSubs(currentMainId: string | null | undefined, subIds: readonly string[], parentById: ReadonlyMap<string, string | null>): string {
+  if (currentMainId) return currentMainId;
+  for (const id of subIds) { const parent = parentById.get(id); if (parent) return parent; }
+  return "";
+}
+
+export const MAIN_CATEGORY_REQUIRED_MESSAGE = "Main Category is required. Pick a Main Category, or pick a sub category and its Main Category fills in.";

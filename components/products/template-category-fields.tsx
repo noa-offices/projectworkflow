@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  mainCategoryForSubs,
   appendSubSelection,
   makePrimarySub,
   orderedSubSelection,
@@ -96,6 +97,7 @@ function CategorySelect({
   label,
   name,
   onChange,
+  required = false,
   value,
 }: {
   categories: CategoryOption[];
@@ -103,6 +105,7 @@ function CategorySelect({
   label: string;
   name: string;
   onChange?: (value: string) => void;
+  required?: boolean;
   value: string;
 }) {
   return (
@@ -114,6 +117,7 @@ function CategorySelect({
         name={name}
         value={value}
         onChange={onChange ? (event) => onChange(event.target.value) : undefined}
+        required={required}
         className="mt-1 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-emerald-800 focus:ring-2 focus:ring-emerald-900/10"
       >
         <option value="">None</option>
@@ -380,8 +384,12 @@ export function TemplateCategoryFields({
     setImageChoices(pruneImageChoices(imageChoices, imageOptions));
   }
   if (appendSubRequest && appendSubRequest.nonce !== appliedAppendNonce) {
+    const nextSubIds = appendSubSelection(selectedSubIds, appendSubRequest.ids);
     setAppliedAppendNonce(appendSubRequest.nonce);
-    setSelectedSubIds(appendSubSelection(selectedSubIds, appendSubRequest.ids));
+    setSelectedSubIds(nextSubIds);
+    // Subs from a Smart Setup import fill an empty Main Category with their parent.
+    const nextMain = mainCategoryForSubs(selectedMainCategoryId, nextSubIds, new Map(categories.map((category) => [category.id, category.parent_id])));
+    if (nextMain !== selectedMainCategoryId) setSelectedMainCategoryId(nextMain);
   }
   useEffect(() => {
     onMainChange?.(selectedMainCategoryId);
@@ -439,6 +447,7 @@ export function TemplateCategoryFields({
           label="Main Category"
           categories={mainCategoryOptions}
           helper={noCategoriesHelper}
+          required={allowQuickCreate}
           value={selectedMainCategoryId}
           onChange={(value) => {
             // Only the old primary sub is cleared; extra subs are kept.

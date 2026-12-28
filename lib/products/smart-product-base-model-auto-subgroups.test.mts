@@ -150,7 +150,9 @@ test("opted-in Mobile Pedestal inference assigns all 18 models across eight fami
 });
 
 test("only fresh Base/Model JSON validation opts into single-row families", () => {
-  const source = readFileSync("components/products/smart-product-json-import.tsx", "utf8");
+  // The initial subgroups moved to the shared Apply gate (also used by Claude's draft check); the screen calls it with its mode.
+  assert.match(readFileSync("components/products/smart-product-json-import.tsx", "utf8"), /setReviewedSubgroups\(initialSmartSetupReviewSubgroups\(nextDraft, mode\)\)/);
+  const source = readFileSync("lib/products/smart-setup-apply-gate.ts", "utf8");
   assert.match(source, /mode === "edit_existing"\s*\? inferBaseModelVisualSubgroups\(baseModelRows\)\s*:\s*inferBaseModelVisualSubgroups\(baseModelRows, undefined, \{ includeSingleRowFamilies: true \}\)/);
   assert.equal(source.match(/includeSingleRowFamilies:\s*true/g)?.length, 1);
 });

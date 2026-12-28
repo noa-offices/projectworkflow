@@ -122,6 +122,10 @@ function visibleFormSlots(slots: ImageSlotState[]) {
     : filledSlots;
 }
 
+/** Image 1 becomes the template's default image, so it is the main product photo. */
+export const MAIN_PRODUCT_PHOTO_LABEL = "Image 1 · Main product photo";
+export const PRODUCT_PHOTO_HINT = "Image 1 is the main product photo. Photos you supply go here. Row and accessory pictures are price list diagrams and sit on their own rows.";
+
 export function TemplateReferenceImageFieldManager({
   initialSlots,
   importDraft,
@@ -315,6 +319,7 @@ export function TemplateReferenceImageFieldManager({
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       {draftImageStatus ? <p className="text-xs font-semibold text-emerald-800 md:col-span-2 xl:col-span-4">{draftImageStatus}</p> : null}
+      <p className="text-xs text-zinc-500 md:col-span-2 xl:col-span-4">{PRODUCT_PHOTO_HINT}</p>
       {slots.map((slot) => (
         <input
           key={`hidden-${slot.field}`}
@@ -335,7 +340,7 @@ export function TemplateReferenceImageFieldManager({
       ))}
       {renderedSlots.map((slot, index) => {
         const isEmptyAddSlot = !slot.value;
-        const label = isEmptyAddSlot ? "Add image" : `Image ${index + 1}`;
+        const label = isEmptyAddSlot ? "Add image" : index === 0 ? MAIN_PRODUCT_PHOTO_LABEL : `Image ${index + 1}`;
 
         return (
           <div key={slot.field}>

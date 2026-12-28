@@ -17,11 +17,14 @@ function matrixName(matrix: ProductTemplateDraftPriceMatrix) {
 export function classifyDraftPriceMatrix(matrix: ProductTemplateDraftPriceMatrix): DraftPriceMatrixRoute {
   const name = matrixName(matrix);
   const familyContext = [matrix.label, ...matrix.rows.flatMap((row) => [row.label, row.displayName])].filter(Boolean).join(" ");
-  if (companionContext.test(familyContext)) {
-    return { kind: "companion", matrix, warning: null };
-  }
+  // Data shape decides first: a matrix with several price columns (finishes, leg types, grades ...)
+  // can only be Category / Matrix Pricing. Words such as "for Service Unit" in its row names must
+  // never send it to Accessory / Configuration, which supports one-column matrices only.
   if (matrix.columns.length !== 1 || !matrix.rows.length) {
     return { kind: "category_matrix", matrix, warning: null };
+  }
+  if (companionContext.test(familyContext)) {
+    return { kind: "companion", matrix, warning: null };
   }
   const column = matrix.columns[0];
   const columnLabel = column.label ?? column.id;
