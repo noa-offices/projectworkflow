@@ -5,6 +5,7 @@ import { mapDraftPriceMatricesToCategoryGroups } from "./product-template-draft-
 import { mapDraftModularPricing } from "./product-template-draft-modular-adapter";
 import { mapDraftOptionGroupsToAccessories } from "./product-template-draft-accessory-adapter";
 import { PricingColumnIdentityError } from "./pricing-category-columns";
+import { SmartSetupLostRowsError, smartSetupLostRowMessages, smartSetupRowAccounting } from "./smart-setup-row-accounting";
 import { draftForSmartSetupReviewApply, smartReviewMatrixOverrides, type SmartSetupReviewRoutingPlan } from "./smart-product-review-routing";
 
 type WorkstationSubgroups = Parameters<typeof mapDraftWorkstationPricing>[1];
@@ -14,7 +15,7 @@ export type SmartSetupApplySubgroups = Array<{ pricingType: string; subgroups?: 
 export function mapSmartDraftForApply(draft: ProductTemplateDraft, routingPlan?: SmartSetupReviewRoutingPlan, subgroupAssignments: SmartSetupApplySubgroups = []) {
   const applyDraft = routingPlan ? draftForSmartSetupReviewApply(draft, routingPlan) : draft;
   const matrixRouting = routingPlan ? smartReviewMatrixOverrides(routingPlan) : undefined;
-  return {
+  const mapped = {
     applyDraft,
     matrixRouting,
     workstation: mapDraftWorkstationPricing(applyDraft, subgroupAssignments.find((entry) => entry.pricingType === "workstation")?.subgroups),
@@ -23,6 +24,17 @@ export function mapSmartDraftForApply(draft: ProductTemplateDraft, routingPlan?:
     modularResult: mapDraftModularPricing(applyDraft),
     accessoryResult: mapDraftOptionGroupsToAccessories(applyDraft, routingPlan),
   };
+  return mapped;
+}
+
+/** Apply's mapping plus the row count check: refuses when any row that is not set to Skip would be dropped. */
+export function mapSmartDraftForApplyChecked(draft: ProductTemplateDraft, routingPlan?: SmartSetupReviewRoutingPlan, subgroupAssignments: SmartSetupApplySubgroups = []) {
+  const mapped = mapSmartDraftForApply(draft, routingPlan, subgroupAssignments);
+  if (routingPlan) {
+    const lost = smartSetupLostRowMessages(smartSetupRowAccounting(draft, routingPlan, mapped));
+    if (lost.length) throw new SmartSetupLostRowsError(lost);
+  }
+  return mapped;
 }
 
 export type SmartSetupApplyProblem = { message: string; details: string };
@@ -30,7 +42,7 @@ export type SmartSetupApplyProblem = { message: string; details: string };
 /** Plain-English message plus the technical text for a small "Details" part. */
 export function describeSmartSetupApplyError(error: unknown): SmartSetupApplyProblem {
   const details = error instanceof Error ? error.message : typeof error === "string" ? error : "Unknown error.";
-  return { message: error instanceof PricingColumnIdentityError ? details : "Something went wrong while applying the imported data. Nothing was changed.", details };
+  return { message: error instanceof PricingColumnIdentityError || error instanceof SmartSetupLostRowsError ? details : "Something went wrong while applying the imported data. Nothing was changed.", details };
 }
 
 /** Dry run of Apply. Returns null when the mapping works, otherwise the reason Apply would fail. */

@@ -69,6 +69,7 @@ export async function saveProductDraft(
     warnings_total: report.warnings_total,
     warnings: report.warnings,
     summary: report.summary,
+    row_counts: report.row_counts,
   };
 }
 

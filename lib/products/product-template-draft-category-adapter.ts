@@ -4,9 +4,8 @@ import { routeDraftPriceMatrices, type DraftPriceMatrixRoute } from "./product-t
 export function mapDraftPriceMatricesToCategoryGroups(draft: ProductTemplateDraft, matrixRouting: Record<string, DraftPriceMatrixRoute["kind"]> = {}) {
   const routing = routeDraftPriceMatrices(draft, matrixRouting);
   const warnings: string[] = [...routing.warnings];
-  const groups = routing.routes.filter((route) => route.kind === "category_matrix").map((route) => route.matrix).filter((matrix) => {
-    const modular = /modular/i.test(matrix.label ?? ""); if (modular) warnings.push(`Price matrix '${matrix.label ?? matrix.id}' was not applied to Finish / Category Pricing because it appears to belong to Modular Pricing.`); return !modular;
-  }).map((matrix, groupIndex) => {
+  const groups = routing.routes.filter((route) => route.kind === "category_matrix").map((route) => route.matrix) // the route decides; a label such as "Modular Units" never drops a matrix
+    .map((matrix, groupIndex) => {
     const columns = matrix.columns.map((column) => column.id);
     const priceColumns = (() => {
       try { return pricingColumns({ price_columns: matrix.columns.map((column) => ({ id: column.id, label: column.label ?? column.id, ...(column.dimensionCode ? { dimension_code: column.dimensionCode } : {}) })) }); }

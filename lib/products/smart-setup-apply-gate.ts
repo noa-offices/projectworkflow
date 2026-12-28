@@ -5,7 +5,8 @@ import { ACCESSORY_REVIEW_REQUIRED_MESSAGE, createReviewedProductTemplateDraft, 
 import { smartSetupBlockingIssues, type SmartSetupBlockingIssue } from "./smart-product-review-issues";
 import { createSmartSetupReviewRouting, validateSmartSetupReviewRouting, type SmartSetupReviewRoutingPlan } from "./smart-product-review-routing";
 import { canonicalSubgroupsForSmartSetupApply, type SmartReviewedPricingSubgroups } from "./smart-product-row-images";
-import { describeSmartSetupApplyError, previewSmartSetupApply } from "./smart-setup-apply-preview";
+import { describeSmartSetupApplyError, mapSmartDraftForApply, type SmartSetupApplyProblem } from "./smart-setup-apply-preview";
+import { smartSetupLostRowMessages, smartSetupRowAccounting, type SmartSetupRowAccounting } from "./smart-setup-row-accounting";
 import { structuralSupportUnresolvedCompatibility } from "./structural-support-compatibility";
 
 /**
@@ -25,18 +26,24 @@ export function initialSmartSetupReviewSubgroups(draft: ProductTemplateDraft, mo
   };
 }
 
+/** Runs Apply's own mapping without changing anything, and counts the rows it would put in the template. */
+export function smartSetupApplyDryRun(draft: ProductTemplateDraft, plan: SmartSetupReviewRoutingPlan, subgroups: SmartReviewedPricingSubgroups): { problem: SmartSetupApplyProblem | null; accounting: SmartSetupRowAccounting | null; mapped: ReturnType<typeof mapSmartDraftForApply> | null } {
+  try {
+    const mapped = mapSmartDraftForApply(reviewedProductTemplateDraftForApply(draft), plan, canonicalSubgroupsForSmartSetupApply(draft, plan, subgroups));
+    return { problem: null, accounting: smartSetupRowAccounting(draft, plan, mapped), mapped };
+  } catch (error) { return { problem: describeSmartSetupApplyError(error), accounting: null, mapped: null }; }
+}
+
 /** Same checks, in the same order, that disable Apply on the Smart Setup screen. `draft` is the reviewed draft. */
 export function smartSetupApplyBlockingIssues(draft: ProductTemplateDraft, plan: SmartSetupReviewRoutingPlan, subgroups: SmartReviewedPricingSubgroups): SmartSetupBlockingIssue[] {
   const routing = validateSmartSetupReviewRouting(draft, plan);
   const structural = structuralSupportUnresolvedCompatibility(draft, plan.routes, subgroups)
     .map((entry) => `${plan.routes.find((route) => route.key === `option:${entry.groupId}`)?.sourceName ?? "Structural Support"} has an unresolved Compatible Main Products target on "${entry.itemLabel}".`);
   // Dry run of Apply: the same mapping, only once routing itself is valid.
-  let preview: ReturnType<typeof previewSmartSetupApply> = null;
-  if (routing.valid) {
-    try { preview = previewSmartSetupApply(reviewedProductTemplateDraftForApply(draft), plan, canonicalSubgroupsForSmartSetupApply(draft, plan, subgroups)); }
-    catch (error) { preview = describeSmartSetupApplyError(error); }
-  }
+  const { problem: preview, accounting } = routing.valid ? smartSetupApplyDryRun(draft, plan, subgroups) : { problem: null, accounting: null };
   const previewMessages = preview ? [preview.message === preview.details ? preview.message : `${preview.message} Details: ${preview.details}`] : [];
+  // Rows that are not set to Skip but would not reach the template block Apply, by name.
+  if (accounting) previewMessages.push(...smartSetupLostRowMessages(accounting));
   return smartSetupBlockingIssues({
     routes: plan.routes,
     routingErrors: [...routing.errors, ...structural, ...previewMessages],
@@ -49,5 +56,8 @@ export function smartSetupApplyBlockingIssues(draft: ProductTemplateDraft, plan:
 export function smartSetupDraftApplyCheck(parsedDraft: ProductTemplateDraft, mode: "import" | "edit_existing" = "import") {
   const draft = createReviewedProductTemplateDraft(parsedDraft);
   const plan = createSmartSetupReviewRouting(draft);
-  return { draft, plan, issues: smartSetupApplyBlockingIssues(draft, plan, initialSmartSetupReviewSubgroups(draft, mode)) };
+  const subgroups = initialSmartSetupReviewSubgroups(draft, mode);
+  const issues = smartSetupApplyBlockingIssues(draft, plan, subgroups);
+  const dryRun = validateSmartSetupReviewRouting(draft, plan).valid ? smartSetupApplyDryRun(draft, plan, subgroups) : { problem: null, accounting: null, mapped: null };
+  return { draft, plan, issues, accounting: dryRun.accounting, mapped: dryRun.mapped };
 }
