@@ -24,7 +24,7 @@ const asText = (value: unknown) => typeof value === "string" ? value : "";
 const asJson = (value: unknown) => JSON.stringify(Array.isArray(value) ? value : []);
 
 /** The saved template as the Smart Setup workspace the Prices Only screen compares against. */
-async function savedWorkspace(client: SupabaseClient, templateId: string) {
+export async function savedWorkspace(client: SupabaseClient, templateId: string) {
   const template = unwrap(await client.from("product_templates").select(TEMPLATE_COLUMNS).eq("id", templateId).maybeSingle(), "the product") as Row | null;
   if (!template) throw new Error("No product with that id is visible to you.");
   const snapshot: Record<string, string> = {

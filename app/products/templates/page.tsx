@@ -555,7 +555,7 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
     .eq("id", draftId)
     .maybeSingle<{ id: string; title: string; brand_id: string | null; payload: unknown; status: string; kind: string; target_record_id?: string | null; created_by: string }>();
   if (error || !data || data.status !== "pending") return null;
-  if (data.kind !== "product_template" && data.kind !== "template_price_update") return null;
+  if (data.kind !== "product_template" && data.kind !== "template_price_update" && data.kind !== "template_update") return null;
   // Image hints travel beside the product JSON, never inside what Smart Setup validates.
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
   const allImages = data.kind === "product_template" ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
@@ -3063,7 +3063,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                           defaultSubCategoryId={templateFormDefaultSubCategoryId}
                           existingImportDraft={quoteImportMode === "existing" ? quoteImportDraft as ClientQuotationRowImportDraft | null : null}
                           key={template.pricing_version}
-                          mcpDraft={editTemplateId === template.id && mcpDraft?.kind === "template_price_update" && mcpDraft.targetId === template.id ? mcpDraft : null}
+                          mcpDraft={editTemplateId === template.id && (mcpDraft?.kind === "template_price_update" || mcpDraft?.kind === "template_update") && mcpDraft.targetId === template.id ? mcpDraft : null}
                           importDraft={quoteImportMode === "existing" ? quoteImportDraft : null}
                           importMode={quoteImportMode === "existing" ? "existing" : ""}
                           returnTo={returnTo || withHash(

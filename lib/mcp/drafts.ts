@@ -12,7 +12,7 @@ import { brandPriceCheckLink } from "./brand-price-check";
 const DRAFT_PAGE = "https://erp.noaoffices.com/products/manage?addTemplate=1&mcpDraft=";
 const MAX_JSON_CHARS = 1_500_000;
 
-export type DraftKind = "product_template" | "template_price_update" | "brand_price_check";
+export type DraftKind = "product_template" | "template_price_update" | "template_update" | "brand_price_check";
 
 function failed(what: string, error: { message?: string; code?: string } | null): never {
   console.error("[mcp] draft write failed", { what, code: error?.code });
@@ -86,6 +86,7 @@ function openLink(row: { id: string; kind: string; status: string; target_record
   if (row.status !== "pending") return null;
   if (row.kind === "brand_price_check") return row.brand_id ? brandPriceCheckLink(row.brand_id, row.id) : null;
   if (row.kind === "template_price_update") return row.target_record_id ? priceDraftLink(row.target_record_id, row.id) : null;
+  if (row.kind === "template_update") return row.target_record_id ? priceDraftLink(row.target_record_id, row.id) : null;
   if (row.kind === "quote_picks") return quotePicksLink(row.id, row.target_record_id);
   if (row.kind === "material_batch") return materialDraftLink(row.id);
   return draftLink(row.id);

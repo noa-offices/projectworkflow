@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { compareManufacturerUpdate, type ManufacturerUpdateDiff, type ManufacturerUpdateWorkspace } from "@/lib/products/manufacturer-update-diff";
 import { defaultManufacturerFieldSelection, manufacturerFieldPatchKey, manufacturerFieldPatches, manufacturerPatchGroups, selectedManufacturerFieldPatches, type ManufacturerFieldPatch, type ManufacturerUpdateSectionKey } from "@/lib/products/manufacturer-field-patches";
 import { formatManufacturerPrice, manufacturerReviewTitle } from "@/lib/products/manufacturer-price-review";
@@ -29,13 +29,15 @@ function FieldRow({ patch, selected, onChange }: { patch: ManufacturerFieldPatch
   return <div className="border-t border-zinc-100 py-3 first:border-t-0 first:pt-0"><div className="text-xs font-semibold text-zinc-700">{labels[patch.field] ?? patch.field}{patch.scope === "row" && patch.columnLabel ? ` · ${patch.columnLabel}` : ""}</div><div className="mt-2 grid gap-3 text-xs md:grid-cols-2"><div><span className="font-semibold text-zinc-500">Current</span><p className="mt-1 whitespace-pre-wrap leading-5">{valueText(patch, patch.currentValue)}</p></div><div><span className="font-semibold text-zinc-500">Incoming</span><p className="mt-1 whitespace-pre-wrap leading-5">{valueText(patch, patch.incomingValue, true)}</p></div></div><label className="mt-2 flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={selected} onChange={(event) => onChange(event.target.checked)} />Use Incoming</label></div>;
 }
 
-export function ManufacturerSelectedSectionsDialog({ current, onApply, onClose }: { current: ManufacturerUpdateWorkspace; onApply: (patches: ManufacturerFieldPatch[], actions: ManufacturerItemAction[]) => { ok: true } | { ok: false; message: string }; onClose: () => void }) {
-  const [rawJson, setRawJson] = useState(""); const [error, setError] = useState(""); const [diff, setDiff] = useState<ManufacturerUpdateDiff | null>(null); const [incoming, setIncoming] = useState<ProductTemplateDraft | null>(null);
+export function ManufacturerSelectedSectionsDialog({ current, initialRawJson, onApply, onClose }: { /** JSON already pasted (a Claude template update draft); compared once when the dialog opens. */ initialRawJson?: string; current: ManufacturerUpdateWorkspace; onApply: (patches: ManufacturerFieldPatch[], actions: ManufacturerItemAction[]) => { ok: true } | { ok: false; message: string }; onClose: () => void }) {
+  const [rawJson, setRawJson] = useState(initialRawJson ?? ""); const [error, setError] = useState(""); const [diff, setDiff] = useState<ManufacturerUpdateDiff | null>(null); const [incoming, setIncoming] = useState<ProductTemplateDraft | null>(null);
   const [selectedSections, setSelectedSections] = useState<Set<ManufacturerUpdateSectionKey>>(new Set()); const [selected, setSelected] = useState<Set<string>>(new Set());
   const [newActions, setNewActions] = useState<Record<string, ManufacturerNewItemAction>>({}); const [inactive, setInactive] = useState<Set<string>>(new Set());
   const patches = useMemo(() => diff && incoming ? manufacturerFieldPatches(diff, current, incoming) : [], [current, diff, incoming]);
   const visibleSections = sections.filter(([key]) => patches.some((patch) => patch.section === key) || key !== "template" && diff && Object.values(sectionStats(diff, key)).some(Boolean));
   const validate = () => { const parsed = parseSmartProductJsonImport(rawJson); if (parsed.kind !== "valid" || !parsed.validation.draft) { setError(parsed.kind === "validation" ? parsed.validation.errors.map((item) => `${item.path}: ${item.message}`).join(" ") : "message" in parsed ? parsed.message : "Invalid JSON."); return; } const nextDiff = compareManufacturerUpdate(current, parsed.validation.draft); setIncoming(parsed.validation.draft); setDiff(nextDiff); setError(""); setSelectedSections(new Set()); setSelected(new Set()); setNewActions({}); setInactive(new Set()); };
+  const autoCompared = useRef(false);
+  useEffect(() => { if (autoCompared.current || !initialRawJson) return; autoCompared.current = true; validate(); });
   const toggleSection = (section: ManufacturerUpdateSectionKey, checked: boolean) => { const nextSections = new Set(selectedSections); if (checked) nextSections.add(section); else nextSections.delete(section); setSelectedSections(nextSections); setSelected((currentSelected) => { const next = new Set(currentSelected); patches.filter((patch) => patch.section === section).forEach((patch) => next.delete(manufacturerFieldPatchKey(patch))); if (checked) defaultManufacturerFieldSelection(patches, new Set([section])).forEach((key) => next.add(key)); return next; }); };
   const accepted = selectedManufacturerFieldPatches(patches, selectedSections, selected);
   const candidates = diff ? Object.values(diff.sections).flatMap((section) => section.newCandidates) : []; const notFound = diff ? Object.values(diff.sections).flatMap((section) => section.notFoundInImportedSource) : [];
