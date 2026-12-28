@@ -146,6 +146,10 @@ export async function listClaudeChanges(client: SupabaseClient, args: { offset?:
       if (item.action === "template_price_check") {
         return { change_id: item.id, when: item.created_at, kind: "price_checked_mark", product: item.product_templates?.template_name ?? item.template_id, undone: Boolean(item.undone_at) };
       }
+      if (item.action === "template_links") {
+        const links = Array.isArray(item.changes) ? item.changes as unknown as Array<{ op?: string }> : [];
+        return { change_id: item.id, when: item.created_at, kind: "product_links", product: item.product_templates?.template_name ?? (item.template_id ? item.template_id : "several products"), links_added: links.filter((link) => link.op === "add").length, links_changed: links.filter((link) => link.op === "change").length, links_switched_off: links.filter((link) => link.op === "remove").length, undone: Boolean(item.undone_at) };
+      }
       if (item.action === "material_group_link") {
         const link = (item.changes as unknown as LinkChange[])[0];
         return { change_id: item.id, when: item.created_at, kind: "material_group_link", product: item.product_templates?.template_name ?? item.template_id, material_group_id: link?.group_id ?? null, finishes_linked: link?.selection_mode === "full_group" ? "whole group" : link?.items ?? 0, undone: Boolean(item.undone_at) };
@@ -175,6 +179,11 @@ export async function undoClaudeChange(client: SupabaseClient, args: { change_id
     const result = await client.rpc("mcp_undo_template_price_check", { p_change_id: data.id });
     if (result.error) throw new Error(result.error.message);
     return { undone: true, change_id: data.id, note: "The price checked mark was taken off (nothing deleted). Product prices did not change." };
+  }
+  if (data.action === "template_links") {
+    const result = await client.rpc("mcp_undo_template_links", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    return { undone: true, change_id: data.id, note: "The product links of this batch are back as they were (links Claude added are switched off, nothing deleted). Quotation lines already saved are not changed." };
   }
   if (data.action === "material_group_link") {
     const result = await client.rpc("mcp_undo_material_link", { p_change_id: data.id });
