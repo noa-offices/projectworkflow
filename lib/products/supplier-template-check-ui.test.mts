@@ -83,7 +83,7 @@ test("already checked shows 'Checked on <date>'; edited since the check shows th
   assert.ok(bar.indexOf("source.check?.valid") < bar.indexOf("if (!verdict.ok) return null"), "a valid check shows the date even if lines changed shape later");
   assert.match(bar, /\{source\.check \? <p className="mb-1 text-sm font-medium text-amber-900">Prices changed since the last check<\/p> : null\}/);
   assert.ok(bar.indexOf("Prices changed since the last check") < bar.indexOf(">Mark prices as checked</button>"), "the message sits above the green button");
-  const lines = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const lines = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(lines, /supplierLatestTemplateChecks\(client, \[template\.brand_id\]\)/);
   assert.match(lines, /valid: String\(newest\.pricing_version\) === String\(template\.pricing_version\)/);
   assert.match(lines, /"id,brand_id,pricing_version"/);

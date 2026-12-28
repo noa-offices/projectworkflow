@@ -1,5 +1,6 @@
 "use server";
 
+import { supplierBindingRows } from "@/lib/products/supplier-binding-rows";
 import { revalidatePath } from "next/cache";
 import { compactAfterSupplierImport } from "@/lib/products/supplier-post-import-compaction";
 import { supplierRefreshReviewAfterMapping } from "@/lib/products/supplier-price-repository";
@@ -11,7 +12,6 @@ import { normalizeSupplierRows } from "@/lib/products/supplier-price-import";
 import { archiveBlockingSource, describeImportedSource, findSourceReviewBatch, validateReplacementRequest, verifyReplacement } from "@/lib/products/supplier-replacement";
 import { cancelIncompleteSupplierImport, continueIncompleteSupplierCleanup, supplierIncompleteImports, supplierSourceUploadProgress } from "@/lib/products/supplier-import-cancel";
 import { assertFileNotAlreadyImported, assertLinkAllowed, assertNoOtherOpenReview, checkImportFileForBrand, completeReplacement } from "@/lib/products/supplier-live-list-server";
-import { sharedBaselineDrift } from "@/lib/products/supplier-price-matching";
 import { supplierCreateReviewBatch, supplierApplyReviewedPrice, supplierCompleteReview, supplierCompletionReadiness, supplierConfirmUnchangedPrice, supplierExcludeTargetFromSource, supplierBulkApplyChanged, supplierBulkConfirmUnchanged, supplierFamilyUnchangedMatchKeys, supplierBulkExcludeMissing, supplierBrandTargets, supplierSource, supplierSourceInspectorDetail, supplierSourceInspectorSearch, supplierWrite } from "@/lib/products/supplier-price-repository";
 
 import { supplierListTemplateFamilies, supplierMissingTemplateFamilies, supplierRemoveBinding, supplierSetTemplateFamilies, supplierSourceFamilies } from "@/lib/products/supplier-price-repository";
@@ -180,16 +180,8 @@ export async function saveSupplierDimension(rule: { brand_id: string; template_i
 export async function confirmSupplierBindings(brandId: string, proposals: Array<{ code: string; price_field: string; source_dimension: string; kind: "alias" | "shared" | "disambiguation"; target_keys: string[]; expected_targets: Array<{ key: string; pricing_version: string; price: number | null; currency: string }> }>) {
   const { client } = await approver();
   if (!proposals.length || proposals.length > 500) throw Error("Select 1–500 bindings.");
-  const { targets } = await supplierBrandTargets(client, brandId); const index = new Map(targets.map((target) => [target.key, target]));
-  const bindings = proposals.map((proposal) => {
-    if (!proposal.code || !["alias", "shared", "disambiguation"].includes(proposal.kind) || !proposal.target_keys.length || new Set(proposal.target_keys).size !== proposal.target_keys.length) throw Error("Invalid explicit binding.");
-    const selected = proposal.target_keys.map((key) => { const target = index.get(key); if (!target) throw Error("Binding target unavailable in this Brand."); return target; });
-    if (!Array.isArray(proposal.expected_targets) || selected.some((target) => !proposal.expected_targets.some((expected) => expected.key === target.key && expected.pricing_version === target.pricing_version && expected.price === target.price && expected.currency === target.currency))) throw Error("Displayed target baseline changed or is missing. Refresh before confirming.");
-    if (proposal.kind !== "shared" && selected.length !== 1) throw Error("Alias/disambiguation requires exactly one target; use explicit shared approval for multiple targets.");
-    if (selected.some((target) => target.price_field !== proposal.price_field)) throw Error("Binding price-field mismatch.");
-    if (proposal.kind === "shared" && (selected.length < 2 || sharedBaselineDrift(selected))) throw Error("Shared baseline drift requires individual review.");
-    return { ...proposal, brand_id: brandId, baseline_snapshot: selected };
-  });
+  const { targets } = await supplierBrandTargets(client, brandId);
+  const bindings = supplierBindingRows(targets, brandId, proposals);
   await supplierWrite(client, "bindings", { bindings }); revalidatePath(workspacePath);
 }
 export async function supplierProfileForImport(profileId: string) {

@@ -48,7 +48,7 @@ test("d: a changed price gives an Apply line only for the opened product's row; 
   const apply = result.filter((l) => l.apply);
   assert.equal(apply.length, 1);
   assert.equal(apply[0].apply!.targetKey, "F|F-LG6", "never a row of the other product");
-  const actions = readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8");
+  const actions = (readFileSync("components/quotations/supplier-price-lines-actions.ts", "utf8") + readFileSync("lib/products/supplier-template-price-lines.ts", "utf8"));
   assert.match(actions, /supplierBrandMatches\(client, current\.id, templateId\)/);
   assert.match(actions, /stored\.targets\.length > 1 && stored\.targets\.some\(\(target\) => target\.key === line\.apply!\.targetKey\)\) otherProduct\.add\(line\.key\)/);
   assert.match(actions, /otherProduct\.has\(line\.key\) \? "other_product" as const : "old_review" as const/);
