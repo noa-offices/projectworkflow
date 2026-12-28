@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { validateCommercialDraft } from "../products/product-template-commercial-validation";
 import { parseSmartProductJsonImport } from "../products/smart-product-json-import";
-import { smartSetupDraftApplyCheck } from "../products/smart-setup-apply-gate";
+import { initialSmartSetupReviewSubgroups, smartSetupDraftApplyCheck } from "../products/smart-setup-apply-gate";
+import { smartSetupRootCauses } from "../products/smart-setup-root-causes";
 import { MAX_ROWS, trim, unwrap } from "./format";
 
 type Note = { where: string; message: string };
@@ -25,7 +26,11 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
   const draft = "validation" in parsed && parsed.kind === "valid" ? parsed.validation.draft : null;
   if (draft) {
     // The same checks that disable Apply on the Smart Setup screen, with the default destinations it opens with.
-    for (const issue of smartSetupDraftApplyCheck(draft).issues) blocking.push(note("apply", issue.text));
+    // Many issues from one wrong destination are reported once, as their root cause.
+    const applyCheck = smartSetupDraftApplyCheck(draft);
+    const causes = applyCheck.issues.length ? smartSetupRootCauses(applyCheck.draft, applyCheck.plan, initialSmartSetupReviewSubgroups(applyCheck.draft)) : { causes: [], explainedIssueTexts: [] as string[] };
+    for (const cause of causes.causes) blocking.push(note("apply root cause", `${cause.text} (${cause.explainedIssueCount} issues; Smart Setup's Fix all does this.)`));
+    for (const issue of applyCheck.issues) if (!causes.explainedIssueTexts.includes(issue.text)) blocking.push(note("apply", issue.text));
     for (const finding of validateCommercialDraft(draft)) {
       const { kind, groupId, rowId, columnId, itemId, field } = finding.location;
       warnings.push(note([kind, groupId, rowId, columnId, itemId, field].filter(Boolean).join(" / "), `${finding.title}: ${finding.message}`));

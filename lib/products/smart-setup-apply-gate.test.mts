@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checkProductJson } from "../mcp/product-json.js";
 import { parseSmartProductJsonImport } from "./smart-product-json-import.js";
-import { smartSetupDraftApplyCheck } from "./smart-setup-apply-gate.js";
+import { initialSmartSetupReviewSubgroups, smartSetupApplyBlockingIssues, smartSetupDraftApplyCheck } from "./smart-setup-apply-gate.js";
+import { smartRouteWithDestination } from "./smart-product-review-routing.js";
+import { smartSetupRootCauses } from "./smart-setup-root-causes.js";
 
 // Shape of the "Enosi" desk draft: price matrices with two leg-finish columns, desk rows named
 // "for Service Unit", and accessory rules that point at those matrix rows.
@@ -87,4 +89,28 @@ test("the draft check passes the Enosi-like draft that Apply accepts", async () 
   const report = await checkProductJson(null as never, { json: enosiLikeJson() });
   assert.deepEqual(report.blocking, []);
   assert.equal(report.status, "ok");
+});
+
+test("many issues from matrices set to Accessory show one root cause, and Fix all clears them", () => {
+  const { draft, plan } = smartSetupDraftApplyCheck(parsed(enosiLikeJson()));
+  // What Enosi opened with before: desk matrices routed to Accessory / Configuration.
+  const wrong = { ...plan, routes: plan.routes.map((route) => route.sourceKind === "matrix" ? smartRouteWithDestination(draft, route, "accessory") : route) };
+  const subgroups = initialSmartSetupReviewSubgroups(draft);
+  const issues = smartSetupApplyBlockingIssues(draft, wrong, subgroups);
+  assert.ok(issues.length >= 3, "the wrong routing must block Apply");
+  const report = smartSetupRootCauses(draft, wrong, subgroups);
+  assert.equal(report.causes.length, 1);
+  assert.match(report.causes[0].text, /2 groups .* are set to Accessory \/ Configuration, but other groups' rules point at their rows\. Change them to Category \/ Matrix Pricing\./);
+  assert.equal(report.causes[0].explainedIssueCount, issues.length);
+  assert.deepEqual(report.causes[0].routeKeys.sort(), ["matrix:foil", "matrix:glass"]);
+  assert.ok(report.fixAll);
+  assert.deepEqual(smartSetupApplyBlockingIssues(draft, report.fixAll!, subgroups), []);
+  assert.equal(report.fixAll!.routes.find((route) => route.key === "matrix:foil")?.destination, "category_matrix");
+});
+
+test("no root cause is offered when Apply is not blocked", () => {
+  const { draft, plan } = smartSetupDraftApplyCheck(parsed(enosiLikeJson()));
+  const report = smartSetupRootCauses(draft, plan, initialSmartSetupReviewSubgroups(draft));
+  assert.deepEqual(report.causes, []);
+  assert.equal(report.fixAll, null);
 });
