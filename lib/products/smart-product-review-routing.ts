@@ -268,7 +268,8 @@ export function validateSmartSetupReviewRouting(draft: ProductTemplateDraft, pla
       if (rule.fixedQuantity !== undefined && (!Number.isInteger(rule.fixedQuantity) || rule.fixedQuantity <= 0)) errors.push(`${route.sourceName} has an invalid fixed quantity.`);
       if (rule.scaleWithTargetQuantity === true && rule.fixedQuantity === undefined) errors.push(`${route.sourceName} quantity scaling requires a fixed quantity.`);
       if (rule.scaleWithTargetQuantity === true && target?.kind !== "modular" && target?.kind !== "option_item" && target?.kind !== "base_model") errors.push(`${route.sourceName} quantity scaling is only supported for Modular, option item or Base/Model targets.`);
-      if (route.accessory?.selection === "required_exactly_one" && rule.scaleWithTargetQuantity !== true && rule.fixedQuantity !== undefined && rule.fixedQuantity !== 1) errors.push(`${route.sourceName} must use fixed quantity 1 for Required / Exactly One.`);
+      // A main product row may need N units of the one chosen item (2 top access per table); a connected option item stays at 1.
+      if (target?.kind === "option_item" && route.accessory?.selection === "required_exactly_one" && rule.scaleWithTargetQuantity !== true && rule.fixedQuantity !== undefined && rule.fixedQuantity !== 1) errors.push(`${route.sourceName} must use fixed quantity 1 for Required / Exactly One.`);
       if (route.accessory?.selection === "required_exactly_one" && rule.scaleWithTargetQuantity === true) errors.push(`${route.sourceName} quantity scaling cannot use Required / Exactly One.`);
       if (target?.kind === "option_item" && route.accessory?.selection === "optional_exactly_one") {
         if (rule.scaleWithTargetQuantity === true) errors.push(`${route.sourceName} quantity scaling cannot use Exactly One.`);
