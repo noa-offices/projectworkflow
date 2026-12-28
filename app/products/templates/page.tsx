@@ -52,6 +52,7 @@ import { LinkedFamilyTemplatePicker } from "@/components/products/linked-family-
 import { ProductTemplateForm } from "@/components/products/product-template-form";
 import { SupplierPriceLinesAction } from "@/components/quotations/supplier-price-lines-popup";
 import { parseSourceImageHints } from "@/lib/products/source-image-hints";
+import { templateChangesPayload } from "@/lib/products/template-change-patches";
 import { MCP_DRAFT_IMAGE_BUCKET, isMcpDraftPageImage, isMcpDraftProductImage, latestMcpDraftImages, mcpDraftImageFolder, mcpDraftProductImageOrder } from "@/lib/products/mcp-draft-images";
 import { requireProductLibraryManager } from "@/lib/auth";
 import { canReviewBrandPrices } from "@/lib/products/brand-price-permissions";
@@ -560,10 +561,13 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
   if (data.kind !== "product_template" && data.kind !== "template_price_update" && data.kind !== "template_update") return null;
   // Image hints travel beside the product JSON, never inside what Smart Setup validates.
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
-  const allImages = data.kind === "product_template" ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
+  // A template update "changes" draft: small changes by id and row images for the saved product (no product JSON).
+  const changes = data.kind === "template_update" ? templateChangesPayload(data.payload) : null;
+  const allImages = data.kind === "product_template" || changes ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
   const images = allImages.filter((image) => !isMcpDraftProductImage(image.rowId));
   const sortedProductImages = allImages.filter((image) => isMcpDraftProductImage(image.rowId)).sort((a, b) => mcpDraftProductImageOrder(a.rowId) - mcpDraftProductImageOrder(b.rowId));
   const productImages = sortedProductImages.map((image) => image.url);
+  if (changes) return { images, productImages: [], productImageRows: [], id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: "", imageHints: [], changes: changes.patches };
   return { images, productImages, productImageRows: sortedProductImages.map((image) => image.rowId), id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
 }
 

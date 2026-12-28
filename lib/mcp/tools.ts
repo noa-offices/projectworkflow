@@ -15,7 +15,7 @@ import { applyBrandPriceCheck, canApplyWithClaude, listClaudeChanges, previewBra
 import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
-import { checkTemplateUpdateJson, getTemplateUpdateKit, saveTemplateUpdateDraft } from "./template-update";
+import { checkTemplateUpdateJson, editTemplateUpdateDraft, getTemplateUpdateKit, saveTemplateUpdateDraft } from "./template-update";
 import { getProjectPaymentStatus, getQuotationLines, getQuotationSummary, searchQuotations } from "./quotations";
 import { applyQuotationEdit, attachQuoteImage, getLineProductImages, getQuoteImageUploadLink, MAX_LAYOUT_CHANGES, previewQuotationEdit, saveLayoutChanges, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
 import { getClientHistory } from "./client-history";
@@ -191,8 +191,8 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_template_update_kit",
-    description: "Use when the person wants to change a product that is already in the app (its texts, specification, dimensions, prices, or add rows or accessory items). Returns the saved product as Smart Setup JSON (current_template_json). Change only what they asked, keep every id, code and label you are not changing, then run check_template_update_json. For a price-only update from a new price list, use get_price_update_kit instead.",
-    input: z.object({ template_id: id }),
+    description: "Use when the person wants to change a product that is already in the app: its texts, specification, dimensions, prices, row images (price list diagrams) on base model rows and accessory items, turning rows off, or adding rows or accessory items. With rows_only true it returns just every row and accessory item id, code and name (200 at a time, use offset): use that for row images or a few small changes, then save_template_update_draft WITHOUT json, edit_template_update_draft and crop_draft_images, so the whole JSON never has to be sent. Without rows_only it returns the saved product as Smart Setup JSON (current_template_json) for bigger edits: change only what they asked, keep every id, code and label, then run check_template_update_json. For a price-only update from a new price list, use get_price_update_kit instead.",
+    input: z.object({ template_id: id, rows_only: z.boolean().optional(), offset }),
     allowed: canManageProductLibrary,
     run: getTemplateUpdateKit,
   },
@@ -205,11 +205,27 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_template_update_draft",
-    description: "Use only after the person has seen the changes from check_template_update_json and wants them in the app. Runs the check again and, only if it passes, saves a draft owned by the signed-in person. Returns open_link: it opens that product's Selected Sections review with current and new values; they tick what to apply and press Save. Nothing changes until they save, and nothing is deleted. Give draft_id to replace one of your pending template update drafts.",
-    input: z.object({ template_id: id, json: z.string(), title: z.string().max(200).optional(), draft_id: id.optional() }),
+    description: "Two ways. (1) Without json: saves an empty \"changes\" draft for this saved product, the cheap way to add row images (get_draft_image_upload_links with @page-N, then crop_draft_images, row ids from get_template_update_kit rows_only) and small changes (edit_template_update_draft). Its open_link opens the product's Edit in Smart Setup with a Changes from Claude list showing current and new values and images; they tick what to use and press Save Changes. (2) With json, only after the person has seen the changes from check_template_update_json: runs the check again and saves a draft whose open_link opens the Selected Sections review. Either way nothing changes until they save, and nothing is deleted. Give draft_id to replace one of your pending template update drafts.",
+    input: z.object({ template_id: id, json: z.string().optional().describe("Leave out for a changes draft (row images and small changes)."), title: z.string().max(200).optional(), draft_id: id.optional() }),
     allowed: canManageProductLibrary,
     writes: true,
     run: saveTemplateUpdateDraft,
+  },
+  {
+    name: "edit_template_update_draft",
+    description: "Use for small changes to a product that is already in the app, by id, without sending its JSON: change a price (column_id for rows priced per finish column), a row's or accessory item's label, display name or specification, rename a group, or turn a row or item off (active false) or on again. Nothing is ever deleted. Works on a pending template update draft saved without json (save_template_update_draft with only template_id); each call adds to its changes, and the same field again replaces the earlier change. Saves only if every change fits the saved product, and returns each change with current and new value. Ask the person before changing prices or turning rows off. Nothing changes in the product until they press Save Changes in the app.",
+    input: z.object({
+      draft_id: id,
+      patches: z.array(z.discriminatedUnion("op", [
+        z.object({ op: z.literal("rename_group"), group_id: z.string().max(200), name: z.string().min(1).max(200) }),
+        z.object({ op: z.literal("set_price"), row_id: z.string().max(200), column_id: z.string().max(200).optional().describe("For rows priced per finish column."), price: z.number().min(0).max(100000000).nullable() }),
+        z.object({ op: z.literal("set_row_text"), row_id: z.string().max(200), field: z.enum(["label", "displayName", "specification"]), value: z.string().max(4000) }),
+        z.object({ op: z.literal("set_row_active"), row_id: z.string().max(200), active: z.boolean().describe("false turns the row or item off; it stays saved and can be turned on again.") }),
+      ])).min(1).max(200),
+    }),
+    allowed: canManageProductLibrary,
+    writes: true,
+    run: editTemplateUpdateDraft,
   },
   {
     name: "list_price_list_files",
@@ -370,12 +386,12 @@ const TOOLS: Tool[] = [
   },
   {
     name: "crop_draft_images",
-    description: "Use to make row photos without one upload per row. First upload each needed price list page as a whole image with get_draft_image_upload_links, row_id @page-N where N is the page number in the PDF (first page = 1; about 1600-2400 px wide, WebP or JPEG, max 3 MB). Then call this with crops: row_id, page and box (fractions of the page width and height from the top-left, the same as image_hints). The server crops each photo and saves it as that row's image in the draft. With no crops, the draft's image_hints are used. Page pictures are only crop sources; the app removes them when the person adds the template.",
+    description: "Use to make row photos without one upload per row. First upload each needed price list page as a whole image with get_draft_image_upload_links, row_id @page-N where N is the page number in the PDF (first page = 1; about 1600-2400 px wide, WebP or JPEG, max 3 MB). Then call this with crops: row_id, page and box (fractions of the page width and height from the top-left, the same as image_hints). The server crops each photo and saves it as that row's image in the draft. With no crops, the draft's image_hints are used. Works on new product drafts and on template update drafts saved without json (row images for a saved product, row ids from get_template_update_kit rows_only). Page pictures are only crop sources; the app removes them when the person saves.",
     input: z.object({
       draft_id: id,
       crops: z.array(z.object({
         row_id: z.string().max(200),
-        page: z.number().int().min(1).max(200),
+        page: z.number().int().min(1).max(2000),
         box: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), width: z.number().min(0).max(1), height: z.number().min(0).max(1) }),
       })).max(300).optional(),
     }),
@@ -385,11 +401,11 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_draft_image_upload_links",
-    description: "Also for a quote picks draft: row_id = a manual item's key (custom-1 ...) to attach the picture the person gave in chat. Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Use @product-1, @product-2 ... for the product's main reference images (@product-1 is the main product photo: a clean full product photo). Photos the person supplies in chat go only to @product-N. For each row or accessory item, use its row id with the diagram cropped from the price list, never a supplied photo. To save tokens, upload whole price list pages instead as @page-N (N = PDF page number) and let crop_draft_images cut the row photos on the server. Returns one upload link per row id (url_prefix once + url_end per link); PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
+    description: "Also for a quote picks draft: row_id = a manual item's key (custom-1 ...) to attach the picture the person gave in chat. Also for a template update draft saved without json: row images for a product already in the app, row_id = its saved row or accessory item id (get_template_update_kit rows_only) or @page-N. Use after save_product_draft when you have cropped each product photo from the price list as its own image file (crop tightly around the product, at the best resolution the PDF gives, ideally 800-1600 px on the long side; WebP or PNG; max 3 MB). Use @product-1, @product-2 ... for the product's main reference images (@product-1 is the main product photo: a clean full product photo). Photos the person supplies in chat go only to @product-N. For each row or accessory item, use its row id with the diagram cropped from the price list, never a supplied photo. To save tokens, upload whole price list pages instead as @page-N (N = PDF page number) and let crop_draft_images cut the row photos on the server. Returns one upload link per row id (url_prefix once + url_end per link); PUT each file to its link from your code environment. The images go into a private folder for this draft only; they become product images when the person opens the draft and saves. A newer image for the same row replaces the older one in the draft.",
     input: z.object({
       draft_id: id,
       images: z.array(z.object({
-        row_id: z.string().describe("The id of the row or option item in the draft's JSON that the photo belongs to, @product-1, @product-2 ... (up to @product-20) for the product's own reference images, main photo first, or @page-N for a whole price list page to crop from with crop_draft_images."),
+        row_id: z.string().describe("The id of the row or option item in the draft's JSON that the photo belongs to, @product-1, @product-2 ... (up to @product-20) for the product's own reference images, main photo first, or @page-N (N = PDF page number, up to 2000) for a whole price list page to crop from with crop_draft_images."),
         content_type: z.enum(MCP_DRAFT_IMAGE_TYPES).describe("The file's type."),
       })).min(1).max(100),
     }),

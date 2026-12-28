@@ -7,6 +7,7 @@ import { parseSourceImageHints } from "../products/source-image-hints";
 import { listDraftImages } from "./draft-images";
 import { checkProductJson } from "./product-json";
 import { draftLink, getProductDraft } from "./drafts";
+import { templateChangesPayload } from "../products/template-change-patches";
 
 /**
  * Claude's way to check and fix a pending product draft without the browser and without resending
@@ -91,6 +92,22 @@ function draftSection(body: Json, section: DraftSection): unknown {
 export async function getProductDraftView(client: SupabaseClient, args: { draft_id: string; view?: "summary" | "full"; sections?: DraftSection[]; ids?: string[] }, userId: string) {
   if (args.view === "full") return getProductDraft(client, args, userId);
   const record = await readOwnDraft(client, args.draft_id, true);
+  // A template update "changes" draft: its small changes and which saved rows have new images.
+  const changes = record.kind === "template_update" ? templateChangesPayload(record.payload) : null;
+  if (changes) {
+    const images = await listDraftImages(client, userId, record.id);
+    const full = await getProductDraft(client, { draft_id: record.id }, userId) as Record<string, unknown>;
+    return {
+      id: record.id, title: record.title, status: record.status, mode: "changes",
+      open_link: full.open_link ?? null,
+      changes_total: changes.patches.length, changes: changes.patches,
+      images: {
+        rows_total: images.filter((image) => !isMcpDraftPageImage(image.row_id)).length,
+        rows: images.filter((image) => !isMcpDraftPageImage(image.row_id)).map((image) => image.row_id).slice(0, 300),
+        pages: images.filter((image) => isMcpDraftPageImage(image.row_id)).map((image) => image.row_id),
+      },
+    };
+  }
   // Price update, template update and other drafts are small; they are always returned whole.
   if (record.kind !== "product_template") return getProductDraft(client, args, userId);
   const { body, imageHints } = splitPayload(record.payload);

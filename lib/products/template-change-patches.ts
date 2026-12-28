@@ -1,0 +1,133 @@
+/**
+ * Small changes Claude proposes for a product that is already saved, without resending its JSON.
+ * A "changes" template update draft stores only these patches (keyed by the saved row, item and
+ * group ids). They are applied to a copy of the saved product only on screen, in Edit in Smart
+ * Setup, where the person ticks which to use and presses Save Changes. Nothing is ever deleted:
+ * a row can only be turned off (isActive false) or on again.
+ *
+ * Pure: used by the connector (to check patches) and by the browser (to apply ticked patches).
+ */
+export type TemplateChangePatch =
+  | { op: "rename_group"; group_id: string; name: string }
+  | { op: "set_price"; row_id: string; column_id?: string; price: number | null }
+  | { op: "set_row_text"; row_id: string; field: "label" | "displayName" | "specification"; value: string }
+  | { op: "set_row_active"; row_id: string; active: boolean };
+
+export const TEMPLATE_CHANGES_MODE = "changes";
+export type TemplateChangesPayload = { mode: typeof TEMPLATE_CHANGES_MODE; patches: TemplateChangePatch[] };
+
+type Json = Record<string, unknown>;
+const arr = (value: unknown): Json[] => Array.isArray(value) ? value.filter((item): item is Json => Boolean(item) && typeof item === "object") : [];
+
+/** A changes draft's payload, or null when the draft holds a whole product JSON instead. */
+export function templateChangesPayload(payload: unknown): TemplateChangesPayload | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const root = payload as Json;
+  if (root.mode !== TEMPLATE_CHANGES_MODE) return null;
+  return { mode: TEMPLATE_CHANGES_MODE, patches: Array.isArray(root.patches) ? root.patches.filter(isPatch) : [] };
+}
+
+function isPatch(value: unknown): value is TemplateChangePatch {
+  if (!value || typeof value !== "object") return false;
+  const patch = value as Json;
+  if (patch.op === "rename_group") return typeof patch.group_id === "string" && typeof patch.name === "string";
+  if (patch.op === "set_price") return typeof patch.row_id === "string" && (patch.price === null || typeof patch.price === "number") && (patch.column_id === undefined || typeof patch.column_id === "string");
+  if (patch.op === "set_row_text") return typeof patch.row_id === "string" && (patch.field === "label" || patch.field === "displayName" || patch.field === "specification") && typeof patch.value === "string";
+  if (patch.op === "set_row_active") return typeof patch.row_id === "string" && typeof patch.active === "boolean";
+  return false;
+}
+
+/** What a patch changes: a later patch with the same key replaces the earlier one. */
+export function templateChangeKey(patch: TemplateChangePatch): string {
+  if (patch.op === "rename_group") return `group:${patch.group_id}`;
+  if (patch.op === "set_price") return `price:${patch.row_id}:${patch.column_id ?? ""}`;
+  if (patch.op === "set_row_text") return `text:${patch.row_id}:${patch.field}`;
+  return `active:${patch.row_id}`;
+}
+
+export function mergeTemplateChangePatches(current: readonly TemplateChangePatch[], incoming: readonly TemplateChangePatch[]): TemplateChangePatch[] {
+  const byKey = new Map<string, TemplateChangePatch>();
+  for (const patch of [...current, ...incoming]) { const key = templateChangeKey(patch); byKey.delete(key); byKey.set(key, patch); }
+  return [...byKey.values()];
+}
+
+type Located = { row: Json; where: string; groupId: string | null };
+
+/** Every priced row and accessory item of a product draft body, with where it sits. */
+export function templateDraftRows(body: Json): Located[] {
+  const pricing = (body.pricing ?? {}) as Json;
+  return [
+    ...arr(pricing.workstationRows).map((row) => ({ row, where: "Workstation", groupId: null })),
+    ...arr(pricing.baseModelRows).map((row) => ({ row, where: `Base / Model: ${String(row.groupLabel ?? row.groupId ?? "rows")}`, groupId: typeof row.groupId === "string" ? row.groupId : null })),
+    ...arr(pricing.priceMatrices).flatMap((matrix) => arr(matrix.rows).map((row) => ({ row, where: `Matrix: ${String(matrix.label ?? matrix.id)}`, groupId: String(matrix.id) }))),
+    ...arr(pricing.modularGroups).flatMap((group) => [...arr((group.matrix as Json | undefined)?.rows), ...arr(group.directRows)].map((row) => ({ row, where: `Modular: ${String(group.label ?? group.id)}`, groupId: String(group.id) }))),
+    ...arr(body.optionGroups).flatMap((group) => arr(group.items).map((row) => ({ row, where: `Accessory: ${String(group.label ?? group.id)}`, groupId: String(group.id) }))),
+  ];
+}
+
+/** Ids of every row and accessory item; an id that appears twice can't be targeted safely. */
+export function templateDraftRowIds(body: Json): { ids: Set<string>; duplicated: Set<string> } {
+  const ids = new Set<string>(); const duplicated = new Set<string>();
+  for (const { row } of templateDraftRows(body)) { const id = String(row.id ?? ""); if (!id) continue; if (ids.has(id)) duplicated.add(id); ids.add(id); }
+  return { ids, duplicated };
+}
+
+function findRows(body: Json, rowId: string): Located[] {
+  return templateDraftRows(body).filter((entry) => entry.row.id === rowId);
+}
+
+const shown = (value: unknown): string | null => value === null || value === undefined || value === "" ? null : typeof value === "object" ? JSON.stringify(value) : String(value);
+const rowName = (row: Json) => String(row.displayName ?? row.label ?? row.id);
+
+export type TemplateChangeLine = { key: string; what: string; where: string; current: string | null; new: string | null };
+
+/**
+ * Applies patches to the given body (mutates it; pass a copy). Returns one line per patch that
+ * applied, with the value before and after, and the patches it refused with the reason.
+ */
+export function applyTemplateChangePatches(body: Json, patches: readonly TemplateChangePatch[]): { lines: TemplateChangeLine[]; refused: string[] } {
+  const lines: TemplateChangeLine[] = [];
+  const refused: string[] = [];
+  const pricing = (body.pricing ?? {}) as Json;
+  for (const patch of patches) {
+    const key = templateChangeKey(patch);
+    if (patch.op === "rename_group") {
+      const group = [...arr(pricing.priceMatrices), ...arr(pricing.modularGroups), ...arr(body.optionGroups)].find((item) => item.id === patch.group_id);
+      const baseRows = arr(pricing.baseModelRows).filter((row) => row.groupId === patch.group_id);
+      if (group) { lines.push({ key, what: "Group name", where: String(group.label ?? group.id), current: shown(group.label), new: patch.name }); group.label = patch.name; }
+      else if (baseRows.length) { lines.push({ key, what: "Group name", where: `Base / Model (${baseRows.length} rows)`, current: shown(baseRows[0].groupLabel), new: patch.name }); baseRows.forEach((row) => { row.groupLabel = patch.name; }); }
+      else refused.push(`rename_group: no group "${patch.group_id}".`);
+      continue;
+    }
+    const found = findRows(body, patch.row_id);
+    if (!found.length) { refused.push(`${patch.op}: no row or item "${patch.row_id}".`); continue; }
+    if (found.length > 1) { refused.push(`${patch.op}: the id "${patch.row_id}" is used by ${found.length} rows, so it can't be changed safely here.`); continue; }
+    const { row, where } = found[0];
+    const label = `${where} / ${rowName(row)}`;
+    if (patch.op === "set_price") {
+      if (patch.price !== null && (!Number.isFinite(patch.price) || patch.price < 0)) { refused.push(`set_price: "${patch.row_id}" needs a price of 0 or more.`); continue; }
+      const prices = row.prices && typeof row.prices === "object" && !Array.isArray(row.prices) ? row.prices as Json : null;
+      if (patch.column_id) {
+        if (!prices || !(patch.column_id in prices)) { refused.push(`set_price: "${patch.row_id}" has no price column "${patch.column_id}".`); continue; }
+        lines.push({ key, what: `Price (${patch.column_id})`, where: label, current: shown(prices[patch.column_id]), new: shown(patch.price) });
+        prices[patch.column_id] = patch.price;
+      } else if (prices && !("price" in row)) {
+        refused.push(`set_price: "${patch.row_id}" is priced by column; give column_id (${Object.keys(prices).join(", ")}).`);
+      } else {
+        lines.push({ key, what: "Price", where: label, current: shown(row.price), new: shown(patch.price) });
+        row.price = patch.price;
+      }
+    } else if (patch.op === "set_row_text") {
+      const what = patch.field === "label" ? "Label" : patch.field === "displayName" ? "Display name" : "Specification";
+      lines.push({ key, what, where: label, current: shown(row[patch.field]), new: patch.value || null });
+      row[patch.field] = patch.value || null;
+    } else {
+      if (where === "Workstation") { refused.push(`set_row_active: workstation sizes can't be turned off here ("${patch.row_id}").`); continue; }
+      const active = row.isActive !== false;
+      if (active === patch.active) { refused.push(`set_row_active: "${patch.row_id}" is already ${active ? "active" : "inactive"}.`); continue; }
+      lines.push({ key, what: "Active", where: label, current: active ? "Active" : "Inactive", new: patch.active ? "Active" : "Inactive" });
+      if (patch.active) delete row.isActive; else row.isActive = false;
+    }
+  }
+  return { lines, refused };
+}
