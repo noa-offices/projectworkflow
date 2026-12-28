@@ -150,3 +150,23 @@ export function splitItemsByImage(
   for (const item of items) (heroSlotValue(savedTemplate, item.image_slot) ? valid : skipped).push(item);
   return { valid, skipped };
 }
+
+/**
+ * A Claude draft's subCategoryImages ({ sub name: "@product-N" }) as image choices per sub category id.
+ * Claude's product images fill the gallery slots in order, so "@product-N" is the slot of its position
+ * among the uploaded ones (productImageRows, in gallery order). Names that don't resolve are skipped.
+ */
+export function draftSubCategoryImageChoices(
+  images: Record<string, string> | undefined,
+  productImageRows: readonly string[] | undefined,
+  subIdForName: (name: string) => string | undefined,
+): CategoryImageSlots {
+  const choices: CategoryImageSlots = {};
+  for (const [name, image] of Object.entries(images ?? {})) {
+    const position = productImageRows?.indexOf(image) ?? -1;
+    const subId = subIdForName(name);
+    if (position < 0 || position >= PROPOSED_IMAGE_SLOTS.length || !subId) continue;
+    choices[subId] = PROPOSED_IMAGE_SLOTS[position];
+  }
+  return choices;
+}
