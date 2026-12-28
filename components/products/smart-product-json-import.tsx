@@ -1301,13 +1301,24 @@ function SmartProductJsonImportInner({ selectedBrandId = "", brands = [], savedB
   };
   const startGeneralImport = (workspace = loadInitialWorkspace?.(), openAddMore = true) => { saveFeedback?.reset(); setRulesUpdatedCount(0); setRulesDialogOpen(false); if (workspace) { setReviewedDraft(createReviewedProductTemplateDraft(workspace.draft)); setRoutingPlan(workspace.plan); setReviewedSubgroups(workspace.subgroups ?? {}); setSourcePdfMeta(workspace.sourcePdfStoragePath || workspace.sourcePdfFileName ? { sourcePdfStoragePath: workspace.sourcePdfStoragePath, sourcePdfFileName: workspace.sourcePdfFileName } : undefined); setImportCount(1); setReviewIsDirty(false); setOpen(true); setAddMoreOpen(openAddMore); return; } setOpen(true); };
   // A Claude "changes" draft: open Edit in Smart Setup once (next tick: the form's hidden fields fill in after its first render).
+  // The parent passes new function and object props on every render, so the latest ones are read from refs and the
+  // opening is retried a few times (every 250 ms, about 5 s) until the form can hand over its workspace.
   const claudeChangesOpened = useRef(false);
+  const latestLoadWorkspace = useRef(loadInitialWorkspace);
+  const latestStartImport = useRef<((workspace: SmartSetupWorkspace) => void) | null>(null);
+  useEffect(() => { latestLoadWorkspace.current = loadInitialWorkspace; latestStartImport.current = (workspace) => startGeneralImport(workspace, false); });
+  const hasClaudeChanges = Boolean(claudeChanges);
   useEffect(() => {
-    if (claudeChangesOpened.current || !claudeChanges || !editMode || !loadInitialWorkspace) return;
-    const timer = window.setTimeout(() => { const workspace = loadInitialWorkspace(); if (!workspace) return; claudeChangesOpened.current = true; startGeneralImport(workspace, false); }, 0);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [claudeChanges, editMode, loadInitialWorkspace]);
+    if (claudeChangesOpened.current || !hasClaudeChanges || !editMode) return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      const workspace = latestLoadWorkspace.current?.();
+      if (workspace && latestStartImport.current) { claudeChangesOpened.current = true; latestStartImport.current(workspace); }
+      if (claudeChangesOpened.current || tries >= 20) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [hasClaudeChanges, editMode]);
   const openImporter = () => { if (editMode) { const workspace = loadInitialWorkspace?.(); if (workspace) startGeneralImport(workspace, false); return; } if (loadInitialWorkspace && onApplyManufacturerPrices) { const workspace = loadInitialWorkspace(); if (workspace) { setScopeWorkspace(workspace); setScopeOpen(true); return; } } if (restoreAppliedJson) setRawJson(lastAppliedJson.current); startGeneralImport(); };
   if (scopeOpen && scopeWorkspace) return <><button type="button" onClick={openImporter} className="rounded-md border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-900">{buttonLabel}</button><div role="dialog" aria-modal="true" aria-label="Choose AI JSON update scope" className="fixed inset-0 z-[75] flex items-center justify-center bg-zinc-950/50 p-4"><div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl"><div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Add / Update from AI JSON</h2><p className="mt-1 text-sm text-zinc-600">Choose how the incoming ProductTemplateDraft should be reviewed.</p></div><button type="button" onClick={() => { setScopeOpen(false); setScopeWorkspace(null); }} className="text-sm font-semibold text-zinc-700">Cancel</button></div><div className="mt-4 grid gap-3"><button type="button" onClick={() => { setScopeOpen(false); startGeneralImport(scopeWorkspace); setScopeWorkspace(null); }} className="rounded-lg border border-zinc-200 p-4 text-left"><span className="block text-sm font-semibold">Import / Add Data</span><span className="mt-1 block text-xs text-zinc-500">Use Add, Merge, Skip, routing, and full editable review.</span></button><button type="button" onClick={() => { setScopeOpen(false); setPricesOnlyOpen(true); }} className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-left"><span className="block text-sm font-semibold text-emerald-950">Prices Only</span><span className="mt-1 block text-xs text-emerald-800">Compare and apply selected numeric price fields while locking all other data.</span></button>{onApplyManufacturerFields ? <button type="button" onClick={() => { setScopeOpen(false); setSelectedSectionsOpen(true); }} className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-left"><span className="block text-sm font-semibold text-sky-950">Selected Sections</span><span className="mt-1 block text-xs text-sky-800">Review and explicitly accept individual fields in selected sections.</span></button> : null}</div></div></div></>;
   if (pricesOnlyOpen && scopeWorkspace && onApplyManufacturerPrices) return <><button type="button" onClick={openImporter} className="rounded-md border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-900">{buttonLabel}</button><ManufacturerPriceUpdateDialog initialRawJson={pricesDraftJson} current={scopeWorkspace} historyBrandId={priceHistoryBrandId} onApply={onApplyManufacturerPrices} onClose={() => { setPricesOnlyOpen(false); setScopeWorkspace(null); setPricesDraftJson(undefined); }} /></>;

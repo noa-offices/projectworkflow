@@ -19,6 +19,8 @@ export type ClaudeTemplateChanges = {
   productContext?: ProductChangeContext;
   /** Puts ticked sub categories and photos into the form (nothing is saved before Save Changes). */
   onApplyProduct?: (plan: ProductChangePlan, photoUrls: Record<string, string>) => Promise<{ placed: number; failed: number }>;
+  /** Told once something from the draft was used, so Save Changes marks the draft applied (a save that used nothing leaves it open). */
+  onUsed?: () => void;
 };
 
 /**
@@ -75,6 +77,7 @@ export function ClaudeTemplateChangesPanel({ changes, draft, plan, savedPictures
       const product = productTicked.length && openedContext && changes.onApplyProduct ? await changes.onApplyProduct(planProductChanges(productTicked, openedContext).plan, photoUrls) : { placed: 0, failed: 0 };
       const used = patches.length + productTicked.length + rules.length;
       const placed = result.placed + product.placed; const failed = result.failed + product.failed;
+      if (used || placed) changes.onUsed?.();
       setDone(`Used ${used} change${used === 1 ? "" : "s"} and ${placed} photo${placed === 1 ? "" : "s"}${failed ? ` (${failed} photo${failed === 1 ? "" : "s"} could not be loaded)` : ""}. Look them over below and in the form (sub categories, product photos), then press Save Changes. Nothing is saved before that.`);
     } finally {
       setBusy(false);
@@ -92,6 +95,7 @@ export function ClaudeTemplateChangesPanel({ changes, draft, plan, savedPictures
     </div> : null}
     {placement.notPlaced.length ? <p className="mt-2 text-xs text-amber-800">{placement.notPlaced.length} photo{placement.notPlaced.length === 1 ? "" : "s"} match no single row of this product and are left out.</p> : null}
     {!preview.lines.length && !placement.targets.length ? <p className="mt-2 text-xs text-zinc-600">This draft has no changes or photos yet.</p> : null}
+    {!done ? <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900" role="note">Not used yet. If you press Save Changes before Use ticked, none of Claude&apos;s changes are saved and the draft stays open.</p> : null}
     {done ? <p className="mt-3 rounded-md border border-emerald-400 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-950" role="status">{done}</p> : <button type="button" disabled={busy || (!tickedLines.length && !tickedImages.length)} onClick={() => { void use(); }} className="mt-3 rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Loading photos..." : `Use ticked (${tickedLines.length} change${tickedLines.length === 1 ? "" : "s"}, ${tickedImages.length} photo${tickedImages.length === 1 ? "" : "s"})`}</button>}
   </section>;
 }
