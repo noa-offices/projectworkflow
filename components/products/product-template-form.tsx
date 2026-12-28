@@ -1,6 +1,7 @@
 "use client";
 
 import type { TemplateChangePatch } from "@/lib/products/template-change-patches";
+import { PRODUCT_PHOTO_SLOTS, productPhotoSlotField, type ProductChangeContext, type ProductChangePlan } from "@/lib/products/template-product-changes";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createProductTemplate, updateProductTemplate } from "@/app/products/templates/actions";
 import {
@@ -239,7 +240,7 @@ type ProductTemplateFormProps = {
   defaultSubCategoryId?: string;
   extraHiddenFields?: ReactNode;
   /** A pending draft Claude saved through the connector: opens Smart Setup with its JSON, and is marked applied when this new template saves. */
-  mcpDraft?: { id: string; title: string; json: string; kind?: string; imageHints?: SourceImageHint[]; images?: Array<{ rowId: string; url: string }>; productImages?: string[]; productImageRows?: string[]; changes?: TemplateChangePatch[] } | null;
+  mcpDraft?: { id: string; title: string; json: string; kind?: string; imageHints?: SourceImageHint[]; images?: Array<{ rowId: string; url: string }>; productImages?: string[]; productImageRows?: string[]; changes?: TemplateChangePatch[]; productPhotos?: Array<{ rowId: string; url: string }> } | null;
   existingImportDraft?: QuotationRowImportDraft | null;
   focusSection?: FocusSection;
   importDraft?: QuotationRowImportDraft | null;
@@ -501,6 +502,9 @@ export function ProductTemplateForm({
   const [liveImageSlots, setLiveImageSlots] = useState<LiveImageSlot[]>(() => savedLiveSlots(template as unknown as HeroTemplate | null));
   const [appendSubRequest, setAppendSubRequest] = useState<{ nonce: number; ids: string[] }>({ nonce: 0, ids: [] });
   const [categoryImageRequest, setCategoryImageRequest] = useState<{ nonce: number; choices: Record<string, string> }>({ nonce: 0, choices: {} });
+  // A Claude "changes" draft for this saved product: sub categories and product photos the person ticked in Edit in Smart Setup.
+  const [replaceSubRequest, setReplaceSubRequest] = useState<{ nonce: number; ids: string[] }>({ nonce: 0, ids: [] });
+  const [claudePhotoRequest, setClaudePhotoRequest] = useState<{ nonce: number; photos: Array<{ field: string; url: string }>; onDone?: (placed: number, failed: number) => void } | undefined>(undefined);
   const subCategoryImportContext = { mainId: liveMainCategoryId, brandId: selectedBrandId, categories };
   const showExistingImportBanner = Boolean(template && existingImportDraft);
   const submitMode = mode ?? (template ? "update" : "create");
@@ -705,6 +709,24 @@ export function ProductTemplateForm({
     ].filter((section): section is SmartSetupPricingSection => section !== null) : ["workstation", "baseModel", "category", "modular", "accessory"];
     return requestSmartDraftApply(draft, routingPlan, true, images, subgroupAssignments, subgroupImages, sourcePdfMeta, true, changed);
   };
+  const claudeProductContext: ProductChangeContext | undefined = mcpDraft?.changes && template ? {
+    brandId: selectedBrandId || null,
+    mainCategoryId: liveMainCategoryId || null,
+    subCategoryIds: [...(template.sub_category_id ? [template.sub_category_id] : []), ...(template.extra_sub_category_ids ?? []).filter((id) => id !== template.sub_category_id)],
+    slotFilled: Array.from({ length: PRODUCT_PHOTO_SLOTS }, (_value, index) => Boolean(liveImageSlots.find((slot) => slot.field === productPhotoSlotField(index + 1))?.value)),
+    categoryImages: template.category_image_slots ?? {},
+    categories,
+    uploadedPhotos: new Set((mcpDraft.productPhotos ?? []).map((photo) => photo.rowId)),
+  } : undefined;
+  const applyClaudeProductPlan = (plan: ProductChangePlan, photoUrls: Record<string, string>) => new Promise<{ placed: number; failed: number }>((resolve) => {
+    if (plan.subCategoryIds) { const ids = plan.subCategoryIds; setReplaceSubRequest((current) => ({ nonce: current.nonce + 1, ids })); }
+    const choices = Object.fromEntries(Object.entries(plan.subCategoryImages).map(([id, slot]) => [id, productPhotoSlotField(slot)]));
+    if (Object.keys(choices).length) setCategoryImageRequest((current) => ({ nonce: current.nonce + 1, choices }));
+    const photos = plan.photos.flatMap((photo) => photoUrls[photo.photo] ? [{ field: productPhotoSlotField(photo.slot), url: photoUrls[photo.photo] }] : []);
+    const missing = plan.photos.length - photos.length;
+    if (!photos.length) { resolve({ placed: 0, failed: missing }); return; }
+    setClaudePhotoRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, photos, onDone: (placed, failed) => resolve({ placed, failed: failed + missing }) }));
+  });
   const requestSaveSmartChanges = (draft: ProductTemplateDraft, routingPlan?: SmartSetupReviewRoutingPlan, confirmed = false, images: PendingProductTemplateRowImage[] = [], subgroupAssignments: SmartAppliedPricingSubgroups[] = [], subgroupImages: PendingProductTemplateSubgroupImage[] = [], sourcePdfMeta?: { sourcePdfStoragePath?: string; sourcePdfFileName?: string }) => {
     smartSaveRef.current = null; // a retry discards a stale handoff; the incremental diff makes re-applying idempotent
     const response = requestIncrementalSmartDraftApply(draft, routingPlan, confirmed, images, subgroupAssignments, subgroupImages, sourcePdfMeta);
@@ -890,7 +912,7 @@ export function ProductTemplateForm({
         summary={!expandedSections.smartSetup ? "AI planning, extraction, import & update tools. 4 AI tools available." : undefined}
       >
         <div className="space-y-3 md:col-span-2 xl:col-span-3">
-          {template?.id && submitMode === "update" ? <section className="rounded-lg border-2 border-emerald-600 bg-white p-3"><h3 className="text-xs font-bold tracking-wide text-emerald-950">EDIT IN SMART SETUP</h3><p className="mt-1 text-xs text-zinc-700">Open this saved Product Template in Smart Setup to review pricing groups, accessories, and add more JSON. No PDF required.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} mode="edit_existing" templateId={template.id} templateName={template.template_name} buttonLabel="Edit in Smart Setup" loadInitialWorkspace={currentSmartWorkspace} onRequestApply={requestSaveSmartChanges} saveFeedback={smartSave} claudeChanges={mcpDraft?.changes ? { title: mcpDraft.title, patches: mcpDraft.changes, images: mcpDraft.images ?? [] } : undefined} /></div></section> : null}{!template && (approvedSmartDraft || Object.values(currentPricingData).some(Boolean)) ? <section className="rounded-lg border-2 border-emerald-600 bg-white p-3" data-testid="new-template-smart-setup-review"><h3 className="text-xs font-bold tracking-wide text-emerald-950">REVIEW IN SMART SETUP</h3><p className="mt-1 text-xs text-zinc-700">Open what is applied to this new template in Smart Setup to review pricing groups, accessories and images, or add more JSON. Changes go back to this form; nothing is saved until you press Add template.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} onBrandChange={setSelectedBrandId} mode="edit_existing" templateName="New template" buttonLabel="Edit in Smart Setup" loadInitialWorkspace={currentSmartWorkspace} subCategoryContext={subCategoryImportContext} onRequestApply={requestIncrementalSmartDraftApply} /></div></section> : null}
+          {template?.id && submitMode === "update" ? <section className="rounded-lg border-2 border-emerald-600 bg-white p-3"><h3 className="text-xs font-bold tracking-wide text-emerald-950">EDIT IN SMART SETUP</h3><p className="mt-1 text-xs text-zinc-700">Open this saved Product Template in Smart Setup to review pricing groups, accessories, and add more JSON. No PDF required.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} savedBrandId={template?.brand_id} onBrandChange={setSelectedBrandId} mode="edit_existing" templateId={template.id} templateName={template.template_name} buttonLabel="Edit in Smart Setup" loadInitialWorkspace={currentSmartWorkspace} onRequestApply={requestSaveSmartChanges} saveFeedback={smartSave} claudeChanges={mcpDraft?.changes ? { title: mcpDraft.title, patches: mcpDraft.changes, images: mcpDraft.images ?? [], productPhotos: mcpDraft.productPhotos ?? [], productContext: claudeProductContext, onApplyProduct: applyClaudeProductPlan } : undefined} /></div></section> : null}{!template && (approvedSmartDraft || Object.values(currentPricingData).some(Boolean)) ? <section className="rounded-lg border-2 border-emerald-600 bg-white p-3" data-testid="new-template-smart-setup-review"><h3 className="text-xs font-bold tracking-wide text-emerald-950">REVIEW IN SMART SETUP</h3><p className="mt-1 text-xs text-zinc-700">Open what is applied to this new template in Smart Setup to review pricing groups, accessories and images, or add more JSON. Changes go back to this form; nothing is saved until you press Add template.</p><div className="mt-3"><SmartProductJsonImport selectedBrandId={selectedBrandId} brands={brands.map((brand) => ({ id: brand.id, name: brand.name }))} onBrandChange={setSelectedBrandId} mode="edit_existing" templateName="New template" buttonLabel="Edit in Smart Setup" loadInitialWorkspace={currentSmartWorkspace} subCategoryContext={subCategoryImportContext} onRequestApply={requestIncrementalSmartDraftApply} /></div></section> : null}
           <section className="rounded-lg border border-zinc-200 bg-white/80 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2"><div><h3 className="text-xs font-bold tracking-wide text-zinc-900">AI PROMPT TOOLS</h3><p className="mt-1 text-xs text-zinc-600">Prepare instructions to use with ChatGPT, Gemini, Claude, or another LLM.</p></div><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">External AI</span></div>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -977,6 +999,7 @@ export function ProductTemplateForm({
           imageOptions={liveImageOptions(liveImageSlots, template as unknown as HeroTemplate | null)}
           defaultCategoryImages={template?.category_image_slots}
           appendSubRequest={appendSubRequest}
+          replaceSubRequest={replaceSubRequest}
           categoryImageRequest={categoryImageRequest}
           onMainChange={setLiveMainCategoryId}
           onBrandChange={setSelectedBrandId}
@@ -1143,6 +1166,7 @@ export function ProductTemplateForm({
               templateExists={Boolean(template)}
               templateId={templateId}
               draftImageUrls={mcpDraft && !template ? mcpDraft.productImages : undefined}
+              claudePhotoRequest={claudePhotoRequest}
             />
           </div>
         </FormSection>

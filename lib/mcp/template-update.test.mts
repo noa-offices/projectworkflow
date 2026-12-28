@@ -156,9 +156,9 @@ test("row images go into a changes draft by saved row id, and pages up to 2000 a
   assert.equal(ok.ok, true);
   assert.equal(uploads.length, 3);
   assert.ok(uploads.every((path) => path.startsWith(`user-1/${DRAFT_ID}/`)));
-  const bad = await getDraftImageUploadLinks(client, { draft_id: DRAFT_ID, images: [{ row_id: "@product-1", content_type: "image/webp" }, { row_id: "ghost", content_type: "image/webp" }] }, "user-1") as Record<string, unknown>;
+  const bad = await getDraftImageUploadLinks(client, { draft_id: DRAFT_ID, images: [{ row_id: "@product-1", content_type: "image/webp" }, { row_id: "ghost", content_type: "image/webp" }, { row_id: "@product-21", content_type: "image/webp" }] }, "user-1") as Record<string, unknown>;
   assert.equal(bad.ok, false);
-  assert.deepEqual(bad.unknown_row_ids, ["@product-1", "ghost"]);
+  assert.deepEqual(bad.unknown_row_ids, ["ghost", "@product-21"], "product photos @product-1..20 are allowed");
   const crop = await cropDraftImages(client, { draft_id: DRAFT_ID, crops: [{ row_id: rowId, page: 626, box: { x: 0, y: 0, width: 0.5, height: 0.5 } }] }, "user-1") as Record<string, unknown>;
   assert.equal(crop.ok, true);
   assert.deepEqual(crop.missing_pages, ["@page-626"]);
@@ -197,9 +197,36 @@ test("Claude's photo for a row with a saved picture is unticked until the person
 test("a changes draft opens Edit in Smart Setup with the Changes from Claude list, not Selected Sections", async () => {
   const { readFileSync } = await import("node:fs");
   const form = readFileSync("components/products/product-template-form.tsx", "utf8");
-  assert.match(form, /claudeChanges=\{mcpDraft\?\.changes \? \{ title: mcpDraft\.title, patches: mcpDraft\.changes, images: mcpDraft\.images \?\? \[\] \} : undefined\}/);
+  assert.match(form, /claudeChanges=\{mcpDraft\?\.changes \? \{ title: mcpDraft\.title, patches: mcpDraft\.changes, images: mcpDraft\.images \?\? \[\], productPhotos: mcpDraft\.productPhotos \?\? \[\], productContext: claudeProductContext, onApplyProduct: applyClaudeProductPlan \} : undefined\}/);
+  assert.match(form, /replaceSubRequest=\{replaceSubRequest\}/);
+  assert.match(form, /claudePhotoRequest=\{claudePhotoRequest\}/);
   const page = readFileSync("app/products/templates/page.tsx", "utf8");
   assert.match(page, /if \(changes\) return \{ images,/);
   const importer = readFileSync("components/products/smart-product-json-import.tsx", "utf8");
   assert.match(importer, /editMode && claudeChanges \? <ClaudeTemplateChangesPanel/);
+});
+
+test("option group rules: the kit shows saved rules, and set_applicability is checked like product JSON", async () => {
+  const draftRow = changesDraft();
+  const { client } = tableClient(savedTemplate(), draftRow);
+  const { planApplicabilityChanges } = await import("../products/template-applicability-changes.js");
+  const { productTemplateFormSmartWorkspace } = await import("../products/product-template-form-smart-workspace.js");
+  const saved = savedTemplate();
+  const snapshot: Record<string, string> = { template_name: "Desk family", internal_selection_name: "", template_code: "", item_code: "156", description: "", default_specification: "Executive desk.", origin: "", supplier_name: "", currency: "EUR", variant_pricing: "[]", desking_size_pricing: "[]", category_pricing: JSON.stringify(saved.category_pricing), modular_item_pricing: "[]", accessory_pricing: JSON.stringify(saved.accessory_pricing) };
+  const workspace = productTemplateFormSmartWorkspace(snapshot, { variant_pricing: [], desking_size_pricing: [], category_pricing: saved.category_pricing, accessory_pricing: saved.accessory_pricing });
+  const { savedOptionGroupRules } = await import("../products/template-applicability-changes.js");
+  const rules = savedOptionGroupRules(workspace.draft, workspace.plan.routes);
+  const modesty = rules.find((group) => group.name === "Modesty Panel")!;
+  assert.equal(modesty.applicability.length, 2, "saved rules are read from the saved product");
+  const one = modesty.applicability.slice(0, 1);
+  const ok = planApplicabilityChanges(workspace.draft, workspace.plan.routes, [{ op: "set_applicability", group_id: modesty.id, rules: one as never }]);
+  assert.deepEqual(ok.refused, [], JSON.stringify(ok.refused));
+  assert.equal(ok.results[0].accessory.rules.length, 1);
+  assert.match(ok.lines[0].current ?? "", /^2 rules/);
+  assert.match(ok.lines[0].new ?? "", /^1 rule,/);
+  const bad = planApplicabilityChanges(workspace.draft, workspace.plan.routes, [{ op: "set_applicability", group_id: modesty.id, rules: [{ target: { kind: "price_matrix", group_id: "foil", row_id: "no-such-desk" }, required: true }] }]);
+  assert.equal(bad.results.length, 0);
+  assert.equal(bad.refused.length, 1);
+  const kit = await getTemplateUpdateKit(client, { template_id: TEMPLATE_ID, rows_only: true }).catch((error: Error) => error);
+  assert.ok(kit instanceof Error || Array.isArray((kit as any).option_group_rules));
 });

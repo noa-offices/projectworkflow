@@ -226,7 +226,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "edit_template_update_draft",
-    description: "Use for small changes to a product that is already in the app, by id, without sending its JSON: change a price (column_id for rows priced per finish column), a row's or accessory item's label, display name or specification, rename a group, or turn a row or item off (active false) or on again. Nothing is ever deleted. Works on a pending template update draft saved without json (save_template_update_draft with only template_id); each call adds to its changes, and the same field again replaces the earlier change. Saves only if every change fits the saved product, and returns each change with current and new value. Ask the person before changing prices or turning rows off. Nothing changes in the product until they press Save Changes in the app.",
+    description: "Use for small changes to a product that is already in the app, by id, without sending its JSON: change a price (column_id for rows priced per finish column), a row's or accessory item's label, display name or specification, rename a group, turn a row or item off (active false) or on again, set its sub categories, choose the photo shown for a sub category, put a product photo (uploaded as @product-N) in an Image slot (1 = main photo), or set an option group's rules (which top or item goes with which model, set_applicability, checked like product JSON). Nothing is ever deleted. Works on a pending template update draft saved without json (save_template_update_draft with only template_id); each call adds to its changes, and the same field again replaces the earlier change. Saves only if every change fits the saved product, and returns each change with current and new value. Ask the person before changing prices or turning rows off. Nothing changes in the product until they press Save Changes in the app.",
     input: z.object({
       draft_id: id,
       patches: z.array(z.discriminatedUnion("op", [
@@ -234,11 +234,15 @@ const TOOLS: Tool[] = [
         z.object({ op: z.literal("set_price"), row_id: z.string().max(200), column_id: z.string().max(200).optional().describe("For rows priced per finish column."), price: z.number().min(0).max(100000000).nullable() }),
         z.object({ op: z.literal("set_row_text"), row_id: z.string().max(200), field: z.enum(["label", "displayName", "specification"]), value: z.string().max(4000) }),
         z.object({ op: z.literal("set_row_active"), row_id: z.string().max(200), active: z.boolean().describe("false turns the row or item off; it stays saved and can be turned on again.") }),
+        z.object({ op: z.literal("set_sub_categories"), names: z.array(z.string().min(1).max(200)).min(1).max(30).describe("The product's full list of sub categories, \"Sub\" or \"Main > Sub\" (see brand_sub_categories in the kit). The first one under the product's main category becomes the primary sub category.") }),
+        z.object({ op: z.literal("set_sub_category_image"), sub_category: z.string().min(1).max(200), photo: z.string().regex(/^(@product-([1-9]|1\d|20)|image-([1-9]|1\d|20))$/).describe("image-N = the product's saved Image N; @product-N = a photo uploaded to this draft that set_product_photo puts in a slot.") }),
+        z.object({ op: z.literal("set_product_photo"), slot: z.number().int().min(1).max(20).describe("Image slot: 1 = main product photo. A filled slot is replaced only if the person ticks it."), photo: z.string().regex(/^@product-([1-9]|1\d|20)$/).describe("A photo uploaded to this draft first with get_draft_image_upload_links (row_id @product-N).") }),
+        z.object({ op: z.literal("set_applicability"), group_id: z.string().max(200), rules: z.array(z.record(z.string(), z.unknown())).max(300).describe("The option group's whole list of conditionalConfiguration.applicability rules, as in product JSON (target kind/group_id/row_id, required, visible, allowed_item_ids, fixed_quantity). Current rules are in the kit's option_group_rules."), role: z.enum(["accessory", "conditional_option", "companion"]).optional(), selection: z.enum(["unrestricted", "exactly_one", "at_least_one", "choose_multiple"]).optional() }),
       ])).min(1).max(200),
     }),
     allowed: canManageProductLibrary,
     writes: true,
-    run: editTemplateUpdateDraft,
+    run: (client, args, user) => editTemplateUpdateDraft(client, args, user.id),
   },
   {
     name: "list_price_list_files",

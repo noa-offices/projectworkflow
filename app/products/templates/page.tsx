@@ -567,7 +567,7 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
   const images = allImages.filter((image) => !isMcpDraftProductImage(image.rowId));
   const sortedProductImages = allImages.filter((image) => isMcpDraftProductImage(image.rowId)).sort((a, b) => mcpDraftProductImageOrder(a.rowId) - mcpDraftProductImageOrder(b.rowId));
   const productImages = sortedProductImages.map((image) => image.url);
-  if (changes) return { images, productImages: [], productImageRows: [], id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: "", imageHints: [], changes: changes.patches };
+  if (changes) return { images, productImages: [], productImageRows: [], productPhotos: allImages.filter((image) => isMcpDraftProductImage(image.rowId)), id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: "", imageHints: [], changes: changes.patches };
   return { images, productImages, productImageRows: sortedProductImages.map((image) => image.rowId), id: data.id, title: data.title, brandId: data.brand_id, kind: data.kind, targetId: data.target_record_id ?? null, json: JSON.stringify(data.kind === "product_template" ? productJson : data.payload, null, 2), imageHints: data.kind === "product_template" ? parseSourceImageHints(imageHints) : [] };
 }
 

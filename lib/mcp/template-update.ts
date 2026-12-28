@@ -4,6 +4,11 @@ import { compareManufacturerUpdate } from "../products/manufacturer-update-diff"
 import { parseSmartProductJsonImport } from "../products/smart-product-json-import";
 import { MAX_ROWS, trim, unwrap } from "./format";
 import { priceDraftLink, savedWorkspace } from "./prices";
+import { isRowChangePatch } from "../products/template-change-patches";
+import { isProductChangePatch, planProductChanges, type ProductChangePatch } from "../products/template-product-changes";
+import { isApplicabilityPatch, planApplicabilityChanges, savedOptionGroupRules } from "../products/template-applicability-changes";
+import { productChangeContext, productChangeSummary } from "./template-product-context";
+import { listDraftImages } from "./draft-images";
 import { applyTemplateChangePatches, templateDraftRows, mergeTemplateChangePatches, TEMPLATE_CHANGES_MODE, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
 
 /**
@@ -41,13 +46,16 @@ export async function getTemplateUpdateKit(client: SupabaseClient, args: { templ
       id: row.id, code: Array.isArray(row.supplierCodes) ? row.supplierCodes[0] ?? null : null, name: row.displayName ?? row.label ?? null, where, ...(row.isActive === false ? { active: false } : {}),
     }));
     const offset = args.offset ?? 0;
-    return { template_id: template.id, name: template.template_name, rows_total: rows.length, rows: rows.slice(offset, offset + ROWS_PAGE), offset, how_to_use: "Row and accessory item ids of the saved product. Use them as row_id for row images in a template update draft saved without json, and in edit_template_update_draft." };
+    return { template_id: template.id, name: template.template_name, product: productChangeSummary(await productChangeContext(client, args.template_id)), option_group_rules: offset ? undefined : savedOptionGroupRules(workspace.draft, workspace.plan.routes), rows_total: rows.length, rows: rows.slice(offset, offset + ROWS_PAGE), offset, how_to_use: "Row and accessory item ids of the saved product, and its sub categories and photos. Use the ids as row_id for row images in a template update draft saved without json, and in edit_template_update_draft (which also changes sub categories, sub category photos and product photos)." };
   }
   return {
     template_id: template.id,
     name: template.template_name,
     how_to_use: "current_template_json is this product as saved, in Smart Setup JSON. Change only what the person asked (texts, specifications, dimensions, prices, or new rows and accessory items with new ids). Keep every existing id, code and label you are not changing. Leaving a row out does not delete it. Then run check_template_update_json and show the person the changes before saving a draft. For only row images or a few changes, don't resend this JSON: save_template_update_draft without json, then edit_template_update_draft and crop_draft_images.",
     current_template_json: JSON.stringify(workspace.draft),
+    product: productChangeSummary(await productChangeContext(client, args.template_id)),
+    option_group_rules: savedOptionGroupRules(workspace.draft, workspace.plan.routes),
+    product_note: "Sub categories, photos and the option group rules of the saved product (option_group_rules) are not in current_template_json. Change them with edit_template_update_draft on a draft saved without json.",
   };
 }
 
@@ -129,11 +137,15 @@ async function writeTemplateUpdateDraft(client: SupabaseClient, input: { templat
 const MAX_PATCHES = 500;
 
 /** Checks patches against the saved product: every one must apply, or nothing is saved. */
-async function checkPatches(client: SupabaseClient, templateId: string, patches: readonly TemplateChangePatch[]) {
+async function checkPatches(client: SupabaseClient, templateId: string, patches: readonly TemplateChangePatch[], uploaded: readonly string[] = []) {
   const { template, workspace } = await savedWorkspace(client, templateId);
   const body = structuredClone(workspace.draft) as unknown as Record<string, unknown>;
-  const result = applyTemplateChangePatches(body, patches);
-  return { template, ...result };
+  const rows = applyTemplateChangePatches(body, patches.filter(isRowChangePatch));
+  const productPatches = patches.filter((patch): patch is ProductChangePatch => isProductChangePatch(patch));
+  const product = productPatches.length ? planProductChanges(productPatches, await productChangeContext(client, templateId, uploaded)) : { lines: [], refused: [] };
+  const rulePatches = patches.filter(isApplicabilityPatch);
+  const rules = rulePatches.length ? planApplicabilityChanges(workspace.draft, workspace.plan.routes, rulePatches) : { lines: [], refused: [] };
+  return { template, lines: [...product.lines, ...rows.lines, ...rules.lines], refused: [...product.refused, ...rows.refused, ...rules.refused] };
 }
 
 async function saveTemplateChangesDraft(client: SupabaseClient, args: { template_id: string; title?: string; draft_id?: string; patches: TemplateChangePatch[] }) {
@@ -158,7 +170,7 @@ async function saveTemplateChangesDraft(client: SupabaseClient, args: { template
  * call adds to the draft's changes (the same field again replaces the earlier change). Saves only
  * when every change fits the saved product.
  */
-export async function editTemplateUpdateDraft(client: SupabaseClient, args: { draft_id: string; patches: TemplateChangePatch[] }) {
+export async function editTemplateUpdateDraft(client: SupabaseClient, args: { draft_id: string; patches: TemplateChangePatch[] }, userId?: string) {
   const { data, error } = await client.from("mcp_drafts").select("id,kind,status,title,payload,target_record_id").eq("id", args.draft_id).maybeSingle();
   if (error) { console.error("[mcp] read failed", { what: "template update draft", code: error.code }); throw new Error("Could not read the draft."); }
   if (!data || data.kind !== "template_update" || !data.target_record_id) throw new Error("Draft not found, or it is not one of your template update drafts.");
@@ -167,7 +179,8 @@ export async function editTemplateUpdateDraft(client: SupabaseClient, args: { dr
   if (!current) return { saved: false as const, reason: "This draft holds a whole product JSON. Small changes work on drafts saved with save_template_update_draft without json." };
   const merged = mergeTemplateChangePatches(current.patches, args.patches);
   if (merged.length > MAX_PATCHES) return { saved: false as const, reason: `A draft holds at most ${MAX_PATCHES} changes.` };
-  const check = await checkPatches(client, data.target_record_id as string, merged);
+  const uploaded = userId && merged.some((patch) => patch.op === "set_product_photo") ? (await listDraftImages(client, userId, data.id as string)).map((image) => image.row_id) : [];
+  const check = await checkPatches(client, data.target_record_id as string, merged, uploaded);
   if (check.refused.length) return { saved: false as const, refused: check.refused.slice(0, MAX_ROWS), reason: "Some changes don't fit the saved product. Nothing was saved." };
   await writeTemplateUpdateDraft(client, { templateId: data.target_record_id as string, title: data.title as string, payload: { mode: TEMPLATE_CHANGES_MODE, patches: merged }, checkReport: { changes_total: check.lines.length }, draftId: data.id as string });
   const newKeys = new Set(args.patches.map(templateChangeKey));

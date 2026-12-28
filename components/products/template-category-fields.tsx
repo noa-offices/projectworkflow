@@ -349,6 +349,7 @@ export function TemplateCategoryFields({
   imageOptions = [],
   defaultCategoryImages,
   appendSubRequest,
+  replaceSubRequest,
   categoryImageRequest,
   onMainChange,
   onBrandChange,
@@ -367,6 +368,8 @@ export function TemplateCategoryFields({
   defaultExtraSubCategoryIds?: string[];
   /** Subs to add after the current selection, for example from a Smart Setup import. A new nonce applies once. */
   appendSubRequest?: { nonce: number; ids: string[] };
+  /** Claude changes draft: the person ticked a new sub category list (primary first). Replaces the selection once per nonce. */
+  replaceSubRequest?: { nonce: number; ids: string[] };
   /** Image choices per sub category id from a Claude draft (subCategoryImages). Applied once, as soon as those image slots are filled. */
   categoryImageRequest?: { nonce: number; choices: Record<string, string> };
   /** Reports the selected main category so the import review can match sub names. */
@@ -390,6 +393,11 @@ export function TemplateCategoryFields({
   if (categoryImageRequest && categoryImageRequest.nonce !== appliedImageNonce && Object.values(categoryImageRequest.choices).every((slot) => imageOptions.some((option) => option.slot === slot))) {
     setAppliedImageNonce(categoryImageRequest.nonce);
     setImageChoices((current) => ({ ...current, ...categoryImageRequest.choices }));
+  }
+  const [appliedReplaceNonce, setAppliedReplaceNonce] = useState(replaceSubRequest?.nonce ?? 0);
+  if (replaceSubRequest && replaceSubRequest.nonce !== appliedReplaceNonce) {
+    setAppliedReplaceNonce(replaceSubRequest.nonce);
+    setSelectedSubIds(replaceSubRequest.ids);
   }
   if (appendSubRequest && appendSubRequest.nonce !== appliedAppendNonce) {
     const nextSubIds = appendSubSelection(selectedSubIds, appendSubRequest.ids);

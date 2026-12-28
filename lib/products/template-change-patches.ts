@@ -7,11 +7,20 @@
  *
  * Pure: used by the connector (to check patches) and by the browser (to apply ticked patches).
  */
-export type TemplateChangePatch =
+import { isProductChangePatch, productChangeKey, type ProductChangePatch } from "./template-product-changes";
+import { isApplicabilityPatch, type ApplicabilityPatch } from "./template-applicability-changes";
+
+/** Row-level patches; product-level ones (sub categories, photos) are in template-product-changes. */
+export type TemplateRowChangePatch =
   | { op: "rename_group"; group_id: string; name: string }
   | { op: "set_price"; row_id: string; column_id?: string; price: number | null }
   | { op: "set_row_text"; row_id: string; field: "label" | "displayName" | "specification"; value: string }
   | { op: "set_row_active"; row_id: string; active: boolean };
+export type TemplateChangePatch = TemplateRowChangePatch | ProductChangePatch | ApplicabilityPatch;
+
+export function isRowChangePatch(patch: TemplateChangePatch): patch is TemplateRowChangePatch {
+  return !isProductChangePatch(patch) && !isApplicabilityPatch(patch);
+}
 
 export const TEMPLATE_CHANGES_MODE = "changes";
 export type TemplateChangesPayload = { mode: typeof TEMPLATE_CHANGES_MODE; patches: TemplateChangePatch[] };
@@ -29,6 +38,7 @@ export function templateChangesPayload(payload: unknown): TemplateChangesPayload
 
 function isPatch(value: unknown): value is TemplateChangePatch {
   if (!value || typeof value !== "object") return false;
+  if (isProductChangePatch(value) || isApplicabilityPatch(value)) return true;
   const patch = value as Json;
   if (patch.op === "rename_group") return typeof patch.group_id === "string" && typeof patch.name === "string";
   if (patch.op === "set_price") return typeof patch.row_id === "string" && (patch.price === null || typeof patch.price === "number") && (patch.column_id === undefined || typeof patch.column_id === "string");
@@ -39,6 +49,8 @@ function isPatch(value: unknown): value is TemplateChangePatch {
 
 /** What a patch changes: a later patch with the same key replaces the earlier one. */
 export function templateChangeKey(patch: TemplateChangePatch): string {
+  if (isProductChangePatch(patch)) return productChangeKey(patch);
+  if (isApplicabilityPatch(patch)) return `rules:${patch.group_id}`;
   if (patch.op === "rename_group") return `group:${patch.group_id}`;
   if (patch.op === "set_price") return `price:${patch.row_id}:${patch.column_id ?? ""}`;
   if (patch.op === "set_row_text") return `text:${patch.row_id}:${patch.field}`;
@@ -90,6 +102,7 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
   const refused: string[] = [];
   const pricing = (body.pricing ?? {}) as Json;
   for (const patch of patches) {
+    if (!isRowChangePatch(patch)) continue; // product-level and rules: planned by planProductChanges / planApplicabilityChanges
     const key = templateChangeKey(patch);
     if (patch.op === "rename_group") {
       const group = [...arr(pricing.priceMatrices), ...arr(pricing.modularGroups), ...arr(body.optionGroups)].find((item) => item.id === patch.group_id);
