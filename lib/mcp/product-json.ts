@@ -3,6 +3,8 @@ import { validateCommercialDraft } from "../products/product-template-commercial
 import { parseSmartProductJsonImport } from "../products/smart-product-json-import";
 import { initialSmartSetupReviewSubgroups, smartSetupDraftApplyCheck } from "../products/smart-setup-apply-gate";
 import { smartSetupRootCauses } from "../products/smart-setup-root-causes";
+import { accessoryGroupsWithoutApplicability } from "../products/smart-setup-applicability-warnings";
+import type { SmartSetupRowAccounting } from "../products/smart-setup-row-accounting";
 import { MAX_ROWS, trim, unwrap } from "./format";
 
 type Note = { where: string; message: string };
@@ -14,6 +16,7 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
   const blocking: Note[] = [];
   const warnings: Note[] = [];
   let summary: Record<string, number> | undefined;
+  let rowCounts: string[] | undefined;
 
   if (!("validation" in parsed)) {
     blocking.push(note("json", parsed.message));
@@ -31,6 +34,7 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
     const causes = applyCheck.issues.length ? smartSetupRootCauses(applyCheck.draft, applyCheck.plan, initialSmartSetupReviewSubgroups(applyCheck.draft)) : { causes: [], explainedIssueTexts: [] as string[] };
     for (const cause of causes.causes) blocking.push(note("apply root cause", `${cause.text} (${cause.explainedIssueCount} issues; Smart Setup's Fix all does this.)`));
     for (const issue of applyCheck.issues) if (!causes.explainedIssueTexts.includes(issue.text)) blocking.push(note("apply", issue.text));
+    for (const group of applyCheck.mapped ? accessoryGroupsWithoutApplicability(applyCheck.mapped) : []) warnings.push(note(`optionGroups / ${group.groupId}`, group.message));
     for (const finding of validateCommercialDraft(draft)) {
       const { kind, groupId, rowId, columnId, itemId, field } = finding.location;
       warnings.push(note([kind, groupId, rowId, columnId, itemId, field].filter(Boolean).join(" / "), `${finding.title}: ${finding.message}`));
@@ -43,7 +47,9 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
       modular_groups: pricing.modularGroups.length,
       option_groups: draft.optionGroups.length,
       material_suggestions: draft.materialSuggestions.length,
+      ...(applyCheck.accounting ? { rows_in: applyCheck.accounting.rowsIn, rows_to_template: applyCheck.accounting.rowsToTemplate, rows_skipped: applyCheck.accounting.rowsSkipped } : {}),
     };
+    if (applyCheck.accounting) rowCounts = rowCountLines(applyCheck.accounting);
 
     if (!draft.template.specification?.trim()) warnings.push(note("template.specification", "No template specification. Add the product's main specification; it fills Technical Specification."));
     const subs = draft.subCategories ?? [];
@@ -72,6 +78,12 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
     warnings: warnings.slice(0, MAX_ROWS),
     warnings_total: warnings.length,
     summary,
+    ...(rowCounts ? { row_counts: rowCounts } : {}),
     saved: false,
   };
+}
+
+/** One short line per group: rows in the JSON and rows that Apply puts in the template. */
+export function rowCountLines(accounting: SmartSetupRowAccounting): string[] {
+  return accounting.groups.map((group) => `${group.groupName} [${group.groupId}] ${group.section} -> ${group.destination}: ${group.rowsIn} in, ${group.rowsToTemplate} to template${group.missingRowIds.length ? ` (LOST: ${group.missingRowIds.slice(0, 5).join(", ")})` : ""}`);
 }

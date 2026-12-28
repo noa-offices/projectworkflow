@@ -20,6 +20,7 @@ import { CopyAiExtractionPrompt, CopyAiSetupPlanningPrompt } from "@/components/
 import { SmartProductJsonImport } from "@/components/products/smart-product-json-import";
 import type { SourceImageHint } from "@/lib/products/source-image-hints";
 import { resolveImportedSubCategories } from "@/lib/products/template-sub-categories";
+import { draftSubCategoryImageChoices } from "@/lib/products/template-category-images";
 import { liveImageOptions, savedLiveSlots, type LiveImageSlot } from "@/lib/products/template-category-images";
 import type { HeroTemplate } from "@/lib/products/category-hero";
 import { SMART_SAVE_INVALID_FIELDS_MESSAGE, useSmartSetupSaveFeedback } from "@/components/products/smart-setup-save-feedback";
@@ -35,7 +36,7 @@ import { mapDraftWorkstationPricing } from "@/lib/products/product-template-draf
 import { createSmartSaveTracker, smartSetupSectionActions, type SmartSetupApplySection } from "@/lib/products/smart-setup-section-apply";
 import { mapDraftBaseModelPricing } from "@/lib/products/product-template-draft-base-model-adapter";
 import { mapDraftPriceMatricesToCategoryGroups } from "@/lib/products/product-template-draft-category-adapter";
-import { mapSmartDraftForApply } from "@/lib/products/smart-setup-apply-preview";
+import { mapSmartDraftForApplyChecked } from "@/lib/products/smart-setup-apply-preview";
 import { mapDraftModularPricing } from "@/lib/products/product-template-draft-modular-adapter";
 import { mapDraftOptionGroupsToAccessories } from "@/lib/products/product-template-draft-accessory-adapter";
 import { draftForSmartSetupReviewApply, smartReviewMatrixOverrides, type SmartSetupReviewRoutingPlan } from "@/lib/products/smart-product-review-routing";
@@ -237,7 +238,7 @@ type ProductTemplateFormProps = {
   defaultSubCategoryId?: string;
   extraHiddenFields?: ReactNode;
   /** A pending draft Claude saved through the connector: opens Smart Setup with its JSON, and is marked applied when this new template saves. */
-  mcpDraft?: { id: string; title: string; json: string; kind?: string; imageHints?: SourceImageHint[]; images?: Array<{ rowId: string; url: string }>; productImages?: string[] } | null;
+  mcpDraft?: { id: string; title: string; json: string; kind?: string; imageHints?: SourceImageHint[]; images?: Array<{ rowId: string; url: string }>; productImages?: string[]; productImageRows?: string[] } | null;
   existingImportDraft?: QuotationRowImportDraft | null;
   focusSection?: FocusSection;
   importDraft?: QuotationRowImportDraft | null;
@@ -498,6 +499,7 @@ export function ProductTemplateForm({
   // Live reference image slots (including pending, unsaved ones) for the per-sub image selector.
   const [liveImageSlots, setLiveImageSlots] = useState<LiveImageSlot[]>(() => savedLiveSlots(template as unknown as HeroTemplate | null));
   const [appendSubRequest, setAppendSubRequest] = useState<{ nonce: number; ids: string[] }>({ nonce: 0, ids: [] });
+  const [categoryImageRequest, setCategoryImageRequest] = useState<{ nonce: number; choices: Record<string, string> }>({ nonce: 0, choices: {} });
   const subCategoryImportContext = { mainId: liveMainCategoryId, brandId: selectedBrandId, categories };
   const showExistingImportBanner = Boolean(template && existingImportDraft);
   const submitMode = mode ?? (template ? "update" : "create");
@@ -549,7 +551,7 @@ export function ProductTemplateForm({
   const replacementVersionRef = useRef<Partial<Record<SmartSetupApplySection, number>>>({});
   const lastApplyVersionsRef = useRef<Partial<Record<SmartSetupApplySection, number>>>({});
   function requestSmartDraftApply(draft: ProductTemplateDraft, routingPlan?: SmartSetupReviewRoutingPlan, confirmed = false, images: PendingProductTemplateRowImage[] = [], subgroupAssignments: SmartAppliedPricingSubgroups[] = [], subgroupImages: PendingProductTemplateSubgroupImage[] = [], sourcePdfMeta?: { sourcePdfStoragePath?: string; sourcePdfFileName?: string }, incremental = false, incrementalSections: SmartSetupPricingSection[] = []) {
-    const { applyDraft, workstation, baseModel, categoryResult, modularResult, accessoryResult } = mapSmartDraftForApply(draft, routingPlan, subgroupAssignments); // may throw; nothing below changes state until it has succeeded
+    const { applyDraft, workstation, baseModel, categoryResult, modularResult, accessoryResult } = mapSmartDraftForApplyChecked(draft, routingPlan, subgroupAssignments); // may throw (also when rows would be lost); nothing below changes state until it has succeeded
     lastApplyVersionsRef.current = {};
     const subgroupFor = (pricingType: ProductTemplateGroupReferenceType, groupId: string) => subgroupAssignments.find((entry) => entry.pricingType === pricingType && entry.groupId === groupId)?.subgroups;
     const flatSubgroups = subgroupAssignments.find((entry) => entry.sourceKey === "base_model:rows" && entry.pricingType === "base_model")?.subgroups;
@@ -600,7 +602,7 @@ export function ProductTemplateForm({
     const manualSuggestions = `${applyDraft.materialSuggestions.length ? " Manufacturer finish guidance was added. It does not create Material Library records." : ""}${applyDraft.linkedFamilySuggestions.length ? " Linked product family suggestions require manual review/linking." : ""}`;
     const appliedAny = workstation.rows.length || baseModel.rows.length || baseModel.groups.length || category.groups.length || modular.compatible && modular.groups.length || accessories.groups.length;
     setExpandedSections((current) => ({ ...current, pricing: true }));
-    const importedSubs = resolveImportedSubCategories(applyDraft.subCategories, subCategoryImportContext); if (importedSubs.ids.length) setAppendSubRequest((current) => ({ nonce: current.nonce + 1, ids: importedSubs.ids })); const subCategoryNotice = importedSubs.warnings.length ? ` ${importedSubs.warnings.join(" ")}` : importedSubs.ids.length ? " Sub categories from the file were added to the form." : "";
+    const importedSubs = resolveImportedSubCategories(applyDraft.subCategories, subCategoryImportContext); if (importedSubs.ids.length) setAppendSubRequest((current) => ({ nonce: current.nonce + 1, ids: importedSubs.ids })); const imageChoices = draftSubCategoryImageChoices(applyDraft.subCategoryImages, mcpDraft?.productImageRows, (name) => resolveImportedSubCategories([name], subCategoryImportContext).ids[0]); if (Object.keys(imageChoices).length) setCategoryImageRequest((current) => ({ nonce: current.nonce + 1, choices: imageChoices })); const subCategoryNotice = importedSubs.warnings.length ? ` ${importedSubs.warnings.join(" ")}` : importedSubs.ids.length ? " Sub categories from the file were added to the form." : "";
     const filledDetails = template ? 0 : fillEmptyTemplateDetails(applyDraft);
     setApprovedSmartDraft(applyDraft); setSmartSetupNotice((filledDetails ? `Product details from the file filled ${filledDetails} empty field${filledDetails === 1 ? "" : "s"}. ` : "") + `${appliedAny ? "AI draft applied to supported Product Template pricing. Review all values before saving." : "No pricing data was applied."}${modularMessage}${modularWarnings}${accessoryMessage}${mappingWarnings}${manualSuggestions}${subCategoryNotice}`); return true;
   }
@@ -974,6 +976,7 @@ export function ProductTemplateForm({
           imageOptions={liveImageOptions(liveImageSlots, template as unknown as HeroTemplate | null)}
           defaultCategoryImages={template?.category_image_slots}
           appendSubRequest={appendSubRequest}
+          categoryImageRequest={categoryImageRequest}
           onMainChange={setLiveMainCategoryId}
           onBrandChange={setSelectedBrandId}
         />

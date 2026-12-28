@@ -115,3 +115,28 @@ export function savedPictureForReviewRow<T>(references: Readonly<Record<string, 
 export function displayedReviewRowPicture(staged: { previewUrl: string } | null, saved: { previewUrl: string | null } | null): string | null {
   return staged?.previewUrl ?? saved?.previewUrl ?? null;
 }
+
+/**
+ * After the JSON text changes ("Back to JSON", then check again): keep each staged row image whose
+ * group and row still exist in the new draft, and release the rest. Subgroup images are released,
+ * because subgroups are rebuilt from scratch.
+ */
+export function keepStagedImagesForDraft<TFile>(
+  images: Readonly<Record<string, StagedReviewedRowImage<TFile>>>,
+  draft: { pricing: { workstationRows: Array<{ id: string }>; baseModelRows: Array<{ id: string; groupId?: string | null }>; priceMatrices: Array<{ id: string; rows: Array<{ id: string }> }>; modularGroups: Array<{ id: string; matrix?: { rows: Array<{ id: string }> } | null; directRows?: Array<{ id: string }> | null }> }; optionGroups: Array<{ id: string; items: Array<{ id: string }> }> },
+  revokePreview: (previewUrl: string) => void,
+): Record<string, StagedReviewedRowImage<TFile>> {
+  const rows = new Map<string, Set<string>>();
+  const add = (key: string, ids: Array<{ id: string }>) => rows.set(key, new Set([...(rows.get(key) ?? []), ...ids.map((row) => row.id)]));
+  add("workstation:rows", draft.pricing.workstationRows);
+  draft.pricing.baseModelRows.forEach((row) => add(row.groupId ? `base_model_group:${row.groupId}` : "base_model:rows", [row]));
+  draft.pricing.priceMatrices.forEach((matrix) => add(`matrix:${matrix.id}`, matrix.rows));
+  draft.pricing.modularGroups.forEach((group) => add(`modular:${group.id}`, [...(group.matrix?.rows ?? []), ...(group.directRows ?? [])]));
+  draft.optionGroups.forEach((group) => add(`option:${group.id}`, group.items));
+  const next: Record<string, StagedReviewedRowImage<TFile>> = {};
+  for (const [key, image] of Object.entries(images)) {
+    if (rows.get(image.sourceKey)?.has(image.sourceRowId)) next[key] = image;
+    else revokePreview(image.previewUrl);
+  }
+  return next;
+}

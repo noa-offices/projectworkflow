@@ -1883,7 +1883,6 @@ function AccessoryConditionalRuleEditor({
                         />
                       </label>
                       <button type="button" onClick={() => update((current) => removeAccessoryApplicabilityRule(current, ruleIndex))} className="text-xs font-semibold text-red-700">Remove</button></div>
-                    {configuration.selection === "exactly_one" && rule.fixed_quantity !== undefined && rule.fixed_quantity !== 1 ? <p className="mt-2 text-[11px] text-red-700">Exactly One requires a fixed quantity of 1.</p> : null}
                     {usesSpecificItems ? (
                       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
                         {(group.items ?? []).map((item) => {
