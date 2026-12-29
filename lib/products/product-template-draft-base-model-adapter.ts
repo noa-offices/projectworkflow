@@ -2,6 +2,7 @@ import { BASE_MODEL_GROUP_PRICING_TYPE } from "./base-model-pricing-groups";
 import { draftBaseModelGroupIds, draftBaseModelGroupIsActive, draftBaseModelGroupLabel, draftBaseModelGroupRows, draftUngroupedBaseModelRows } from "./base-model-draft-groups";
 import type { ProductTemplateDraft, ProductTemplateDraftBaseModelRole, ProductTemplateDraftBaseModelRow, ProductTemplateDraftMatrixRow, ProductTemplateDraftPricedRow } from "./product-template-draft";
 import { directMatrixRowPrice, routeDraftPriceMatrices, type DraftPriceMatrixRoute } from "./product-template-draft-pricing-routing";
+import { persistedPriceComponents } from "./price-components";
 
 function dimensionText(dimension: ProductTemplateDraftPricedRow["dimensions"]) {
   return dimension?.rawText ?? [dimension?.diameter !== null && dimension?.diameter !== undefined ? `Ø${dimension.diameter}` : null, dimension?.width, dimension?.depth, dimension?.height].filter((value) => value !== null && value !== undefined).join(" × ") + (dimension?.unit ? ` ${dimension.unit}` : "");
@@ -9,7 +10,7 @@ function dimensionText(dimension: ProductTemplateDraftPricedRow["dimensions"]) {
 
 function mapRow(row: ProductTemplateDraftPricedRow | ProductTemplateDraftMatrixRow, price: number | null, index: number, role?: ProductTemplateDraftBaseModelRole) {
   const codes = [...row.supplierCodes, ...row.referenceCodes];
-  return { id: row.id, variant_name: row.label ?? row.id, display_name: row.displayName ?? row.label ?? "", supplier_price_list_code: codes[0] ?? "", dimension: dimensionText(row.dimensions), price, currency: row.currency ?? undefined, specification: row.specification ?? "", ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...(row.priceComponents?.length ? { price_components: row.priceComponents.map((part) => ({ code: part.code, quantity: part.quantity })) } : {}), ...(role ? { role } : {}), is_active: row.isActive !== false, sort_order: index };
+  return { id: row.id, variant_name: row.label ?? row.id, display_name: row.displayName ?? row.label ?? "", supplier_price_list_code: codes[0] ?? "", dimension: dimensionText(row.dimensions), price, currency: row.currency ?? undefined, specification: row.specification ?? "", ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...persistedPriceComponents(row.priceComponents), ...(role ? { role } : {}), is_active: row.isActive !== false, sort_order: index };
 }
 
 function mapBaseModelDraftRow(row: ProductTemplateDraftBaseModelRow, index: number, warnings: string[]) {

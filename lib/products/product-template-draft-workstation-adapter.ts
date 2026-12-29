@@ -1,5 +1,6 @@
 import type { ProductTemplateDraft } from "./product-template-draft";
 import { LEGACY_WORKSTATION_GROUP_ID, LEGACY_WORKSTATION_GROUP_NAME, WORKSTATION_GROUP_PRICING_TYPE } from "./workstation-pricing-groups";
+import { persistedPriceComponents } from "./price-components";
 
 export function mapDraftWorkstationRows(draft: ProductTemplateDraft) {
   const warnings: string[] = [];
@@ -8,7 +9,7 @@ export function mapDraftWorkstationRows(draft: ProductTemplateDraft) {
     if (codes.length > 1) warnings.push(`Workstation row '${row.label ?? row.id}' contains additional supplier codes that were not mapped automatically. Review manually.`);
     const dimension = row.dimensions;
     const text = dimension?.rawText ?? [dimension?.width, dimension?.depth, dimension?.height].filter((value) => value !== null && value !== undefined).join(" × ") + (dimension?.unit ? ` ${dimension.unit}` : "");
-    return { id: row.id, label: row.label ?? row.displayName ?? row.id, supplier_price_list_code: codes[0] ?? "", base_supplier_price_list_code: codes[0] ?? "", length: dimension?.width ?? 0, depth: dimension?.depth ?? 0, height: dimension?.height ?? 0, dimension_unit: dimension?.unit ?? "cm", default_dimension: text, default_price: row.price, additional_price: row.additionalPrice, currency: row.currency ?? undefined, specification: row.specification ?? "", ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), is_active: row.isActive !== false, sort_order: index };
+    return { id: row.id, label: row.label ?? row.displayName ?? row.id, supplier_price_list_code: codes[0] ?? "", base_supplier_price_list_code: codes[0] ?? "", length: dimension?.width ?? 0, depth: dimension?.depth ?? 0, height: dimension?.height ?? 0, dimension_unit: dimension?.unit ?? "cm", default_dimension: text, default_price: row.price, additional_price: row.additionalPrice, currency: row.currency ?? undefined, specification: row.specification ?? "", ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...persistedPriceComponents(row.priceComponents), is_active: row.isActive !== false, sort_order: index };
   });
   return { rows, warnings };
 }

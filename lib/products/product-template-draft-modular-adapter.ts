@@ -6,6 +6,7 @@ import {
   MODULAR_ITEM_PRICING_TYPE,
 } from "./modular-pricing";
 import type { ProductTemplateDraft, ProductTemplateDraftDimension } from "./product-template-draft";
+import { persistedPriceComponents } from "./price-components";
 
 function dimensionText(value: ProductTemplateDraftDimension | null) {
   if (!value) return "";
@@ -49,7 +50,7 @@ export function mapDraftModularPricing(draft: ProductTemplateDraft) {
         supplier_price_list_code: codes[0] ?? "",
         dimension: dimensionText(row.dimensions),
         specification: row.specification ?? "",
-        ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}),
+        ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...persistedPriceComponents(row.priceComponents),
         currency: row.currency ?? undefined,
         price: row.price,
         // Direct rows carry no category cells; the empty maps keep the runtime row
@@ -85,7 +86,7 @@ export function mapDraftModularPricing(draft: ProductTemplateDraft) {
         supplier_price_list_code: codes[0] ?? "",
         dimension: dimensionText(row.dimensions),
         specification: row.specification ?? "",
-        ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}),
+        ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...persistedPriceComponents(row.priceComponents),
         currency: row.currency ?? undefined,
         prices: Object.fromEntries(analysis.sharedColumns.map((column, index) => [
           priceCategories[index],

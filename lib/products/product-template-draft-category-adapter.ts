@@ -1,6 +1,7 @@
 import type { ProductTemplateDraft } from "./product-template-draft";
 import { pricingColumns, PricingColumnIdentityError } from "./pricing-category-columns";
 import { routeDraftPriceMatrices, type DraftPriceMatrixRoute } from "./product-template-draft-pricing-routing";
+import { persistedPriceComponents } from "./price-components";
 export function mapDraftPriceMatricesToCategoryGroups(draft: ProductTemplateDraft, matrixRouting: Record<string, DraftPriceMatrixRoute["kind"]> = {}) {
   const routing = routeDraftPriceMatrices(draft, matrixRouting);
   const warnings: string[] = [...routing.warnings];
@@ -15,6 +16,7 @@ export function mapDraftPriceMatricesToCategoryGroups(draft: ProductTemplateDraf
   });
   groups.forEach((group) => draft.pricing.priceMatrices.find((matrix) => matrix.id === group.id)?.rows.forEach((row, index) => {
     if (row.importantRequirements?.length) Object.assign(group.items[index], { importantRequirements: row.importantRequirements });
+    Object.assign(group.items[index], persistedPriceComponents(row.priceComponents));
   }));
   return {
     groups: groups.map((group) => {

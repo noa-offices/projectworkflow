@@ -8,6 +8,7 @@ import {
   type ModularRole,
 } from "./modular-pricing";
 import { parseNullablePricingNumber } from "./nullable-pricing";
+import { persistedPriceComponents } from "./price-components";
 import { explicitCategoryPriceValue, explicitPricingCategoryLabels, manualDefaultPriceCategories, pricingColumns, PricingColumnIdentityError } from "./pricing-category-columns";
 
 function normalizedImportantRequirements(value: unknown) {
@@ -87,6 +88,7 @@ export function categoryPricingValue(rawValue: string, modularRawValue: string, 
           .filter((category): category is string => typeof category === "string" && normalizedPrices.has(category)))),
         specification: typeof row.specification === "string" ? row.specification.trim() : "",
         ...(importantRequirements.length ? { importantRequirements } : {}),
+        ...persistedPriceComponents(row.price_components),
         modular_default_dimension:
           typeof row.modular_default_dimension === "string" && row.modular_default_dimension.trim()
             ? row.modular_default_dimension.trim()
@@ -119,6 +121,7 @@ export function categoryPricingValue(rawValue: string, modularRawValue: string, 
         unavailable_categories: [] as string[],
         specification: typeof row.specification === "string" ? row.specification.trim() : "",
         ...(importantRequirements.length ? { importantRequirements } : {}),
+        ...persistedPriceComponents(row.price_components),
         ...(role ? { modular_role: role } : {}),
         sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : index,
         is_active: row.is_active !== false,

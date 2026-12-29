@@ -2,8 +2,9 @@ import { defaultCurrency, normalizeCurrency } from "../currencies";
 import { parseNullablePricingNumber } from "./nullable-pricing";
 import { reviewImportantRequirements } from "./smart-product-review";
 import { BASE_MODEL_SYSTEM_ROLE, type BaseModelPricingRow } from "./base-model-pricing-groups";
+import { persistedPriceComponents } from "./price-components";
 
-type EditorRow = BaseModelPricingRow & { importantRequirements?: string[] };
+type EditorRow = BaseModelPricingRow & { importantRequirements?: string[]; price_components?: unknown };
 
 /**
  * Base/Model row as serialized by the Product Template pricing editor into the hidden variant_pricing field.
@@ -21,6 +22,8 @@ export function normalizeBaseModelEditorRow<TRow extends EditorRow>(row: TRow, i
     currency: normalizeCurrency(typeof row.currency === "string" ? row.currency : defaultCurrency),
     specification: typeof row.specification === "string" ? row.specification.trim() : "",
     ...(row.importantRequirements?.length ? { importantRequirements: reviewImportantRequirements(row.importantRequirements.join("\n")) } : {}),
+    // The supplier codes this row's price is built from (price-components.ts): a whitelist must list it, or Save drops it.
+    ...persistedPriceComponents(row.price_components),
     ...(row.role === BASE_MODEL_SYSTEM_ROLE ? { role: BASE_MODEL_SYSTEM_ROLE } : {}),
     is_active: row.is_active !== false,
     sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : index,
