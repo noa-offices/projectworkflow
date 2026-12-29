@@ -76,7 +76,8 @@ import { accessoryItemPrice, evaluateAccessoryRules, resolveAccessoryCategory, t
 import { accessoryApplicabilityTargetKey } from "@/lib/products/accessory-conditional-configuration";
 import { flattenBaseModelPricingRows, type BaseModelPricingGroup } from "@/lib/products/base-model-pricing-groups";
 import { MATRIX_FAMILY_MISSING_MESSAGE, mixedProductFamilies, productFamilyOptions, selectedProductFamily, type ProductFamilyOption } from "@/lib/products/product-family-options";
-import { linkedProductFamilyChange } from "@/lib/products/linked-product-family";
+import { linkedProductFamilyChange, type LinkedFamilyStored } from "@/lib/products/linked-product-family";
+import { linkedAddAnotherLabel, linkedAddSelection, linkedPositionPlaceholder, lowestLinkedPrice, mainProductUnitWidthCm, rowsByWidthMatch, widthMatchedRow } from "@/lib/products/linked-product-suggestions";
 import { baseModelPricingSubgroupForRow, baseModelSubgroupReferenceKey } from "@/lib/products/base-model-pricing-subgroups";
 import { guidedBaseModelSelection } from "@/lib/quotations/guided-base-model-selection";
 import { requiredComponentOverrideReport, requiredCompanionItems, withRequiredOverride, withoutRequiredOverride, type RequiredComponentOverrides } from "@/lib/quotations/required-component-overrides";
@@ -1221,6 +1222,8 @@ export function ProductLibrarySelector({
   const [modularSelectionFamilyNoticeByTemplate, setModularSelectionFamilyNoticeByTemplate] = useState<Record<string, string | null>>({});
   const [linkedProductInstancesByLinkId, setLinkedProductInstancesByLinkId] = useState<Record<string, LinkedProductInstance[]>>({});
   const [linkedProductQuantities, setLinkedProductQuantities] = useState<Record<string, number>>({});
+  // Linked instances whose full form is open. Unset: required links open, others show their compact row / summary.
+  const [expandedLinkedInstances, setExpandedLinkedInstances] = useState<Record<string, boolean>>({});
   const [linkedAccessoryQuantities, setLinkedAccessoryQuantities] = useState<Record<string, Record<string, number>>>({});
   // The linked instance whose "Edit accessories" popup is open.
   const [linkedAccessoryCategories, setLinkedAccessoryCategories] = useState<Record<string, Record<string, string>>>({});
@@ -2310,6 +2313,82 @@ export function ProductLibrarySelector({
                     hasMixedAccessoryCurrencies, hasMixedLinkedProductCurrencies } = price;
                   const selectedLinkedProductCount = selectedLinkedProducts.filter((line) => line.qty > 0).length;
                   const hasRequiredLinkedProduct = selectedLinkedProducts.some((line) => line.link.is_required);
+                  type LinkedLine = (typeof selectedLinkedProducts)[number];
+                  // The main product's selected row: its width and persons/desks drive the linked suggestions on "Add".
+                  const linkedMainRow = selectedVariantRow ?? selectedCategoryRow ?? (usesWorkstationFlow && selectedSizeRow ? { label: selectedSizeRow.label ?? null } : null);
+                  const linkedMainWidth = mainProductUnitWidthCm(linkedMainRow);
+                  const linkedLabel = (line: LinkedLine) => line.link.label?.trim() || line.childTemplate.template_name;
+                  const linkedStored = (key: string): LinkedFamilyStored => ({
+                    variantRowId: selectedLinkedVariants[key], categoryGroupId: selectedLinkedCategoryGroups[key],
+                    categoryId: selectedLinkedCategories[key], fabricCategory: selectedLinkedFabricCategories[key],
+                  });
+                  // What "Add" fills in: the row matching the main product's width (only where the user has not picked a row) and a suggested qty.
+                  const linkedAddChoice = (line: LinkedLine, stored: LinkedFamilyStored) => linkedAddSelection({
+                    variantGroups: line.childVariantGroups, categoryGroups: line.childCategoryGroups, variantRows: line.childAllVariantRows,
+                    nativeSystemActive: nativeSystemState(line.childVariantGroups).active, stored,
+                    mainRow: linkedMainRow, linkLabel: line.link.label, childName: line.childTemplate.template_name,
+                  });
+                  const applyLinkedAdd = (line: LinkedLine, key: string, stored: LinkedFamilyStored) => {
+                    const choice = linkedAddChoice(line, stored);
+                    if (choice.variantRowId) setSelectedLinkedVariants((current) => ({ ...current, [key]: choice.variantRowId as string }));
+                    if (choice.categoryId) setSelectedLinkedCategories((current) => ({ ...current, [key]: choice.categoryId as string }));
+                    setLinkedProductQuantities((current) => ({ ...current, [key]: choice.qty }));
+                    setExpandedLinkedInstances((current) => ({ ...current, [key]: true }));
+                  };
+                  const clearLinkedInstanceState = (key: string) => {
+                    const drop = <T,>(current: Record<string, T>) => {
+                      if (!(key in current)) return current;
+                      const next = { ...current };
+                      delete next[key];
+                      return next;
+                    };
+                    setLinkedProductQuantities(drop);
+                    setLinkedPerScreenFixedQuantities(drop);
+                    setLinkedAccessoryCategories(drop);
+                    setLinkedFinishesByInstance(drop);
+                    setLinkedAccessoryQuantities(drop);
+                    setSelectedLinkedCategoryGroups(drop);
+                    setSelectedLinkedCategories(drop);
+                    setSelectedLinkedVariants(drop);
+                    setSelectedLinkedFabricCategories(drop);
+                    setExpandedLinkedInstances(drop);
+                  };
+                  // Remove: a second (third...) instance goes away; the only instance goes back to its compact "+ Add" row.
+                  const removeLinkedLine = (line: LinkedLine) => {
+                    const instances = linkedInstancesForLink(line.link);
+                    clearLinkedInstanceState(line.instanceKey);
+                    if (line.link.allow_multiple && instances.length > 1) {
+                      setLinkedProductInstancesByLinkId((current) => ({
+                        ...current,
+                        [line.link.id]: instances.filter((instance) => instance.id !== line.instance.id),
+                      }));
+                      return;
+                    }
+                    setLinkedProductQuantities((current) => ({ ...current, [line.instanceKey]: 0 }));
+                    setExpandedLinkedInstances((current) => ({ ...current, [line.instanceKey]: false }));
+                    if (line.link.allow_multiple && instances[0]?.label) {
+                      setLinkedProductInstancesByLinkId((current) => ({ ...current, [line.link.id]: instances.map((instance) => ({ ...instance, label: "" })) }));
+                    }
+                  };
+                  // Variant options: sizes matching the main product first, the other sizes after (all stay selectable).
+                  const linkedRowOptions = <R extends { id?: string; display_name?: string | null; variant_name?: string | null }>(
+                    rows: readonly R[], render: (row: R, index: number) => ReactNode,
+                  ): ReactNode => {
+                    const { matching, others } = rowsByWidthMatch(rows, linkedMainWidth);
+                    if (!matching.length || !others.length) return rows.map(render);
+                    return <>
+                      <optgroup label="Matching size">{matching.map((row) => render(row, rows.indexOf(row)))}</optgroup>
+                      <optgroup label="Other sizes">{others.map((row) => render(row, rows.indexOf(row)))}</optgroup>
+                    </>;
+                  };
+                  const addAnotherLinked = (line: LinkedLine) => {
+                    const id = createLocalId("linked-instance");
+                    setLinkedProductInstancesByLinkId((current) => ({
+                      ...current,
+                      [line.link.id]: [...linkedInstancesForLink(line.link), { id, label: "" }],
+                    }));
+                    applyLinkedAdd(line, linkedProductInstanceKey(line.link.id, id), {});
+                  };
                   const { mainItemCurrency, mainItemUnitPrice, mainItemLabel, additionalClusterLine, workstationOptionalLine,
                     pricingAccessorySummary, modularSummary, linkedProductSummary, linkedAccessorySummary, systemContribution, selectedPricingAccessories } = price.lines;
                   const { originalCurrencyTotals, rowCurrency } = price.buckets;
@@ -4096,10 +4175,95 @@ export function ProductLibrarySelector({
                                 <span aria-hidden="true" className="transition-transform group-open/linked-families:rotate-90">›</span>
                               </span>
                             </summary>
-                            {selectedLinkedProducts.map((line, lineIndex) => (
-                              <fieldset key={line.instanceKey} className="border border-zinc-200 bg-zinc-50 p-2">
+                            {selectedLinkedProducts.map((line, lineIndex) => {
+                              const label = linkedLabel(line);
+                              const added = line.qty > 0;
+                              const expanded = expandedLinkedInstances[line.instanceKey] ?? line.link.is_required;
+                              const linkLines = selectedLinkedProducts.filter((candidate) => candidate.link.id === line.link.id);
+                              const indexInLink = linkLines.indexOf(line);
+                              const showAddAnother = line.link.allow_multiple
+                                && selectedLinkedProducts[lineIndex + 1]?.link.id !== line.link.id
+                                && linkLines.some((candidate) => candidate.qty > 0);
+                              const canRemove = added || (line.link.allow_multiple && linkLines.length > 1);
+                              const variantName = line.childCategoryRow
+                                ? `${pricingDisplayName(line.childCategoryRow) || line.childCategoryRow.variant_name || ""} / ${line.childCategory}`
+                                : pricingDisplayName(line.childVariantRow) || line.childVariantRow?.variant_name || line.childTemplate.template_name;
+                              const variantDetail = (line.childCategoryRow ?? line.childVariantRow)?.dimension;
+                              const addAnother = showAddAnother ? (
+                                <button
+                                  type="button"
+                                  onClick={() => addAnotherLinked(line)}
+                                  className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 transition hover:border-emerald-900 hover:text-emerald-900"
+                                >
+                                  {linkedAddAnotherLabel(label)}
+                                </button>
+                              ) : null;
+                              if (!expanded && !added) {
+                                const fromPrice = lowestLinkedPrice(line.childAllVariantRows, line.childCategoryGroups, line.childTemplate.currency);
+                                const image = line.childTemplate.proposed_image_url_1 ?? line.childTemplate.default_image_url;
+                                return (
+                                  <Fragment key={line.instanceKey}>
+                                    <div className="flex items-center gap-3 border border-zinc-200 bg-white p-2">
+                                      {image ? (
+                                        <img src={image} alt="" className="h-12 w-12 shrink-0 rounded border border-zinc-200 object-contain" loading="lazy" decoding="async" />
+                                      ) : (
+                                        <span aria-hidden="true" className="h-12 w-12 shrink-0 rounded border border-dashed border-zinc-300 bg-zinc-50" />
+                                      )}
+                                      <div className="min-w-0 flex-1">
+                                        <p className="text-[10px] font-bold uppercase text-zinc-500">{label}{line.link.is_required ? " (Required)" : ""}</p>
+                                        <p className="break-words text-xs font-semibold text-zinc-900">{line.childTemplate.template_name}</p>
+                                        {fromPrice ? <p className="text-[11px] text-zinc-600">from {formatMoney(fromPrice.currency, fromPrice.amount)}</p> : null}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => applyLinkedAdd(line, line.instanceKey, linkedStored(line.instanceKey))}
+                                        className="shrink-0 rounded-md border border-emerald-900 bg-emerald-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-800"
+                                      >
+                                        + Add {label}
+                                      </button>
+                                    </div>
+                                    {addAnother}
+                                  </Fragment>
+                                );
+                              }
+                              if (!expanded) {
+                                return (
+                                  <Fragment key={line.instanceKey}>
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border border-emerald-200 bg-white p-2">
+                                      <div className="min-w-0 flex-1">
+                                        <p className="text-[10px] font-bold uppercase text-zinc-500">
+                                          {label}{line.instance.label.trim() ? ` · ${line.instance.label.trim()}` : ""}{line.link.is_required ? " (Required)" : ""}
+                                        </p>
+                                        <p className="break-words text-xs font-semibold text-zinc-900">
+                                          {variantName}{variantDetail ? <span className="font-normal text-zinc-500"> · {variantDetail}</span> : null}
+                                        </p>
+                                        <p className="text-[11px] text-zinc-600">
+                                          Qty {line.qty} · {formatMoney(line.currency, line.baseLineTotal + line.matchingAccessoryTotal)}
+                                          {line.selectedAccessories.length ? ` · ${line.selectedAccessories.length} accessor${line.selectedAccessories.length === 1 ? "y" : "ies"}` : ""}
+                                        </p>
+                                      </div>
+                                      <div className="flex shrink-0 items-center gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => setExpandedLinkedInstances((current) => ({ ...current, [line.instanceKey]: true }))}
+                                          className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:border-emerald-900 hover:text-emerald-900"
+                                        >
+                                          Edit
+                                        </button>
+                                        <button type="button" onClick={() => removeLinkedLine(line)} className="text-[11px] font-semibold text-red-700 hover:text-red-800">
+                                          Remove
+                                        </button>
+                                      </div>
+                                    </div>
+                                    {addAnother}
+                                  </Fragment>
+                                );
+                              }
+                              return (
+                              <Fragment key={line.instanceKey}>
+                              <fieldset className="border border-zinc-200 bg-zinc-50 p-2">
                                 <legend className="px-1 text-[10px] font-bold uppercase text-zinc-500">
-                                  {line.link.label || line.childTemplate.template_name}
+                                  {label}
                                   {line.link.is_required ? " (Required)" : ""}
                                 </legend>
                                 <p className="text-xs font-semibold text-zinc-900">
@@ -4107,7 +4271,7 @@ export function ProductLibrarySelector({
                                 </p>
                                 {line.link.allow_multiple ? (
                                   <label className="mt-2 block">
-                                    <span className="text-[10px] font-bold uppercase text-zinc-500">Label / Position</span>
+                                    <span className="text-[10px] font-bold uppercase text-zinc-500">Position (optional)</span>
                                     <input
                                       type="text"
                                       value={line.instance.label}
@@ -4117,7 +4281,7 @@ export function ProductLibrarySelector({
                                           instance.id === line.instance.id ? { ...instance, label: event.target.value } : instance
                                         ),
                                       }))}
-                                      placeholder={lineIndex === 0 ? "Front screen" : "Side screen"}
+                                      placeholder={linkedPositionPlaceholder(line.link.label, line.childTemplate.template_name, indexInLink)}
                                       className="mt-1 h-8 w-full border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800"
                                     />
                                   </label>
@@ -4131,6 +4295,14 @@ export function ProductLibrarySelector({
                                         const option = line.family.options.find((candidate) => candidate.key === event.target.value);
                                         if (!option) return;
                                         const next = linkedProductFamilyChange(option, { variantGroups: line.childVariantGroups, categoryGroups: line.childCategoryGroups, variantRows: line.childAllVariantRows });
+                                        // The user chose a family, not a size: start on the size matching the main product (if any).
+                                        const sizeMatch = option.kind === "price_matrix"
+                                          ? widthMatchedRow((line.childCategoryGroups.find((group) => group.id === option.id)?.items ?? []).filter((row) => row.is_active !== false), linkedMainWidth)
+                                          : widthMatchedRow(line.childAllVariantRows.filter((row) => line.childVariantGroups.find((group) => group.id === option.id)?.items.some((item) => item.id === row.id)), linkedMainWidth);
+                                        if (sizeMatch?.id) {
+                                          if (option.kind === "price_matrix") next.categoryId = sizeMatch.id;
+                                          else next.variantRowId = sizeMatch.id;
+                                        }
                                         const replace = (value: string | undefined) => (current: Record<string, string>) => {
                                           const copy = { ...current };
                                           if (value) copy[line.instanceKey] = value; else delete copy[line.instanceKey];
@@ -4186,14 +4358,14 @@ export function ProductLibrarySelector({
                                         </select>
                                       </label>
                                     ) : null}
-                                    <label className="block">
+                                    <label className="block md:col-span-2">
                                       <span className="text-[10px] font-bold uppercase text-zinc-500">Variant</span>
                                       <select
                                         value={line.childCategoryRow.id ?? ""}
                                         onChange={(event) => setSelectedLinkedCategories((current) => ({ ...current, [line.instanceKey]: event.target.value }))}
                                         className="mt-1 h-8 w-full border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800"
                                       >
-                                        {line.childCategoryRows.map((row, index) => (
+                                        {linkedRowOptions(line.childCategoryRows, (row, index) => (
                                           <option key={row.id ?? index} value={row.id ?? `linked-category-${index}`}>
                                             {pricingOptionLabel({
                                               currency: row.currency ?? line.childTemplate.currency,
@@ -4203,6 +4375,9 @@ export function ProductLibrarySelector({
                                           </option>
                                         ))}
                                       </select>
+                                      <span className="mt-1 block break-words text-[11px] leading-4 text-zinc-700">
+                                        {[pricingDisplayName(line.childCategoryRow) || line.childCategoryRow.variant_name, line.childCategoryRow.dimension].filter(Boolean).join(" · ")}
+                                      </span>
                                     </label>
                                     <label className="block">
                                       <span className="text-[10px] font-bold uppercase text-zinc-500">Category</span>
@@ -4227,7 +4402,7 @@ export function ProductLibrarySelector({
                                       onChange={(event) => setSelectedLinkedVariants((current) => ({ ...current, [line.instanceKey]: event.target.value }))}
                                       className="mt-1 h-8 w-full border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800"
                                     >
-                                      {line.childVariantRows.map((row, index) => (
+                                      {linkedRowOptions(line.childVariantRows, (row, index) => (
                                         <option key={row.id ?? index} value={row.id ?? `linked-variant-${index}`}>
                                           {pricingOptionLabel({
                                             currency: row.currency ?? line.childTemplate.currency,
@@ -4238,6 +4413,11 @@ export function ProductLibrarySelector({
                                         </option>
                                       ))}
                                     </select>
+                                    {line.childVariantRow ? (
+                                      <span className="mt-1 block break-words text-[11px] leading-4 text-zinc-700">
+                                        {[pricingDisplayName(line.childVariantRow) || line.childVariantRow.variant_name, line.childVariantRow.dimension, formatMoney(line.childVariantRow.currency ?? line.childTemplate.currency, numberValue(line.childVariantRow.price))].filter(Boolean).join(" · ")}
+                                      </span>
+                                    ) : null}
                                   </label>
                                 ) : null}
                                   </div>
@@ -4382,84 +4562,35 @@ export function ProductLibrarySelector({
                                     ) : null}
                                   </div>
                                 ) : null}
-                                <div className="mt-2 flex flex-wrap justify-between gap-2">
-                                  {line.link.allow_multiple ? (
+                                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                                  {added ? (
                                     <button
                                       type="button"
-                                      onClick={() => setLinkedProductInstancesByLinkId((current) => ({
-                                        ...current,
-                                        [line.link.id]: [
-                                          ...linkedInstancesForLink(line.link),
-                                          { id: createLocalId("linked-instance"), label: "" },
-                                        ],
-                                      }))}
-                                      className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 transition hover:border-emerald-900 hover:text-emerald-900"
+                                      onClick={() => setExpandedLinkedInstances((current) => ({ ...current, [line.instanceKey]: false }))}
+                                      className="rounded-md border border-emerald-900 bg-emerald-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-800"
                                     >
-                                      Add another screen
+                                      Done
                                     </button>
-                                  ) : <span />}
-                                  {line.link.allow_multiple && linkedInstancesForLink(line.link).length > 1 ? (
+                                  ) : (
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setLinkedProductInstancesByLinkId((current) => ({
-                                          ...current,
-                                          [line.link.id]: linkedInstancesForLink(line.link).filter((instance) => instance.id !== line.instance.id),
-                                        }));
-                                        setLinkedProductQuantities((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setLinkedPerScreenFixedQuantities((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setLinkedAccessoryCategories((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setLinkedFinishesByInstance((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setLinkedAccessoryQuantities((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setSelectedLinkedCategoryGroups((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setSelectedLinkedCategories((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setSelectedLinkedVariants((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                        setSelectedLinkedFabricCategories((current) => {
-                                          const next = { ...current };
-                                          delete next[line.instanceKey];
-                                          return next;
-                                        });
-                                      }}
-                                      className="text-[11px] font-semibold text-red-700 hover:text-red-800"
+                                      onClick={() => applyLinkedAdd(line, line.instanceKey, linkedStored(line.instanceKey))}
+                                      className="rounded-md border border-emerald-900 bg-emerald-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-800"
                                     >
-                                      Remove this screen
+                                      + Add {label}
+                                    </button>
+                                  )}
+                                  {canRemove ? (
+                                    <button type="button" onClick={() => removeLinkedLine(line)} className="text-[11px] font-semibold text-red-700 hover:text-red-800">
+                                      Remove
                                     </button>
                                   ) : null}
                                 </div>
                               </fieldset>
-                            ))}
+                              {addAnother}
+                              </Fragment>
+                              );
+                            })}
                           </details>
                         ) : null}
                         {groupedOptions.size ? (
