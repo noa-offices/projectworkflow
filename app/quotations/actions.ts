@@ -7497,6 +7497,8 @@ export async function addProductTemplateToQuotation(formData: FormData) {
       ...(selectedCategoryGroup?.id && !modularInUse ? [{ kind: "price_matrix", group_id: selectedCategoryGroup.id, row_id: selectedCategoryPricingRow?.id ?? null }] : []),
       ...(selectedWorkstationGroup?.id ? [{ kind: "workstation", group_id: selectedWorkstationGroup.id, row_id: selectedSizePricing?.id ?? null }] : []),
       ...(modularInUse ? selectedModularItems.filter((item) => item.qty > 0).map((item) => ({ kind: "modular", group_id: item.group_id, row_id: item.id })) : []),
+      // A link limited to accessory groups keeps its finishes only when one of those accessories is on the line.
+      ...selectedAccessoryPricing.map((accessory) => ({ kind: "accessory", group_id: accessory.group_id, row_id: accessory.id })),
     ]),
   );
   const submittedRecipe = parseLineConfigurationRecipe(formData.get(LINE_RECIPE_FORM_FIELD), template.id);

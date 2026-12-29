@@ -67,7 +67,8 @@ export function LinkMaterialGroupList({ brandId, groups, linkedGroupIds, materia
         const count = materials.filter((material) => material.material_group_id === group.id && material.is_active !== false).length;
         const linked = linkedGroupIds.has(group.id);
         return (
-          <button key={group.id} type="button" disabled={linked} onClick={() => onChoose(group)} className="flex items-center justify-between gap-3 border border-zinc-200 bg-white px-3 py-2 text-left hover:border-emerald-900 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:hover:border-zinc-200">
+          // A linked group can be linked again with its own label (Structure, Fronts, Top).
+          <button key={group.id} type="button" onClick={() => onChoose(group)} className="flex items-center justify-between gap-3 border border-zinc-200 bg-white px-3 py-2 text-left hover:border-emerald-900">
             <span className="min-w-0 truncate text-xs font-bold text-zinc-900">{group.group_name}</span>
             <span className="flex shrink-0 items-center gap-2 text-[11px] font-semibold text-zinc-500">
               <span>{count} {count === 1 ? "material" : "materials"}</span>
@@ -143,8 +144,8 @@ export function LinkMaterialGroupDialog({ controls, groups, linkedGroupIds, mate
               <button type="button" disabled={saving} onClick={() => { setGroup(null); setConfirming(false); setError(""); }} className="text-xs font-semibold text-emerald-900">Choose another group</button>
             </div>
             <label className="block">
-              <span className="mb-1 block text-xs font-semibold uppercase text-zinc-500">Label override (optional)</span>
-              <input name="label_override" className="h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-emerald-800" />
+              <span className="mb-1 block text-xs font-semibold uppercase text-zinc-500">{linkedGroupIds.has(group.id) ? "Label (required, this group is already linked)" : "Label override (optional)"}</span>
+              <input name="label_override" required={linkedGroupIds.has(group.id)} placeholder={linkedGroupIds.has(group.id) ? "For example Structure, Fronts or Top" : undefined} className="h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-emerald-800" />
             </label>
             <TemplateMaterialGroupSelectionPanel key={group.id} availableGroups={[group]} initialMaterialGroupId={group.id} materials={materials.filter((material) => material.material_group_id === group.id)} />
             {/* Same options and defaults as the product setup form; multiple selection is always on there. */}

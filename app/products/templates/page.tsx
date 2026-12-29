@@ -1167,13 +1167,13 @@ function TemplateMaterialGroupForm({
   returnTo: string;
   template: ProductTemplate;
 }) {
+  // A group can be linked more than once (Structure, Fronts, Top), each link with its own label; the save checks the label.
   const linkedGroupOptions = materialGroups
     .filter((group) => group.brand_id === template.brand_id)
-    .filter((group) => (
-      link
-        ? group.id === link.material_group_id
-        : !linkedGroups.some((entry) => entry.material_group_id === group.id)
-    ));
+    .filter((group) => (link ? group.id === link.material_group_id : true))
+    .map((group) => (!link && linkedGroups.some((entry) => entry.is_active && entry.material_group_id === group.id)
+      ? { ...group, group_name: `${group.group_name} (linked, add a label)` }
+      : group));
   const formMaterials = materials
     .filter((material) => material.brand_id === template.brand_id)
     .filter((material) => (link ? material.material_group_id === link.material_group_id : true))
@@ -1190,7 +1190,7 @@ function TemplateMaterialGroupForm({
       {link ? <input type="hidden" name="id" value={link.id} /> : null}
       <input type="hidden" name="product_template_id" value={template.id} />
       <input type="hidden" name="return_to" value={returnTo} />
-      <Field name="label_override" label="Label override" defaultValue={link?.label_override} />
+      <Field name="label_override" label="Label (Structure, Fronts... needed when a group is linked twice)" defaultValue={link?.label_override} />
       <Field name="sort_order" label="Sort order" type="number" defaultValue={link?.sort_order ?? 0} />
       <TemplateMaterialGroupSelectionPanel
         availableGroups={linkedGroupOptions.map((group) => ({ id: group.id, group_name: group.group_name }))}
@@ -3413,6 +3413,7 @@ async function ProductTemplatesContent({ searchParams, auth, bodyOnly }: Product
                                 <p className="text-base font-semibold text-zinc-950">
                                   {link.label_override || materialGroup?.group_name || "Material group"}
                                 </p>
+                                {link.label_override && materialGroup?.group_name ? <p className="text-xs font-semibold text-zinc-500">{materialGroup.group_name}</p> : null}
                                 <div className="mt-3 grid gap-1 text-sm text-zinc-600">
                                   <p><span className="font-semibold text-zinc-900">Mode:</span> {materialSelectionModeLabel(link.selection_mode)}</p>
                                   <p><span className="font-semibold text-zinc-900">Selected:</span> {availableSummary}</p>

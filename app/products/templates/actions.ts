@@ -39,7 +39,7 @@ import { bulkDeleteResultMessage, bulkLifecycleResultMessage } from "@/lib/produ
 import { brandPriceBaselineDate, latestBrandPriceListUpdate, scheduledBrandPriceListUpdate } from "@/lib/product-price-check";
 import { createClient } from "@/lib/supabase/server";
 import { saveTemplateMaterialGroupLink, type TemplateMaterialGroupLinkInput, type TemplateMaterialGroupLinkResult } from "@/lib/products/template-material-group-link";
-import { normalizeMaterialGroupVisibilityTargets } from "@/lib/products/material-group-visibility";
+import { materialGroupLinkClash, normalizeMaterialGroupVisibilityTargets } from "@/lib/products/material-group-visibility";
 import { PRODUCT_SOURCE_BUCKET, temporaryProductSourcePath } from "@/lib/products/temporary-product-source";
 import { removeMcpDraftPagePictures } from "@/lib/products/mcp-draft-page-cleanup";
 
@@ -2590,13 +2590,35 @@ export async function updateProductTemplateMaterialGroup(formData: FormData) {
 
   const { data: existingLink, error: linkError } = await supabase
     .from("product_template_material_groups")
-    .select("material_group_id")
+    .select("material_group_id,product_template_id,visible_for_targets")
     .eq("id", id)
     .single();
 
   if (linkError || !existingLink) {
     console.error("TEMPLATE MATERIAL GROUP LOOKUP ERROR", linkError?.message ?? "Missing material group link.");
     redirectWithMessageToPath(redirectPath, "Material group link could not be loaded.");
+  }
+
+  // The same group can be linked more than once with different labels (Structure, Fronts): an active link may not end up
+  // with no label, or the same label and variants as another link of its group.
+  if (payload.is_active) {
+    const { data: sameGroupLinks, error: sameGroupError } = await supabase
+      .from("product_template_material_groups")
+      .select("id,material_group_id,label_override,visible_for_targets,is_active")
+      .eq("product_template_id", existingLink.product_template_id)
+      .eq("material_group_id", existingLink.material_group_id)
+      .eq("is_active", true);
+    if (sameGroupError) {
+      console.error("TEMPLATE MATERIAL GROUP SAME GROUP LOOKUP ERROR", sameGroupError.message);
+      redirectWithMessageToPath(redirectPath, "Material group link could not be checked.");
+    }
+    const clash = materialGroupLinkClash(sameGroupLinks ?? [], {
+      id,
+      material_group_id: existingLink.material_group_id,
+      label: payload.label_override,
+      visible_for_targets: "visible_for_targets" in payload ? payload.visible_for_targets : existingLink.visible_for_targets,
+    });
+    if (clash) redirectWithMessageToPath(redirectPath, clash);
   }
 
   const { error } = await supabase

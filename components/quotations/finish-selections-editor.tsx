@@ -696,8 +696,11 @@ export function FinishSelectionsEditor({
   const finishMatchesLink = (finish: DraftFinish, link: ProductTemplateMaterialGroupLink) =>
     finish.product_template_material_group_id === link.id ||
     (!finish.product_template_material_group_id && finish.material_group_id === link.material_group_id);
-  const linkedGroupForMaterial = (materialGroupId: string) =>
-    linkedGroups.find((link) => link.material_group_id === materialGroupId);
+  // With one group linked more than once (Structure, Fronts), a pick from the library can't tell which link it is for, so it stays a library pick.
+  const linkedGroupForMaterial = (materialGroupId: string) => {
+    const matches = linkedGroups.filter((link) => link.material_group_id === materialGroupId);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const missingRequiredLinkedGroups = linkedGroups.filter((link) => {
     if (linkedOnly || !link.is_required) return false;
 

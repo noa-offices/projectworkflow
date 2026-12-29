@@ -11,7 +11,7 @@ export type MaterialGroupVisibilityGroupChoice = {
   kind: MaterialGroupVisibilityTargetKind;
   groupId: string;
   groupName: string;
-  /** Rows can be picked one by one only where their ids are stable (Base / Model and Price Matrix). */
+  /** Rows can be picked one by one only where their ids are stable (Base / Model, Price Matrix and accessory items). */
   rows: MaterialGroupVisibilityRowChoice[];
 };
 
@@ -19,8 +19,9 @@ type LooseRow = { id?: unknown; display_name?: unknown; variant_name?: unknown; 
 type LooseGroup = { id?: unknown; group_name?: unknown; is_active?: unknown; items?: unknown };
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-const rowName = (row: LooseRow) =>
-  text(row.variant_name) || text(row.display_name) || text(row.label) || text(row.default_dimension) || text(row.dimension) || "Unnamed row";
+type LooseRowWithItemName = LooseRow & { item_name?: unknown };
+const rowName = (row: LooseRowWithItemName) =>
+  text(row.variant_name) || text(row.display_name) || text(row.label) || text(row.item_name) || text(row.default_dimension) || text(row.dimension) || "Unnamed row";
 
 function choicesOf(kind: MaterialGroupVisibilityTargetKind, groups: readonly LooseGroup[], withRows: boolean): MaterialGroupVisibilityGroupChoice[] {
   return groups.flatMap((group) => {
@@ -33,13 +34,17 @@ function choicesOf(kind: MaterialGroupVisibilityTargetKind, groups: readonly Loo
   });
 }
 
-export function materialGroupVisibilityChoices(template: { variant_pricing?: unknown; category_pricing?: unknown; desking_size_pricing?: unknown }): MaterialGroupVisibilityGroupChoice[] {
+export function materialGroupVisibilityChoices(template: { variant_pricing?: unknown; category_pricing?: unknown; desking_size_pricing?: unknown; accessory_pricing?: unknown }): MaterialGroupVisibilityGroupChoice[] {
   const categoryRows = Array.isArray(template.category_pricing) ? template.category_pricing : [];
+  // Accessory groups saved with an id (Doors, Tops...): a link limited to them shows once one of their accessories is picked.
+  const accessoryGroups = (Array.isArray(template.accessory_pricing) ? template.accessory_pricing : [])
+    .filter((group): group is LooseGroup => Boolean(group) && typeof group === "object" && Array.isArray((group as LooseGroup).items));
   return [
     ...choicesOf("base_model", baseModelPricingGroups(template.variant_pricing ?? []) as unknown as LooseGroup[], true),
     ...choicesOf("price_matrix", groupedStandardCategoryPricingRows(categoryRows as never) as unknown as LooseGroup[], true),
     ...choicesOf("modular", modularItemPricingGroups(categoryRows as never) as unknown as LooseGroup[], false),
     ...choicesOf("workstation", workstationPricingGroups(template.desking_size_pricing ?? []) as unknown as LooseGroup[], false),
+    ...choicesOf("accessory", accessoryGroups, true),
   ];
 }
 

@@ -3490,7 +3490,10 @@ export function LocalQuotationBuilder({
     const lineRecipe = item.source_template_id
       ? parseLineConfigurationRecipe((item.source_component_data as Record<string, unknown> | null)?.[LINE_RECIPE_KEY], item.source_template_id)
       : null;
-    const lineVisibilitySelections = materialGroupVisibilitySelectionsFromRecipe(lineRecipe?.recipe.selections);
+    const lineVisibilitySelections = materialGroupVisibilitySelectionsFromRecipe(
+      lineRecipe?.recipe.selections,
+      productTemplates.find((template) => template.id === item.source_template_id)?.accessory_pricing,
+    );
     const templateLinkedGroups = templateMaterialGroups.filter((group) =>
       group.product_template_id === item.source_template_id && isMaterialGroupVisibleFor(group.visible_for_targets, lineVisibilitySelections));
     const linkedGroupIds = new Set(templateLinkedGroups.map((group) => group.id));

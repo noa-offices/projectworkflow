@@ -62,7 +62,7 @@ export async function finishVisibilityByLink(client: SupabaseClient, templateId:
   const limited = links.filter((link) => normalizeMaterialGroupVisibilityTargets(link.visible_for_targets).length);
   const result = new Map<string, Array<{ variant_kind: string; group_id: string; row_id?: string; name: string }>>();
   if (!limited.length) return result;
-  const template = unwrap(await client.from("product_templates").select("variant_pricing,category_pricing,desking_size_pricing").eq("id", templateId).maybeSingle(), "the product pricing") as { variant_pricing: unknown; category_pricing: unknown; desking_size_pricing: unknown } | null;
+  const template = unwrap(await client.from("product_templates").select("variant_pricing,category_pricing,desking_size_pricing,accessory_pricing").eq("id", templateId).maybeSingle(), "the product pricing") as { variant_pricing: unknown; category_pricing: unknown; desking_size_pricing: unknown; accessory_pricing: unknown } | null;
   const byKind = materialGroupVisibilityGroupsByKind(materialGroupVisibilityChoices(template ?? {}));
   for (const link of limited) {
     const targets = normalizeMaterialGroupVisibilityTargets(link.visible_for_targets);
@@ -72,7 +72,7 @@ export async function finishVisibilityByLink(client: SupabaseClient, templateId:
   return result;
 }
 
-export const FINISH_VISIBILITY_NOTE = "A finish group with shows_only_for appears only when one of those variant groups (or rows) is chosen; for any other variant leave it out (the app drops it when the picks are added, and it never reaches the specification). Groups without shows_only_for show for every variant.";
+export const FINISH_VISIBILITY_NOTE = "A finish group with shows_only_for appears only when one of those variant groups (or rows) is chosen, or, for variant_kind accessory, once one of those accessories is picked on the line; otherwise leave it out (the app drops it when the picks are added, and it never reaches the specification). Groups without shows_only_for show for every variant. One material group can appear more than once with different labels (for example Structure and Fronts): pick a finish for each.";
 
 /** Which materials a link allows: the whole group, or only the materials picked for this product. Same brand only. */
 export async function allowedMaterials(client: SupabaseClient, link: FinishLink, brandId: string, filter: { ids?: string[]; search?: string; grade?: string; limit?: number } = {}): Promise<MaterialRow[]> {
@@ -105,7 +105,7 @@ export async function finishGroupsSummary(client: SupabaseClient, templateId: st
     const materials = await allowedMaterials(client, link, brandId as string);
     const grades = [...new Set(materials.map((row) => materialDisplayCategory(row)).filter(Boolean))].slice(0, 30);
     const showsOnlyFor = visibility.get(link.id);
-    return { link_id: link.id, group: link.label_override?.trim() || link.group.group_name, required: link.is_required, finishes: materials.length, grades, shown_in_specification: link.show_in_specification, shown_in_quotation: link.show_in_quotation, ...(showsOnlyFor ? { shows_only_for: showsOnlyFor } : {}) };
+    return { link_id: link.id, group: link.label_override?.trim() || link.group.group_name, ...(link.label_override?.trim() ? { material_group: link.group.group_name } : {}), required: link.is_required, finishes: materials.length, grades, shown_in_specification: link.show_in_specification, shown_in_quotation: link.show_in_quotation, ...(showsOnlyFor ? { shows_only_for: showsOnlyFor } : {}) };
   }));
 }
 
@@ -125,6 +125,7 @@ export async function findFinishes(client: SupabaseClient, args: { template_id: 
     return {
       link_id: link.id,
       group: link.label_override?.trim() || link.group.group_name,
+      ...(link.label_override?.trim() ? { material_group: link.group.group_name } : {}),
       required: link.is_required,
       ...(showsOnlyFor ? { shows_only_for: showsOnlyFor } : {}),
       finishes: materials.slice(0, limit).map((row) => ({ material_id: row.id, code: row.material_code, name: row.material_name, grade: materialDisplayCategory(row) || null, colour: row.color_family, swatch: Boolean(row.image_url) })),

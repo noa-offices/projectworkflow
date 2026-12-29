@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { materialGroupVisibilityChoices } from "./material-group-visibility-choices";
 import {
+  accessoryVisibilitySelections,
   finishRowsForVisibleLinks,
+  materialGroupLinkClash,
+  materialGroupTargetsOverlap,
+  materialGroupVisibilitySelectionsFromRecipe,
   isMaterialGroupVisibleFor,
   materialGroupVisibilityLabels,
   normalizeMaterialGroupVisibilityTargets,
@@ -70,4 +75,51 @@ test("labels name the group, and the row for row targets", () => {
   const groups = { price_matrix: [{ id: "g", group_name: "DUNE Meeting Table", items: [{ id: "r1", variant_name: "White Top" }] }] };
   assert.deepEqual(materialGroupVisibilityLabels([{ kind: "price_matrix", group_id: "g" }, { kind: "price_matrix", group_id: "g2", row_id: "r1" }], groups), ["DUNE Meeting Table", "Unavailable variant group / Unavailable row"]);
   assert.deepEqual(materialGroupVisibilityLabels([{ kind: "price_matrix", group_id: "g", row_id: "r1" }], groups), ["DUNE Meeting Table / White Top"]);
+});
+
+// Universal Cabinets: Structure for door cabinets, Structure (3 colours) for D35 open cabinets, frame colour only with glass doors.
+const accessories = [
+  { id: "glass-doors", group_name: "Glass Doors - Satin with Frame", items: [{ id: "gd-low", item_name: "Glass door low" }, { id: "gd-full", item_name: "Glass door full" }] },
+  { id: "wood-doors", group_name: "Wood Doors - Low", items: [{ id: "wd-low", item_name: "Wood door low" }] },
+];
+
+test("an accessory target shows the link only once one of those accessories is picked", () => {
+  const frame = [{ kind: "accessory", group_id: "glass-doors" }];
+  const cabinet = { kind: "price_matrix" as const, group_id: "h81", row_id: "2-doors" };
+  assert.equal(isMaterialGroupVisibleFor(frame, [cabinet]), false);
+  assert.equal(isMaterialGroupVisibleFor(frame, [cabinet, ...accessoryVisibilitySelections(accessories, { "wd-low": 2 })]), false);
+  assert.equal(isMaterialGroupVisibleFor(frame, [cabinet, ...accessoryVisibilitySelections(accessories, { "gd-full": 1 })]), true);
+  assert.equal(isMaterialGroupVisibleFor(frame, [cabinet, ...accessoryVisibilitySelections(accessories, { "gd-full": 0 })]), false);
+  assert.deepEqual(
+    materialGroupVisibilitySelectionsFromRecipe({ category_group_id: "h81", category_row_id: "2-doors", pricing_accessory_quantities: { "gd-low": 1 } }, accessories),
+    [cabinet, { kind: "accessory", group_id: "glass-doors", row_id: "gd-low" }],
+  );
+});
+
+test("accessory groups are offered as choices, with their accessories as rows", () => {
+  const choices = materialGroupVisibilityChoices({ accessory_pricing: accessories });
+  assert.deepEqual(choices.map((choice) => [choice.kind, choice.groupName, choice.rows.map((row) => row.name)]), [
+    ["accessory", "Glass Doors - Satin with Frame", ["Glass door low", "Glass door full"]],
+    ["accessory", "Wood Doors - Low", ["Wood door low"]],
+  ]);
+});
+
+test("targets overlap when either is every variant or they share a group/row", () => {
+  assert.equal(materialGroupTargetsOverlap([], [{ kind: "price_matrix", group_id: "h81" }]), true);
+  assert.equal(materialGroupTargetsOverlap([{ kind: "price_matrix", group_id: "h81" }], [{ kind: "price_matrix", group_id: "h81", row_id: "open-d35" }]), true);
+  assert.equal(materialGroupTargetsOverlap([{ kind: "price_matrix", group_id: "h81", row_id: "door" }], [{ kind: "price_matrix", group_id: "h81", row_id: "open-d35" }]), false);
+  assert.equal(materialGroupTargetsOverlap([{ kind: "price_matrix", group_id: "h81" }], [{ kind: "accessory", group_id: "h81" }]), false);
+});
+
+test("one group linked twice needs labels, and the same label only for other variants", () => {
+  const fronts = { id: "f", material_group_id: "wood", label_override: "Fronts", visible_for_targets: [], is_active: true };
+  const structureDoors = { id: "s", material_group_id: "wood", label_override: "Structure", visible_for_targets: [{ kind: "price_matrix", group_id: "h81", row_id: "door" }], is_active: true };
+  assert.equal(materialGroupLinkClash([], { material_group_id: "wood", label: null }), null);
+  assert.match(materialGroupLinkClash([fronts], { material_group_id: "wood", label: "" }) ?? "", /own label/);
+  assert.match(materialGroupLinkClash([fronts], { material_group_id: "wood", label: " fronts " }) ?? "", /same label/);
+  assert.equal(materialGroupLinkClash([fronts, structureDoors], { material_group_id: "wood", label: "Structure", visible_for_targets: [{ kind: "price_matrix", group_id: "h81", row_id: "open-d35" }] }), null);
+  assert.match(materialGroupLinkClash([fronts, structureDoors], { material_group_id: "wood", label: "Structure" }) ?? "", /same label/);
+  // Changing a link is checked against the others only, and switched-off links and other groups never clash.
+  assert.equal(materialGroupLinkClash([fronts], { id: "f", material_group_id: "wood", label: "Fronts" }), null);
+  assert.equal(materialGroupLinkClash([{ ...fronts, is_active: false }, { ...fronts, id: "x", material_group_id: "metal" }], { material_group_id: "wood", label: "" }), null);
 });

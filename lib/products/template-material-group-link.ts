@@ -1,4 +1,4 @@
-import { normalizeMaterialGroupVisibilityTargets, type MaterialGroupVisibilityTarget } from "@/lib/products/material-group-visibility";
+import { materialGroupLinkClash, normalizeMaterialGroupVisibilityTargets, type MaterialGroupVisibilityTarget } from "@/lib/products/material-group-visibility";
 import type { ProductTemplateMaterialGroupItemLink, ProductTemplateMaterialGroupLink } from "@/components/quotations/finish-selections-editor";
 import { materialDisplayCategoryLabel } from "@/lib/products/material-classification";
 import type { createClient } from "@/lib/supabase/server";
@@ -53,21 +53,22 @@ export async function saveTemplateMaterialGroupLink(
     return failed("Select at least one category for Select by category.");
   }
 
-  const { data: existingLink, error: existingLinkError } = await supabase
+  // One group may be linked more than once (Structure, Fronts, Top): a second link needs its own label, and two links with the same label
+  // must show for different variants. A new link is always a new row; switched-off links stay as they are.
+  const { data: sameGroupLinks, error: existingLinkError } = await supabase
     .from("product_template_material_groups")
-    .select("id,is_active")
+    .select("id,material_group_id,label_override,visible_for_targets,is_active")
     .eq("product_template_id", productTemplateId)
     .eq("material_group_id", materialGroupId)
-    .maybeSingle();
+    .eq("is_active", true);
 
   if (existingLinkError) {
     console.error("TEMPLATE MATERIAL GROUP EXISTING LOOKUP ERROR", existingLinkError.message);
     return failed("Material group link could not be checked.");
   }
 
-  if (existingLink?.id && existingLink.is_active) {
-    return failed("This material group is already linked. Edit the existing linked group card instead of adding it again.");
-  }
+  const clash = materialGroupLinkClash(sameGroupLinks ?? [], { material_group_id: materialGroupId, label: input.labelOverride, visible_for_targets: payload.visible_for_targets });
+  if (clash) return failed(clash);
 
   // Checked before any write, so a bad selection leaves no half-made link.
   let selectedIds: string[] = [];
@@ -96,9 +97,7 @@ export async function saveTemplateMaterialGroupLink(
     }
   }
 
-  const { data: link, error } = existingLink?.id
-    ? await supabase.from("product_template_material_groups").update(payload).eq("id", existingLink.id).select("id").single()
-    : await supabase.from("product_template_material_groups").insert(payload).select("id").single();
+  const { data: link, error } = await supabase.from("product_template_material_groups").insert(payload).select("id").single();
 
   if (error || !link?.id) {
     console.error("TEMPLATE MATERIAL GROUP CREATE ERROR", error?.message ?? "No row returned.");
