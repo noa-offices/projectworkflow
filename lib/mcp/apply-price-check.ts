@@ -47,15 +47,18 @@ async function livePlans(client: SupabaseClient, payload: BrandPriceCheckPayload
   return { rows, templates, release };
 }
 
-const changeLine = (product: BrandPriceCheckProduct, change: BrandPriceCheckProduct["changes"][number]) =>
-  ({ product: product.name, row: change.row, column: change.column, old_price: change.oldPrice, new_price: change.newPrice, currency: change.currency });
+const changeLine = (product: BrandPriceCheckProduct, change: BrandPriceCheckProduct["changes"][number], own: Parameters<typeof manualLineFromTarget>[0][] = []) => {
+  const target = own.find((item) => item.key === change.key);
+  const parts = target ? manualLineFromTarget(target).parts : undefined;
+  return { product: product.name, row: change.row, column: change.column, ...(parts ? { parts, note: "This row is priced from several supplier codes: the new price must be the sum of part price x quantity." } : {}), old_price: change.oldPrice, new_price: change.newPrice, currency: change.currency };
+};
 
 export async function previewBrandPriceCheckApply(client: SupabaseClient, args: { draft_id: string; offset?: number }) {
   const { draft, payload } = await pendingDraft(client, args.draft_id);
   const { rows } = await livePlans(client, payload);
   const todo = rows.filter((row) => !row.checked && row.plan.action !== "stop");
   const stopped = rows.filter((row) => !row.checked && row.plan.action === "stop");
-  const changes = todo.filter((row) => row.plan.action === "save_and_mark").flatMap((row) => row.product.changes.map((change) => changeLine(row.product, change)));
+  const changes = todo.filter((row) => row.plan.action === "save_and_mark").flatMap((row) => row.product.changes.map((change) => changeLine(row.product, change, row.own)));
   const offset = args.offset ?? 0;
   return {
     draft_id: draft.id,

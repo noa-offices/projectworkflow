@@ -44,12 +44,12 @@ export async function getBrandPriceLines(client: SupabaseClient, args: { brand_i
     total_products: rows.length,
     offset,
     next_offset: offset + PAGE < rows.length ? offset + PAGE : null,
-    how_to_check: "Compare each line's price with the supplier's new price list (same currency as shown). Then call save_brand_price_check_draft with every product: result matches (all prices equal), changed (give each changed line_key and new_price) or not_found (not in the price list; add a short note). Do not guess: if a product or size is unclear, use not_found with a note.",
+    how_to_check: "Compare each line's price with the supplier's new price list (same currency as shown). A line with parts is priced from several supplier codes: compare it with the sum of each part's list price x its quantity, never with one code; if any part is missing from the list, leave that product out (not_found) rather than guess. Then call save_brand_price_check_draft with every product: result matches (all prices equal), changed (give each changed line_key and new_price) or not_found (not in the price list; add a short note). Do not guess: if a product or size is unclear, use not_found with a note.",
     products: rows.slice(offset, offset + PAGE).map(({ product, status }) => ({
       template_id: product.templateId,
       product: product.name,
       status: status === "price_checked" ? "checked" : "due",
-      lines: product.lines.filter((line) => line.price !== null).map((line) => ({ line_key: line.key, row: line.rowName ?? line.code, ...(line.modelCode ? { code: line.modelCode } : {}), column: line.columnName ?? line.label, price: line.price, currency: line.currency })),
+      lines: product.lines.filter((line) => line.price !== null).map((line) => ({ line_key: line.key, row: line.rowName ?? line.code, ...(line.modelCode ? { code: line.modelCode } : {}), ...(line.parts ? { parts: line.parts } : {}), column: line.columnName ?? line.label, price: line.price, currency: line.currency })),
     })),
   };
 }

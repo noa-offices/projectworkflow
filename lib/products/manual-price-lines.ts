@@ -1,9 +1,10 @@
+import { priceComponentsText } from "./price-components";
 // Pure rules for the "Supplier price lines" window of a manual price check Brand (typed by hand, no price list import).
 /**
  * One price cell. `rowKey`/`rowName` say which product variant it belongs to, `columnName` is its price name (GRADE A, Default price ...).
  * `code` and `label` are the plain wording used in messages.
  */
-export type ManualPriceLine = { key: string; code: string; label: string; price: number | null; currency: string; rowKey?: string; rowName?: string; modelCode?: string; columnName?: string };
+export type ManualPriceLine = { key: string; code: string; label: string; price: number | null; currency: string; rowKey?: string; rowName?: string; modelCode?: string; columnName?: string; /** The row's price is the sum of these supplier lines ("111 606 x 1 + 111 656 x 2"). */ parts?: string };
 export type ManualPriceChange = { key: string; newPrice: number };
 export const STALE_TEMPLATE_MESSAGE = "This Product Template changed. Reload before saving.";
 export const MAX_PRICES_PER_SAVE = 50;
@@ -17,7 +18,7 @@ export function parsePriceInput(text: string): { ok: true; value: number } | { o
   return Number.isFinite(value) && value <= 1e12 ? { ok: true, value } : { ok: false, message: "This number is too large." };
 }
 
-type LineSource = { key: string; architecture?: string; group_id?: string; row_id?: string; raw_code: string; code: string; label: string; template_name: string; dimension?: string; dimension_label?: string; physical_field: string; price: number | null; currency: string };
+type LineSource = { components?: Array<{ raw_code: string; quantity: number }>; components_invalid?: string; key: string; architecture?: string; group_id?: string; row_id?: string; raw_code: string; code: string; label: string; template_name: string; dimension?: string; dimension_label?: string; physical_field: string; price: number | null; currency: string };
 const fieldNames: Record<string, string> = { default_unit_price: "Default price", default_price: "Default price", additional_price: "Additional price" };
 
 /**
@@ -30,7 +31,8 @@ export function manualLineFromTarget(target: LineSource): ManualPriceLine {
   const columnName = column || fieldNames[target.physical_field] || "Price";
   const template = target.template_name.trim(), variant = target.label.trim();
   const rowName = !variant || variant === template ? template || "Product" : template ? `${template} - ${variant}` : variant;
-  const grouping = { rowKey: JSON.stringify([target.architecture ?? "", target.group_id ?? "", target.row_id ?? ""]), rowName, ...(code ? { modelCode: code } : {}), columnName };
+  const parts = target.components ? priceComponentsText(target.components.map((part) => ({ code: part.raw_code, quantity: part.quantity }))) : target.components_invalid ? `Parts not valid: ${target.components_invalid}` : null;
+  const grouping = { rowKey: JSON.stringify([target.architecture ?? "", target.group_id ?? "", target.row_id ?? ""]), rowName, ...(code ? { modelCode: code } : {}), columnName, ...(parts ? { parts } : {}) };
   if (code) return { key: target.key, code, label: [target.label, column].filter(Boolean).join(" · "), price: target.price, currency: target.currency, ...grouping };
   return { key: target.key, code: variant || template || "Price", label: columnName, price: target.price, currency: target.currency, ...grouping };
 }

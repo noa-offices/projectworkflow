@@ -1,4 +1,4 @@
-import type { DurableBinding, PriceMatch, PriceTarget, SourceIdentity } from "./supplier-price-contracts";
+import type { DurableBinding, MatchPart, PriceMatch, PriceTarget, SourceIdentity } from "./supplier-price-contracts";
 import { comparisonCode, matchSupplierPrices, sharedBaselineDrift } from "./supplier-price-matching";
 import { plainSupplierDimension, supplierDimensionFamily, supplierFamilyKey } from "./supplier-price-import";
 
@@ -47,6 +47,8 @@ export type PriceLine = {
   applyHint?: "set_by_hand" | "old_review" | "other_product";
   /** The list has families, this product has none saved, and this line carries a family: mapping waits until a family is chosen. */
   familyHint?: "choose_family";
+  /** The row is priced from parts: each part with the supplier price found for it. supplierPrice is their sum only when every part was found. */
+  parts?: MatchPart[];
 };
 export const priceLineLimit = 500;
 
@@ -161,6 +163,8 @@ export function buildPriceLines(matches: PriceMatch[], templateId: string, bindi
       const pushed: PriceLine = {
         ...(binding ? { binding } : {}),
         ...(linked.length ? { linkedTiers: linked } : {}),
+        ...(match.parts ? { parts: match.parts } : {}),
+        ...(match.parts_note ? { matchHint: match.parts_note } : {}),
         ...(state === "ambiguous" && match.aliasSources ? { matchHint: `Conflicting tiers: ${match.aliasSources.map((item) => `${item.tier} ${item.currency} ${item.price}`).join("; ")}.` } : {}),
         ...(waitsForFamily && (mappable || shareable) ? { familyHint: "choose_family" as const } : {}),
         ...(offerShared && match.source ? { shared: previewShared(match.source, match.targets) } : {}),

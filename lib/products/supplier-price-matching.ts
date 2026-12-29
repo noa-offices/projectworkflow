@@ -1,4 +1,5 @@
-import type { DimensionRule, DurableBinding, PriceMatch, PriceTarget, SourceIdentity } from "./supplier-price-contracts";
+import type { DimensionRule, DurableBinding, MatchPart, PriceMatch, PriceTarget, SourceComponent, SourceIdentity } from "./supplier-price-contracts";
+import { priceComponentsTotal } from "./price-components";
 import { plainSupplierDimension, supplierDimensionFamily, supplierFamilyKey } from "./supplier-price-import";
 
 /** Comparison identity only: whitespace is formatting ("1AF 044" and "1AF044" are the same article). Stored and display codes are never changed. */
@@ -42,7 +43,10 @@ function mappedDimension(source: SourceIdentity, target: PriceTarget, rules: Dim
  */
 export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTarget[], rules: DimensionRule[] = [], bindings: DurableBinding[] = [], familyScope?: ReadonlyMap<string, ReadonlySet<string>>, openedTemplateId?: string): PriceMatch[] {
   const index = new Map<string, PriceTarget[]>(); const byKey = new Map(targets.map((target) => [target.key, target]));
-  for (const target of targets) { if (openedTemplateId !== undefined && target.template_id !== openedTemplateId) continue; const key = JSON.stringify([comparisonCode(target.code), target.price_field]); const bucket = index.get(key) ?? []; bucket.push(target); index.set(key, bucket); }
+  // A row priced from parts never stands for one supplier code: it is matched only by its parts (below), so a single desk with the
+  // same starter code is matched on its own.
+  const hasParts = (target: PriceTarget) => Boolean(target.components || target.components_invalid);
+  for (const target of targets) { if (hasParts(target) || (openedTemplateId !== undefined && target.template_id !== openedTemplateId)) continue; const key = JSON.stringify([comparisonCode(target.code), target.price_field]); const bucket = index.get(key) ?? []; bucket.push(target); index.set(key, bucket); }
   // Bindings whose codes differ only by whitespace would be two answers for one identity: neither is used, so the row stays unresolved.
   const bindingGroups = new Map<string, DurableBinding[]>();
   for (const binding of bindings.filter((item) => item.confirmed)) { const key = JSON.stringify([comparisonCode(binding.code), binding.price_field, binding.source_dimension]); bindingGroups.set(key, [...(bindingGroups.get(key) ?? []), binding]); }
@@ -69,6 +73,8 @@ export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTar
       viaBinding.add(source.key);
       found = binding.target_keys.flatMap((key) => byKey.has(key) ? [byKey.get(key)!] : []);
       if (found.length !== binding.target_keys.length || !found.length) return { ...base, classification: "ambiguous", targets: found };
+      // A saved link to a row priced from parts would compare (and apply) one code against the whole row: never resolve it.
+      if (found.some(hasParts)) return { ...base, classification: "ambiguous", targets: found };
     } else {
       const direct = new Set<string>();
       found = candidates.filter((target) => {
@@ -131,8 +137,54 @@ export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTar
       }
     }
   }
+  const bySourceCode = new Map<string, SourceIdentity[]>();
+  for (const source of sources) { const key = JSON.stringify([comparisonCode(source.code), source.price_field]); bySourceCode.set(key, [...(bySourceCode.get(key) ?? []), source]); }
+  for (const target of targets) {
+    if (!hasParts(target) || (openedTemplateId !== undefined && target.template_id !== openedTemplateId)) continue;
+    represented.add(target.key);
+    matches.push(partsMatch(target, bySourceCode, rules, familyScope));
+  }
   for (const target of targets) if (!represented.has(target.key) && (openedTemplateId === undefined || target.template_id === openedTemplateId)) matches.push({ key: `target:${target.key}`, source: null, targets: [target], classification: "target_not_represented", candidate_shared: false });
   return matches;
+}
+/**
+ * One row priced from parts: every part must resolve to exactly one valid supplier line (same rules as a single code: price field,
+ * chosen family, tier). Only then is the row compared with the sum of part price x quantity. A missing part makes the row "not in the
+ * supplier list"; an unclear or invalid part makes it unclear. No partial sum is ever given as the supplier price.
+ */
+function partsMatch(target: PriceTarget, bySourceCode: Map<string, SourceIdentity[]>, rules: DimensionRule[], familyScope?: ReadonlyMap<string, ReadonlySet<string>>): PriceMatch {
+  const key = `parts:${target.key}`;
+  const base = { key, source: null, targets: [target], candidate_shared: false };
+  if (!target.components) return { ...base, classification: "ambiguous", parts: [], parts_note: target.components_invalid ?? "The row's parts are not valid." };
+  const scope = familyScope?.get(target.template_id);
+  const parts: MatchPart[] = []; const found: Array<{ source: SourceIdentity; quantity: number }> = [];
+  for (const component of target.components) {
+    const candidates = (bySourceCode.get(JSON.stringify([comparisonCode(component.code), target.price_field])) ?? []).filter((source) => {
+      const family = scope?.size ? supplierDimensionFamily(source.dimension) : null;
+      return !family || scope!.has(supplierFamilyKey(family.family));
+    });
+    const view = (source: SourceIdentity): SourceIdentity => scope?.size && supplierDimensionFamily(source.dimension) ? { ...source, dimension: plainSupplierDimension(source.dimension) } : source;
+    const fits = candidates.filter((source) => mappedDimension(view(source), target, rules) === target.dimension || directTierMatch(view(source), target, rules));
+    const part = { code: component.raw_code, quantity: component.quantity };
+    if (!candidates.length) { parts.push({ ...part, price: null, currency: null, found: "missing" }); continue; }
+    if (fits.length !== 1) { parts.push({ ...part, price: null, currency: null, found: "unclear" }); continue; }
+    const source = fits[0];
+    if (source.issues.length || source.price === null || !Number.isFinite(source.price) || source.price < 0) { parts.push({ ...part, price: null, currency: source.currency, found: "invalid" }); continue; }
+    parts.push({ ...part, price: source.price, currency: source.currency, found: "ok" });
+    found.push({ source, quantity: component.quantity });
+  }
+  const missing = parts.filter((part) => part.found === "missing").map((part) => part.code);
+  if (missing.length) return { ...base, classification: "target_not_represented", parts, parts_note: `Not in the price list: ${missing.join(", ")}.` };
+  const unclear = parts.filter((part) => part.found !== "ok").map((part) => part.code);
+  if (unclear.length) return { ...base, classification: "ambiguous", parts, parts_note: `More than one or no usable price in the list for: ${unclear.join(", ")}.` };
+  const currencies = new Set(found.map((item) => item.source.currency));
+  if (currencies.size !== 1) return { ...base, classification: "ambiguous", parts, parts_note: "The parts are priced in different currencies." };
+  const currency = found[0].source.currency;
+  const components: SourceComponent[] = found.map(({ source, quantity }) => ({ key: source.key, code: source.code, price_field: source.price_field, price: source.price!, currency: source.currency, quantity }));
+  const price = priceComponentsTotal(components);
+  const source: SourceIdentity = { key, code: target.raw_code || target.code, price_field: target.price_field, dimension: "", finishes: [], price, currency, row_keys: [...new Set(found.flatMap((item) => item.source.row_keys))], issues: [], components };
+  const comparison = target.currency !== currency || target.price === null ? "changed" : price === target.price ? "unchanged" : price > target.price ? "increased" : "decreased";
+  return { ...base, source, parts, comparison, classification: comparison };
 }
 export function templateReviewUnits(matches: PriceMatch[], templateIds?: string[]) {
   const units = new Map<string, { template_id: string; template_name: string; matched: number; changed: number; unchanged: number; unresolved: number; state: string }>();
