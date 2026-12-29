@@ -71,10 +71,11 @@ test("the local builder popup gives the button only to product library managers"
   assert.match(selector, /linkMaterialGroup=\{canManageProductLibrary && onMaterialGroupLinked \?/);
 });
 
-test("the picker lists this brand's groups with counts, and a linked group cannot be added again", () => {
+test("the picker lists this brand's groups with counts, and a linked group shows Linked but can be linked again with a label", () => {
   const html = renderToStaticMarkup(<LinkMaterialGroupList brandId="colan" groups={groups} linkedGroupIds={new Set(["fabric"])} materials={materials} search="" onChoose={() => {}} />);
   assert.doesNotMatch(html, /Other Brand Group/);
-  assert.match(html, /<button[^>]*disabled=""[^>]*>.*?Colan Fabrics.*?2 materials.*?Linked.*?<\/button>/);
+  assert.match(html, /<button[^>]*>.*?Colan Fabrics.*?2 materials.*?Linked.*?<\/button>/);
+  assert.doesNotMatch(html, /disabled=""/);
   const woods = html.slice(html.lastIndexOf("<button", html.indexOf("Colan Woods")), html.indexOf("Colan Woods"));
   assert.doesNotMatch(woods, /disabled=""/);
   assert.match(html, /1 material</);
@@ -83,11 +84,30 @@ test("the picker lists this brand's groups with counts, and a linked group canno
   assert.doesNotMatch(searched, /Colan Fabrics/);
 });
 
-test("saving an already linked group is refused without any write", async () => {
-  const { client, writes } = fakeClient({ existing: { id: "old", is_active: true } });
+const linkedFabric = { id: "old", material_group_id: "fabric", label_override: null, visible_for_targets: [], is_active: true };
+
+test("linking an already linked group again without a label is refused without any write", async () => {
+  const { client, writes } = fakeClient({ existing: [linkedFabric] });
   const result = await saveTemplateMaterialGroupLink(client, input);
   assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.message, /own label/);
   assert.deepEqual(writes, []);
+});
+
+test("the same group can be linked again with its own label, as a new link", async () => {
+  const { client, writes } = fakeClient({ existing: [linkedFabric] });
+  const result = await saveTemplateMaterialGroupLink(client, { ...input, labelOverride: "Structure" });
+  assert.ok(result.ok);
+  assert.equal(writes[0]?.op, "insert");
+  assert.equal((writes[0]?.payload as { label_override: string }).label_override, "Structure");
+});
+
+test("the same label twice for the same variants is refused, for other variants it is allowed", async () => {
+  const structureDoors = { ...linkedFabric, id: "s1", label_override: "Structure", visible_for_targets: [{ kind: "price_matrix", group_id: "h81", row_id: "door" }] };
+  const same = await saveTemplateMaterialGroupLink(fakeClient({ existing: [structureDoors] }).client, { ...input, labelOverride: "structure", visibleForTargets: [{ kind: "price_matrix", group_id: "h81" }] });
+  assert.equal(same.ok, false);
+  const other = await saveTemplateMaterialGroupLink(fakeClient({ existing: [structureDoors] }).client, { ...input, labelOverride: "Structure", visibleForTargets: [{ kind: "price_matrix", group_id: "h81", row_id: "open-d35" }] });
+  assert.ok(other.ok);
 });
 
 test("a saved link keeps the setup defaults and appears in the Recommended tab", async () => {
@@ -98,6 +118,7 @@ test("a saved link keeps the setup defaults and appears in the Recommended tab",
   assert.deepEqual(writes[0], { table: "product_template_material_groups", op: "insert", payload: {
     product_template_id: "accordion", material_group_id: "fabric", selection_mode: "full_group", label_override: null,
     is_required: false, allow_multiple: true, show_in_specification: true, show_in_quotation: false, sort_order: 0, is_active: true,
+    visible_for_targets: [],
   } });
   const merged = mergeMaterialGroupLinks([], [], added);
   const html = editor({ templateMaterialGroups: merged.links, templateMaterialGroupItems: merged.items });

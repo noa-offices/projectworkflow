@@ -13,6 +13,7 @@ const kindLabel: Record<MaterialGroupVisibilityGroupChoice["kind"], string> = {
   price_matrix: "Category / Matrix",
   modular: "Modular",
   workstation: "Workstation",
+  accessory: "Accessory (shows when picked)",
 };
 
 /**
@@ -104,7 +105,7 @@ export function MaterialGroupVariantVisibilityField({
           <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl bg-white p-4 shadow-xl">
             <div>
               <h3 className="font-semibold">Show only for these variants</h3>
-              <p className="mt-1 text-xs text-zinc-500">Tick the variant groups (or single rows) where this material group should show. Nothing ticked = all variants. Press Save material group afterwards to keep it.</p>
+              <p className="mt-1 text-xs text-zinc-500">Tick the variant groups (or single rows) where this material group should show. An accessory group shows the finishes once one of its accessories is picked. Nothing ticked = all variants. Press Save material group afterwards to keep it.</p>
             </div>
             <div className="mt-3 min-h-0 flex-1 space-y-1 overflow-y-auto border-y border-zinc-100 py-2">
               {choices.map((choice) => {

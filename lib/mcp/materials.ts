@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { materialDisplayCategory, materialDisplayCategoryLabel } from "../products/material-classification";
+import { materialGroupVisibilityChoices, materialGroupVisibilityGroupsByKind } from "../products/material-group-visibility-choices";
+import { materialGroupLinkClash, materialGroupVisibilityLabels, normalizeMaterialGroupVisibilityTargets, type MaterialGroupVisibilityTargetKind } from "../products/material-group-visibility";
 import { unwrap } from "./format";
 
 /**
@@ -102,18 +104,43 @@ export async function saveMaterialBatchDraft(client: SupabaseClient, args: { bra
   };
 }
 
-type LinkArgs = { template_id: string; group_id: string; selection: "whole_group" | "grades" | "finishes"; grades?: string[]; material_ids?: string[]; label?: string; required?: boolean; show_in_specification?: boolean; show_in_quotation?: boolean };
+/** "Shows only for": a variant group (or one row), or an accessory group (or one accessory), as find_finishes reports it. */
+export type ShowsOnlyFor = { variant_kind: MaterialGroupVisibilityTargetKind; group_id: string; row_id?: string };
+type LinkArgs = { template_id: string; group_id: string; selection: "whole_group" | "grades" | "finishes"; grades?: string[]; material_ids?: string[]; label?: string; required?: boolean; show_in_specification?: boolean; show_in_quotation?: boolean; shows_only_for?: ShowsOnlyFor[] };
+type TemplateRow = { id: string; template_name: string; brand_id: string | null; is_active: boolean; variant_pricing: unknown; category_pricing: unknown; desking_size_pricing: unknown; accessory_pricing: unknown };
+type LinkRow = { id: string; product_template_id: string; material_group_id: string; label_override: string | null; selection_mode: string; is_required: boolean; show_in_specification: boolean; show_in_quotation: boolean; visible_for_targets: unknown; is_active: boolean; updated_at: string };
+const LINK_COLUMNS = "id,product_template_id,material_group_id,label_override,selection_mode,is_required,show_in_specification,show_in_quotation,visible_for_targets,is_active,updated_at";
 
-/** What a link would do: same brand check, the finishes it covers, and whether the group is already linked. */
-async function planLink(client: SupabaseClient, args: LinkArgs) {
-  const template = unwrap(await client.from("product_templates").select("id,template_name,brand_id,is_active").eq("id", args.template_id).maybeSingle(), "the product") as { id: string; template_name: string; brand_id: string | null; is_active: boolean } | null;
+async function activeTemplate(client: SupabaseClient, templateId: string): Promise<TemplateRow & { brand_id: string }> {
+  const template = unwrap(await client.from("product_templates").select("id,template_name,brand_id,is_active,variant_pricing,category_pricing,desking_size_pricing,accessory_pricing").eq("id", templateId).maybeSingle(), "the product") as TemplateRow | null;
   if (!template || !template.is_active || !template.brand_id) throw new Error("No active product with a brand and that id is visible to you.");
-  const group = unwrap(await client.from("brand_material_groups").select("id,brand_id,group_name,description,is_active").eq("id", args.group_id).maybeSingle(), "the material group") as GroupRow | null;
-  if (!group || !group.is_active) throw new Error("That material group is unavailable. Use list_material_groups.");
-  if (group.brand_id !== template.brand_id) throw new Error("That material group belongs to another brand. A product can only use materials of its own brand.");
-  const { data: existingLink } = await client.from("product_template_material_groups").select("id,is_active").eq("product_template_id", template.id).eq("material_group_id", group.id).maybeSingle();
-  if ((existingLink as { is_active?: boolean } | null)?.is_active) throw new Error(`${group.group_name} is already linked to ${template.template_name}. Change it in Product Setup.`);
-  const rows = (unwrap(await client.from("brand_materials").select("id,material_code,material_name,material_category,material_collection,is_active").eq("material_group_id", group.id).eq("brand_id", template.brand_id).eq("is_active", true).limit(5000), "materials") ?? []) as MaterialRow[];
+  return template as TemplateRow & { brand_id: string };
+}
+
+/** Checks shows_only_for against the product's own variant and accessory groups; returns the stored targets and their names. */
+function visibilityTargets(template: TemplateRow, showsOnlyFor: ShowsOnlyFor[] | undefined) {
+  const choices = materialGroupVisibilityChoices(template);
+  const targets = normalizeMaterialGroupVisibilityTargets((showsOnlyFor ?? []).map((entry) => ({ kind: entry.variant_kind, group_id: entry.group_id, ...(entry.row_id ? { row_id: entry.row_id } : {}) })));
+  for (const target of targets) {
+    const choice = choices.find((entry) => entry.kind === target.kind && entry.groupId === target.group_id);
+    if (!choice) throw new Error(`${target.kind} group ${target.group_id} is not a variant or accessory group of this product. Use the ids from get_product_template.`);
+    if (target.row_id && !choice.rows.some((row) => row.id === target.row_id)) throw new Error(`Row ${target.row_id} is not in ${choice.groupName}. Use the row ids from get_product_template.`);
+  }
+  const names = materialGroupVisibilityLabels(targets, materialGroupVisibilityGroupsByKind(choices));
+  return { targets, names };
+}
+
+function choicesAvailable(template: TemplateRow) {
+  return materialGroupVisibilityChoices(template).map((choice) => ({ variant_kind: choice.kind, group_id: choice.groupId, name: choice.groupName, rows: choice.rows.slice(0, 40).map((row) => ({ row_id: row.id, name: row.name })) }));
+}
+
+async function sameGroupLinks(client: SupabaseClient, templateId: string, groupId: string): Promise<LinkRow[]> {
+  return (unwrap(await client.from("product_template_material_groups").select(LINK_COLUMNS).eq("product_template_id", templateId).eq("material_group_id", groupId).eq("is_active", true), "the product's links") ?? []) as LinkRow[];
+}
+
+/** The finishes a selection covers (same brand and group only). */
+async function chooseFinishes(client: SupabaseClient, brandId: string, groupId: string, args: { selection: "whole_group" | "grades" | "finishes"; grades?: string[]; material_ids?: string[] }) {
+  const rows = (unwrap(await client.from("brand_materials").select("id,material_code,material_name,material_category,material_collection,is_active").eq("material_group_id", groupId).eq("brand_id", brandId).eq("is_active", true).limit(5000), "materials") ?? []) as MaterialRow[];
   let chosen = rows;
   let mode: "full_group" | "selected_categories" | "selected_items" = "full_group";
   if (args.selection === "grades") {
@@ -128,7 +155,24 @@ async function planLink(client: SupabaseClient, args: LinkArgs) {
     mode = "selected_items";
   }
   if (!chosen.length) throw new Error("No active finishes match. Check the grades with list_material_groups.");
-  return { template, group, mode, chosen, total: rows.length };
+  return { mode, chosen, total: rows.length };
+}
+
+const finishesText = (mode: string, chosen: MaterialRow[], total: number) => mode === "full_group" ? `the whole group (${total} finishes, and future ones)` : `${chosen.length} of ${total} finishes`;
+const sampleOf = (rows: MaterialRow[]) => rows.slice(0, 16).map((row) => [row.material_code, row.material_name].filter(Boolean).join(" "));
+
+/** What a link would do: same brand check, the finishes it covers, its label and variants, and the group's other links. */
+async function planLink(client: SupabaseClient, args: LinkArgs) {
+  const template = await activeTemplate(client, args.template_id);
+  const group = unwrap(await client.from("brand_material_groups").select("id,brand_id,group_name,description,is_active").eq("id", args.group_id).maybeSingle(), "the material group") as GroupRow | null;
+  if (!group || !group.is_active) throw new Error("That material group is unavailable. Use list_material_groups.");
+  if (group.brand_id !== template.brand_id) throw new Error("That material group belongs to another brand. A product can only use materials of its own brand.");
+  const { targets, names } = visibilityTargets(template, args.shows_only_for);
+  const others = await sameGroupLinks(client, template.id, group.id);
+  const clash = materialGroupLinkClash(others, { material_group_id: group.id, label: args.label, visible_for_targets: targets });
+  if (clash) throw new Error(`${clash} Other links of ${group.group_name}: ${others.map((link) => link.label_override?.trim() || "(no label)").join(", ")}. To change one, use preview_material_link_change.`);
+  const { mode, chosen, total } = await chooseFinishes(client, template.brand_id, group.id, args);
+  return { template, group, mode, chosen, total, targets, names, others };
 }
 
 export async function previewMaterialLink(client: SupabaseClient, args: LinkArgs) {
@@ -136,12 +180,16 @@ export async function previewMaterialLink(client: SupabaseClient, args: LinkArgs
   return {
     product: plan.template.template_name,
     group: plan.group.group_name,
-    links: plan.mode === "full_group" ? `the whole group (${plan.total} finishes, and future ones)` : `${plan.chosen.length} of ${plan.total} finishes`,
+    label: args.label?.trim() || plan.group.group_name,
+    links: finishesText(plan.mode, plan.chosen, plan.total),
     grades: [...new Set(plan.chosen.map((row) => materialDisplayCategory(row) || "Uncategorized"))].slice(0, 30),
-    sample: plan.chosen.slice(0, 8).map((row) => [row.material_code, row.material_name].filter(Boolean).join(" ")),
+    sample: sampleOf(plan.chosen),
+    shows_for: plan.names.length ? plan.names : "every variant",
     required: args.required ?? false,
     shown_in_specification: args.show_in_specification ?? true,
     shown_in_quotation: args.show_in_quotation ?? false,
+    shows_only_for_choices: choicesAvailable(plan.template),
+    ...(plan.others.length ? { other_links_of_this_group: plan.others.map((link) => ({ link_id: link.id, label: link.label_override?.trim() || plan.group.group_name })) } : {}),
     next_step: "Show this to the person. Only after their yes in the chat, call link_material_group with the same arguments and confirmed true.",
   };
 }
@@ -154,8 +202,93 @@ export async function linkMaterialGroup(client: SupabaseClient, args: LinkArgs &
     p_material_ids: plan.mode === "full_group" ? [] : plan.chosen.map((row) => row.id),
     p_label: args.label ?? null, p_required: args.required ?? false,
     p_show_in_specification: args.show_in_specification ?? true, p_show_in_quotation: args.show_in_quotation ?? false,
+    p_visible_for_targets: plan.targets,
   });
   if (error) throw new Error(error.message);
   const result = data as { change_id: string; link_id: string; items: number };
-  return { linked: true, product: plan.template.template_name, group: plan.group.group_name, finishes: plan.mode === "full_group" ? plan.total : result.items, change_id: result.change_id, note: "Logged; undo_claude_change with this change_id switches the link off again." };
+  return { linked: true, product: plan.template.template_name, group: plan.group.group_name, label: args.label?.trim() || plan.group.group_name, link_id: result.link_id, finishes: plan.mode === "full_group" ? plan.total : result.items, shows_for: plan.names.length ? plan.names : "every variant", change_id: result.change_id, note: "Logged; undo_claude_change with this change_id switches the link off again." };
 }
+
+type ChangeArgs = {
+  link_id: string; label?: string; selection?: "whole_group" | "grades" | "finishes"; grades?: string[]; material_ids?: string[];
+  shows_only_for?: ShowsOnlyFor[]; required?: boolean; show_in_specification?: boolean; show_in_quotation?: boolean; switch_off?: boolean;
+};
+
+async function linkFinishes(client: SupabaseClient, link: LinkRow, brandId: string) {
+  if (link.selection_mode === "full_group") {
+    const rows = (unwrap(await client.from("brand_materials").select("id,material_code,material_name,material_category,material_collection,is_active").eq("material_group_id", link.material_group_id).eq("brand_id", brandId).eq("is_active", true).limit(5000), "materials") ?? []) as MaterialRow[];
+    return { text: finishesText("full_group", rows, rows.length), sample: sampleOf(rows) };
+  }
+  const items = (unwrap(await client.from("product_template_material_group_items").select("brand_material_id,sort_order").eq("product_template_material_group_id", link.id).eq("is_active", true).order("sort_order"), "linked finishes") ?? []) as Array<{ brand_material_id: string }>;
+  const rows = items.length ? (unwrap(await client.from("brand_materials").select("id,material_code,material_name,material_category,material_collection,is_active").in("id", items.map((item) => item.brand_material_id)), "materials") ?? []) as MaterialRow[] : [];
+  return { text: `${rows.length} chosen finishes`, sample: sampleOf(rows) };
+}
+
+/** What a change to one existing link would do: current and new label, finishes, variants and options. */
+async function planChange(client: SupabaseClient, args: ChangeArgs) {
+  const link = unwrap(await client.from("product_template_material_groups").select(LINK_COLUMNS).eq("id", args.link_id).maybeSingle(), "the material link") as LinkRow | null;
+  if (!link || !link.is_active) throw new Error("No active material link with that link_id is visible to you. Use get_product_template or find_finishes for the link_id.");
+  const template = await activeTemplate(client, link.product_template_id);
+  const group = unwrap(await client.from("brand_material_groups").select("id,brand_id,group_name,description,is_active").eq("id", link.material_group_id).maybeSingle(), "the material group") as GroupRow | null;
+  if (!group || group.brand_id !== template.brand_id) throw new Error("This link's material group is not of the product's own brand, so Claude can't change it. Change it in Product Setup.");
+  const choices = materialGroupVisibilityGroupsByKind(materialGroupVisibilityChoices(template));
+  const currentNames = materialGroupVisibilityLabels(link.visible_for_targets, choices);
+  const nextVisibility = args.shows_only_for ? visibilityTargets(template, args.shows_only_for) : { targets: normalizeMaterialGroupVisibilityTargets(link.visible_for_targets), names: currentNames };
+  const nextLabel = args.label === undefined ? link.label_override : args.label.trim() || null;
+  if (!args.switch_off) {
+    const clash = materialGroupLinkClash(await sameGroupLinks(client, template.id, group.id), { id: link.id, material_group_id: group.id, label: nextLabel, visible_for_targets: nextVisibility.targets });
+    if (clash) throw new Error(clash);
+  }
+  const nextFinishes = args.selection ? await chooseFinishes(client, template.brand_id, group.id, { selection: args.selection, grades: args.grades, material_ids: args.material_ids }) : null;
+  const current = await linkFinishes(client, link, template.brand_id);
+  const unchanged = !args.switch_off && !nextFinishes && args.label === undefined && !args.shows_only_for && args.required === undefined && args.show_in_specification === undefined && args.show_in_quotation === undefined;
+  if (unchanged) throw new Error("Nothing to change. Give a new label, selection, shows_only_for, an option, or switch_off true.");
+  return { link, template, group, nextLabel, nextVisibility, nextFinishes, current, currentNames };
+}
+
+export async function previewMaterialLinkChange(client: SupabaseClient, args: ChangeArgs) {
+  const plan = await planChange(client, args);
+  const label = (value: string | null) => value?.trim() || plan.group.group_name;
+  return {
+    product: plan.template.template_name,
+    group: plan.group.group_name,
+    link_id: plan.link.id,
+    version: plan.link.updated_at,
+    now: {
+      label: label(plan.link.label_override), finishes: plan.current.text, sample: plan.current.sample,
+      shows_for: plan.currentNames.length ? plan.currentNames : "every variant",
+      required: plan.link.is_required, shown_in_specification: plan.link.show_in_specification, shown_in_quotation: plan.link.show_in_quotation,
+    },
+    after: args.switch_off
+      ? { switched_off: true, note: "The link is switched off, not deleted; its finishes are no longer offered for new lines of this product." }
+      : {
+          label: label(plan.nextLabel),
+          finishes: plan.nextFinishes ? finishesText(plan.nextFinishes.mode, plan.nextFinishes.chosen, plan.nextFinishes.total) : plan.current.text,
+          sample: plan.nextFinishes ? sampleOf(plan.nextFinishes.chosen) : plan.current.sample,
+          shows_for: plan.nextVisibility.names.length ? plan.nextVisibility.names : "every variant",
+          required: args.required ?? plan.link.is_required, shown_in_specification: args.show_in_specification ?? plan.link.show_in_specification, shown_in_quotation: args.show_in_quotation ?? plan.link.show_in_quotation,
+        },
+    shows_only_for_choices: choicesAvailable(plan.template),
+    quotations: "Quotation lines already saved keep the finishes they have; only new picks follow this change.",
+    next_step: "Show this to the person. Only after their yes in the chat, call apply_material_link_change with the same arguments, version and confirmed true.",
+  };
+}
+
+export async function applyMaterialLinkChange(client: SupabaseClient, args: ChangeArgs & { version: string; confirmed: boolean }) {
+  if (args.confirmed !== true) throw new Error("Show preview_material_link_change to the person and call again with confirmed true only after their yes in the chat.");
+  const plan = await planChange(client, args);
+  if (plan.link.updated_at !== args.version) throw new Error("This link changed after the preview. Run preview_material_link_change again and show it to the person.");
+  const { data, error } = await client.rpc("mcp_change_material_link", {
+    p_link_id: plan.link.id, p_expected_updated_at: args.version,
+    p_label: args.label === undefined ? null : args.label.trim(),
+    p_selection_mode: plan.nextFinishes?.mode ?? null,
+    p_material_ids: plan.nextFinishes && plan.nextFinishes.mode !== "full_group" ? plan.nextFinishes.chosen.map((row) => row.id) : null,
+    p_visible_for_targets: args.shows_only_for ? plan.nextVisibility.targets : null,
+    p_required: args.required ?? null, p_show_in_specification: args.show_in_specification ?? null, p_show_in_quotation: args.show_in_quotation ?? null,
+    p_active: args.switch_off ? false : null,
+  });
+  if (error) throw new Error(error.message);
+  const result = data as { change_id: string; link_id: string; active: boolean };
+  return { changed: true, product: plan.template.template_name, group: plan.group.group_name, link_id: result.link_id, switched_off: !result.active, change_id: result.change_id, note: "Logged; undo_claude_change with this change_id puts the link back as it was. Quotation lines already saved keep their finishes." };
+}
+
