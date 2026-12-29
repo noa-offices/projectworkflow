@@ -4,6 +4,7 @@ import { baseModelGroupRouteKey } from "./base-model-draft-groups";
 import { directMatrixRowPrice, routeDraftPriceMatrices } from "./product-template-draft-pricing-routing";
 import { allowUnlistedItems } from "./accessory-conditional-configuration-ui-state";
 import { smartReviewMatrixOverrides, smartReviewRuleTarget, smartReviewSelectionContract, type SmartReviewRule, type SmartSetupReviewRoutingPlan } from "./smart-product-review-routing";
+import { persistedPriceComponents } from "./price-components";
 
 type AccessoryGroup = {
   id: string;
@@ -39,7 +40,7 @@ function mapItem(row: ProductTemplateDraftPricedRow | ProductTemplateDraftMatrix
   const dimension = row.dimensions?.rawText?.trim();
   const optionRole = (row as { role?: AccessoryItemRole }).role;
   const compatibleTargets = (row as { compatibleTargets?: StructuralSupportCompatibleTarget[] }).compatibleTargets;
-  return { id: row.id, item_name: row.displayName ?? row.label ?? row.id, supplier_price_list_code: primaryCode(row, warnings, itemKind), price, ...("prices" in row && row.prices ? { prices: row.prices } : {}), ...(!("prices" in row && row.prices) && row.priceComponents?.length ? { price_components: row.priceComponents.map((part) => ({ code: part.code, quantity: part.quantity })) } : {}), currency: row.currency ?? undefined, ...(dimension ? { dimension } : {}), specification: row.specification ?? "", ...(optionRole === "companion" || optionRole === "structural_support" ? { role: optionRole } : {}), ...(optionRole === "structural_support" && compatibleTargets?.length ? { compatible_targets: compatibleTargets } : {}), ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...((row as { unavailablePriceCategoryIds?: string[] }).unavailablePriceCategoryIds?.length ? { unavailable_price_categories: (row as { unavailablePriceCategoryIds?: string[] }).unavailablePriceCategoryIds } : {}), is_active: row.isActive !== false, sort_order: index };
+  return { id: row.id, item_name: row.displayName ?? row.label ?? row.id, supplier_price_list_code: primaryCode(row, warnings, itemKind), price, ...("prices" in row && row.prices ? { prices: row.prices } : {}), ...persistedPriceComponents(row.priceComponents), currency: row.currency ?? undefined, ...(dimension ? { dimension } : {}), specification: row.specification ?? "", ...(optionRole === "companion" || optionRole === "structural_support" ? { role: optionRole } : {}), ...(optionRole === "structural_support" && compatibleTargets?.length ? { compatible_targets: compatibleTargets } : {}), ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...((row as { unavailablePriceCategoryIds?: string[] }).unavailablePriceCategoryIds?.length ? { unavailable_price_categories: (row as { unavailablePriceCategoryIds?: string[] }).unavailablePriceCategoryIds } : {}), is_active: row.isActive !== false, sort_order: index };
 }
 
 function topAccessContext(value: string) {

@@ -1,6 +1,7 @@
 import { normalizeCurrency, defaultCurrency } from "../currencies";
 import { parseNullablePricingNumber } from "./nullable-pricing";
 import { reviewImportantRequirements } from "./smart-product-review";
+import { persistedPriceComponents } from "./price-components";
 import {
   normalizeWorkstationPricing,
   serializeWorkstationPricingGroups,
@@ -35,6 +36,7 @@ function normalizedServerRow(row: WorkstationPricingRow, index: number) {
     currency: normalizeCurrency(typeof row.currency === "string" ? row.currency : defaultCurrency),
     specification: typeof row.specification === "string" ? row.specification.trim() : "",
     importantRequirements: reviewImportantRequirements(Array.isArray(row.importantRequirements) ? row.importantRequirements.join("\n") : ""),
+    ...persistedPriceComponents(row.price_components),
     default_dimension: typeof row.default_dimension === "string" ? row.default_dimension.trim() : "",
     sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : index,
     is_active: row.is_active !== false,

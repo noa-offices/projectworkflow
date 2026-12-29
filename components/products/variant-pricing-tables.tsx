@@ -90,6 +90,7 @@ import {
 } from "@/lib/products/accessory-conditional-configuration-ui-state";
 import { applicabilityTargetChoiceLabel, applicabilityTargetChoices } from "@/lib/products/applicability-target-choices";
 import type { WorkstationPricingGroup, WorkstationPricingRow } from "@/lib/products/workstation-pricing-groups";
+import { persistedPriceComponents } from "@/lib/products/price-components";
 import {
   TEMPLATE_IMPORT_APPLY_EVENT,
   TEMPLATE_IMPORT_RESET_EVENT,
@@ -109,6 +110,7 @@ export type VariantPricingRow = {
   currency?: string;
   specification?: string;
   importantRequirements?: string[];
+  price_components?: unknown;
   is_active?: boolean;
   sort_order?: number;
 };
@@ -135,6 +137,7 @@ export type CategoryPricingRow = {
   unavailable_categories?: string[];
   specification?: string;
   importantRequirements?: string[];
+  price_components?: unknown;
   modular_default_dimension?: string | null;
   modular_default_specification?: string | null;
   modular_pricing_mode?: string | null;
@@ -163,6 +166,7 @@ export type AccessoryPricingRow = {
   dimension?: string;
   specification?: string;
   importantRequirements?: string[];
+  price_components?: unknown;
   is_active?: boolean;
   sort_order?: number;
   conditional_configuration?: AccessoryConditionalConfiguration;
@@ -180,6 +184,7 @@ export type AccessoryPricingItem = {
   dimension?: string;
   specification?: string;
   importantRequirements?: string[];
+  price_components?: unknown;
   is_active?: boolean;
   sort_order?: number;
 };
@@ -265,6 +270,7 @@ function normalizeCategory(row: CategoryPricingRow, index: number, priceCategori
     unavailable_categories: Array.from(new Set((row.unavailable_categories ?? []).filter((category) => !priceCategories || priceCategories.includes(category)))),
     specification: row.specification?.trim() ?? "",
     ...(row.importantRequirements?.length ? { importantRequirements: reviewImportantRequirements(row.importantRequirements.join("\n")) } : {}),
+    ...persistedPriceComponents(row.price_components),
     modular_default_dimension:
       typeof row.modular_default_dimension === "string" && row.modular_default_dimension.trim()
         ? row.modular_default_dimension.trim()
@@ -310,6 +316,7 @@ function normalizeAccessoryItem(row: AccessoryPricingItem, index: number): Acces
     dimension: row.dimension?.trim() ?? "",
     specification: row.specification?.trim() ?? "",
     ...(row.importantRequirements?.length ? { importantRequirements: reviewImportantRequirements(row.importantRequirements.join("\n")) } : {}),
+    ...persistedPriceComponents(row.price_components),
     is_active: row.is_active !== false,
     sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : index,
   };

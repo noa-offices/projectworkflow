@@ -47,3 +47,15 @@ export function priceComponentsText(parts: ReadonlyArray<{ code: string; quantit
 export function priceComponentsTotal(parts: ReadonlyArray<{ price: number; quantity: number }>): number {
   return Math.round(parts.reduce((sum, part) => sum + part.price * part.quantity, 0) * 100) / 100;
 }
+
+/**
+ * The `price_components` to keep on a saved row, for every save path that rebuilds rows field by field (form editors, server parsers,
+ * Smart Setup adapters). Valid parts are kept as { code, quantity }; anything else that is there is kept exactly as it was, so the price
+ * check still reports it instead of the row silently losing its parts. Absent or empty: nothing is added.
+ */
+export function persistedPriceComponents(value: unknown): { price_components?: Array<{ code: string; quantity: number }> } {
+  const parts = readPriceComponents(value);
+  if (parts.kind === "parts") return { price_components: parts.parts.map((part) => ({ code: part.code, quantity: part.quantity })) };
+  if (parts.kind === "invalid" && value !== undefined && value !== null) return { price_components: structuredClone(value) as Array<{ code: string; quantity: number }> };
+  return {};
+}

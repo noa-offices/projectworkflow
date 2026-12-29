@@ -9,6 +9,7 @@ import { hasMeaningfulWorkstationPricing } from "@/lib/products/workstation-pric
 import { reviewImportantRequirements } from "@/lib/products/smart-product-review";
 import { PricingGroupReferenceImages } from "@/components/products/finish-category-group-reference-images";
 import { PricingRowReferenceImage } from "@/components/products/pricing-row-reference-image";
+import { persistedPriceComponents } from "@/lib/products/price-components";
 import {
   persistedWorkstationPricingGroupIds,
   workstationPricingGroupReferenceAvailability,
@@ -53,6 +54,7 @@ export type DeskingSizePricingRow = {
   currency?: string;
   specification?: string;
   importantRequirements?: string[];
+  price_components?: unknown;
   default_dimension?: string;
   sort_order?: number;
   is_active?: boolean;
@@ -129,6 +131,7 @@ function normalizedRow(row: DeskingSizePricingRow, index: number): DeskingSizePr
     currency: normalizeCurrency(row.currency ?? defaultCurrency),
     specification: row.specification?.trim() || "",
     importantRequirements: reviewImportantRequirements(Array.isArray(row.importantRequirements) ? row.importantRequirements.join("\n") : ""),
+    ...persistedPriceComponents(row.price_components),
     default_dimension: row.default_dimension?.trim() || fallbackDimension,
     sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : index,
     is_active: row.is_active !== false,
