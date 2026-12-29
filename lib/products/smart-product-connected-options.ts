@@ -82,10 +82,13 @@ export function rebuildConnectedOptionRules(accessory: SmartReviewAccessoryConfi
 export function setConnectedOptionSettings(accessory: SmartReviewAccessoryConfiguration, settings: ConnectedOptionSettings): SmartReviewAccessoryConfiguration {
   return {
     ...accessory, role: settings.required ? "companion" : "conditional_option",
-    rules: accessory.rules.map((rule) => rule.target?.kind === "option_item" ? {
-      ...rule, visible: true, required: settings.required,
-      fixedQuantity: settings.quantity, scaleWithTargetQuantity: settings.required && settings.scaled,
-    } : rule),
+    rules: accessory.rules.map((rule) => {
+      if (rule.target?.kind !== "option_item") return rule;
+      // A fixed quantity is set here, so a suggested quantity cannot stay next to it.
+      const kept = { ...rule };
+      delete kept.suggestedQuantity;
+      return { ...kept, visible: true, required: settings.required, fixedQuantity: settings.quantity, scaleWithTargetQuantity: settings.required && settings.scaled };
+    }),
   };
 }
 

@@ -9,7 +9,7 @@ import { baseModelGroupRouteKey, draftBaseModelGroupIds, draftBaseModelGroupLabe
 export const SMART_REVIEW_DESTINATIONS = ["base_model", "workstation", "category_matrix", "modular", "accessory", "skip"] as const;
 export type SmartReviewDestination = typeof SMART_REVIEW_DESTINATIONS[number];
 export type SmartReviewSelection = "optional_multiple" | "optional_exactly_one" | "required_exactly_one" | "required_at_least_one" | "multiple";
-export type SmartReviewRule = { baseModelGroupId?: string; baseModelRowId?: string; target?: AccessoryApplicabilityTarget; required: boolean; visible?: boolean; allowedItemIds?: string[]; fixedQuantity?: number; scaleWithTargetQuantity?: boolean };
+export type SmartReviewRule = { baseModelGroupId?: string; baseModelRowId?: string; target?: AccessoryApplicabilityTarget; required: boolean; visible?: boolean; allowedItemIds?: string[]; fixedQuantity?: number; scaleWithTargetQuantity?: boolean; suggestedQuantity?: number };
 export type SmartReviewAccessoryConfiguration = { role: AccessoryConfigurationRole; selection: SmartReviewSelection; rules: SmartReviewRule[] };
 export type SmartReviewRoute = {
   key: string;
@@ -137,6 +137,7 @@ function reviewedAccessoryConfiguration(group: ProductTemplateDraft["optionGroup
     ...(rule.allowed_item_ids ? { allowedItemIds: rule.allowed_item_ids } : {}),
     ...(rule.fixed_quantity !== undefined ? { fixedQuantity: rule.fixed_quantity } : {}),
     ...(rule.scale_with_target_quantity === true ? { scaleWithTargetQuantity: true } : {}),
+    ...(rule.suggested_quantity !== undefined ? { suggestedQuantity: rule.suggested_quantity } : {}),
   })) };
 }
 
@@ -266,6 +267,8 @@ export function validateSmartSetupReviewRouting(draft: ProductTemplateDraft, pla
         if (!optionRoute || optionRoute.destination !== "accessory" || !optionGroup?.items.some((item) => item.id === target.row_id)) errors.push(`${route.sourceName} references an option item that does not exist in its Accessory / Configuration group.`);
       } else if (target && !modelTargets.has(key)) errors.push(`${route.sourceName} references a row not routed to Base / Model, Category / Matrix, or Modular Pricing.`);
       if (rule.fixedQuantity !== undefined && (!Number.isInteger(rule.fixedQuantity) || rule.fixedQuantity <= 0)) errors.push(`${route.sourceName} has an invalid fixed quantity.`);
+      if (rule.suggestedQuantity !== undefined && (!Number.isInteger(rule.suggestedQuantity) || rule.suggestedQuantity <= 0)) errors.push(`${route.sourceName} has an invalid suggested quantity.`);
+      if (rule.suggestedQuantity !== undefined && rule.fixedQuantity !== undefined) errors.push(`${route.sourceName} uses both a fixed and a suggested quantity on one rule.`);
       if (rule.scaleWithTargetQuantity === true && rule.fixedQuantity === undefined) errors.push(`${route.sourceName} quantity scaling requires a fixed quantity.`);
       if (rule.scaleWithTargetQuantity === true && target?.kind !== "modular" && target?.kind !== "option_item" && target?.kind !== "base_model") errors.push(`${route.sourceName} quantity scaling is only supported for Modular, option item or Base/Model targets.`);
       // A main product row may need N units of the one chosen item (2 top access per table); a connected option item stays at 1.

@@ -85,6 +85,7 @@ import type { ProductTemplateSubgroupReferencePreview } from "@/lib/products/pro
 import type { AccessoryGroupEvaluation } from "@/lib/products/accessory-conditional-configuration";
 import { filterCompatibleBaseModelGroups, unionStructuralSupportCompatibleTargets } from "@/lib/products/structural-support-compatibility";
 import { defaultProductAccessoryQuantities, evaluateProductAccessorySelection } from "@/lib/quotations/product-accessory-configuration";
+import { accessorySuggestedQuantities, nextSuggestedQuantityFills, refreshSuggestedQuantities, type SuggestedQuantityFills } from "@/lib/products/suggested-accessory-quantities";
 import { accessoryOptionLabel } from "@/lib/quotations/accessory-option-label";
 import { flattenWorkstationPricingRows, workstationPricingGroups } from "@/lib/products/workstation-pricing-groups";
 import { variantOptionLabel } from "@/lib/products/variant-option-label";
@@ -645,7 +646,8 @@ function AccessoryConfigurationFields({
   onResetRequired: (itemId: string) => void;
   evaluations: AccessoryGroupEvaluation[];
   groups: ReturnType<typeof activeAccessoryRows>;
-  onQuantityChange: (groupItemIds: string[], itemId: string, quantity: number, replaceGroup: boolean) => void;
+  /** fromSuggestion: the quantity was filled from the rule's suggested quantity (ticking an item). */
+  onQuantityChange: (groupItemIds: string[], itemId: string, quantity: number, replaceGroup: boolean, fromSuggestion?: boolean) => void;
   quantities: Record<string, number>;
   rowCurrency: string;
   rowReferences: Readonly<Record<string, ProductTemplateRowReferencePreview>>;
@@ -698,7 +700,10 @@ function AccessoryConfigurationFields({
               {expanded && exactlyOne ? (<>
                 <select
                   value={selectedId}
-                  onChange={(event) => onQuantityChange(groupItemIds, event.target.value, event.target.value ? 1 : 0, true)}
+                  onChange={(event) => {
+                    const suggested = evaluation.fixedQuantity === null ? evaluation.suggestedQuantities?.[event.target.value] : undefined;
+                    onQuantityChange(groupItemIds, event.target.value, event.target.value ? suggested ?? 1 : 0, true, Boolean(event.target.value) && suggested !== undefined);
+                  }}
                   className="mt-1 h-8 w-full border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800"
                 >
                   <option value="">{evaluation.required ? `Select ${group.group_name}` : `No ${group.group_name}`}</option>
@@ -706,6 +711,12 @@ function AccessoryConfigurationFields({
                     <option key={item.id} value={item.id}>{accessoryOptionLabel(item, formatMoney(item.currency ?? rowCurrency, priceFor(item)))}</option>
                   ))}
                 </select>
+                {selectedId && evaluation.fixedQuantity === null && evaluation.suggestedQuantities?.[selectedId] !== undefined ? (
+                  <label className="mt-1 flex items-center justify-end gap-2 text-xs text-zinc-700">
+                    <span>Qty</span>
+                    <input type="number" min={1} step={1} value={quantities[selectedId] || evaluation.suggestedQuantities?.[selectedId]} onChange={(event) => onQuantityChange(groupItemIds, selectedId, Math.max(1, Math.trunc(Number(event.target.value) || 1)), false)} className="h-8 w-20 border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800" />
+                  </label>
+                ) : null}
                 {items.filter((item) => item.id === selectedId).map(categoryPicker)}
                 {items.filter((item) => item.id === selectedId).map((item) => <AccessoryItemMetadata key={item.id} groupId={group.id} item={item} rowReferences={rowReferences} onViewDiagram={onViewDiagram} />)}</>
               ) : expanded ? (
@@ -715,16 +726,19 @@ function AccessoryConfigurationFields({
                     const isRequired = itemId === requiredItemId;
                     const locked = Boolean(lockedItemIds?.has(itemId));
                     const quantity = isRequired ? evaluation.selectedQuantity : quantities[itemId] ?? 0;
+                    const lockedFixedQuantity = ordinaryOptionGroupIds?.has(group.id) && evaluation.fixedQuantity !== null ? evaluation.fixedQuantity : null;
+                    // An optional rule's suggested quantity fills the box when ticked; it stays editable.
+                    const suggestedQuantity = !isRequired && lockedFixedQuantity === null ? evaluation.suggestedQuantities?.[itemId] : undefined;
                     return (
                       <Fragment key={itemId}>
                       <label className="grid gap-2 text-xs text-zinc-700 sm:grid-cols-[1fr_auto_80px] sm:items-center">
                         <span className="min-w-0">
-                          <input type="checkbox" checked={quantity > 0} onChange={(event) => onQuantityChange(groupItemIds, itemId, event.target.checked ? (isRequired ? evaluation.requiredQuantity ?? 1 : ordinaryOptionGroupIds?.has(group.id) && evaluation.fixedQuantity !== null ? evaluation.fixedQuantity : Math.max(1, quantity || 1)) : 0, false)} disabled={locked || undefined} className="mr-2 h-4 w-4 rounded border-zinc-300 align-middle" />
+                          <input type="checkbox" checked={quantity > 0} onChange={(event) => onQuantityChange(groupItemIds, itemId, event.target.checked ? (isRequired ? evaluation.requiredQuantity ?? 1 : lockedFixedQuantity ?? suggestedQuantity ?? Math.max(1, quantity || 1)) : 0, false, event.target.checked && suggestedQuantity !== undefined)} disabled={locked || undefined} className="mr-2 h-4 w-4 rounded border-zinc-300 align-middle" />
                           <span className="font-medium text-zinc-900">{item.item_name}</span>{locked ? <span className="ml-1 text-[10px] font-semibold text-zinc-500">(required, locked)</span> : null}
                           {item.supplier_price_list_code ? <span className="mt-1 block text-[11px] text-zinc-500"><span className="font-semibold text-zinc-700">Supplier Code:</span> {item.supplier_price_list_code}</span> : null}<AccessoryItemMetadata groupId={group.id} item={item} rowReferences={rowReferences} onViewDiagram={onViewDiagram} />
                         </span>
                         <span className="font-semibold">{formatMoney(item.currency ?? rowCurrency, priceFor(item))}</span>
-                        <input type="number" min={1} step={1} value={quantity || (isRequired ? evaluation.requiredQuantity : null) || 1} disabled={quantity <= 0 || (!isRequired && evaluation.fixedQuantity !== null)} readOnly={locked || undefined} onChange={(event) => onQuantityChange(groupItemIds, itemId, Math.max(1, Math.trunc(Number(event.target.value) || 1)), false)} className="h-8 border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800 disabled:bg-zinc-100" />
+                        <input type="number" min={1} step={1} value={quantity || (isRequired ? evaluation.requiredQuantity : null) || suggestedQuantity || 1} disabled={quantity <= 0 || (!isRequired && evaluation.fixedQuantity !== null)} readOnly={locked || undefined} onChange={(event) => onQuantityChange(groupItemIds, itemId, Math.max(1, Math.trunc(Number(event.target.value) || 1)), false)} className="h-8 border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800 disabled:bg-zinc-100" />
                       </label>
                       {categoryPicker(item)}
                       </Fragment>
@@ -740,6 +754,20 @@ function AccessoryConfigurationFields({
       </div>
     );
   });
+}
+
+/** Keeps untouched suggested quantities in line with the selected model (renders nothing). */
+function SuggestedQuantityRefresh({ quantities, fills, suggestions, onRefresh }: {
+  quantities: Record<string, number>;
+  fills: SuggestedQuantityFills;
+  suggestions: Record<string, number>;
+  onRefresh: (quantities: Record<string, number>, fills: SuggestedQuantityFills) => void;
+}) {
+  useEffect(() => {
+    const result = refreshSuggestedQuantities(quantities, fills, suggestions);
+    if (result.changed) onRefresh(result.quantities, result.fills);
+  });
+  return null;
 }
 
 function StructuralSupportFields({ groups, evaluations, quantities, rowCurrency, onQuantityChange }: {
@@ -1184,6 +1212,8 @@ export function ProductLibrarySelector({
   const [finalSpecificationEditedByTemplate, setFinalSpecificationEditedByTemplate] = useState<Record<string, boolean>>({});
   const [selectedWorkstationLayouts, setSelectedWorkstationLayouts] = useState<Record<string, string>>({});
   const [pricingAccessoryQuantities, setPricingAccessoryQuantities] = useState<Record<string, Record<string, number>>>(() => Object.fromEntries(templates.map((template) => [template.id, defaultProductAccessoryQuantities(template.accessory_pricing)])));
+  // Item quantities filled from an optional rule's suggested quantity and not changed since, per template.
+  const [suggestedAccessoryFills, setSuggestedAccessoryFills] = useState<Record<string, SuggestedQuantityFills>>({});
   const [requiredOverrides, setRequiredOverrides] = useState<Record<string, RequiredComponentOverrides>>({});
   const [selectedAccessoryCategories, setSelectedAccessoryCategories] = useState<Record<string, string>>({});
   const [expandedAccessoryGroups, setExpandedAccessoryGroups] = useState<Record<string, boolean>>({});
@@ -3796,6 +3826,15 @@ export function ProductLibrarySelector({
                             <AccessoryGroupsToolbar groups={ownAccessoryGroupStates} allExpanded={ownAccessoryGroupStates.every((group) => expandedAccessoryGroups[accessoryGroupExpansionKey(template.id, group.id)])} onSetAll={setAllOwnAccessoryGroups} />
                           </div>
                         ) : null}
+                        <SuggestedQuantityRefresh
+                          quantities={templatePricingAccessoryQuantities}
+                          fills={suggestedAccessoryFills[template.id] ?? {}}
+                          suggestions={accessorySuggestedQuantities(accessoryConfiguration.groups)}
+                          onRefresh={(quantities, fills) => {
+                            setPricingAccessoryQuantities((current) => ({ ...current, [template.id]: quantities }));
+                            setSuggestedAccessoryFills((current) => ({ ...current, [template.id]: fills }));
+                          }}
+                        />
                         <AccessoryConfigurationFields
                           evaluations={conditionalFieldEvaluations}
                           ordinaryOptionGroupIds={ordinaryOptionGroupIds}
@@ -3810,7 +3849,8 @@ export function ProductLibrarySelector({
                           isGroupExpanded={(groupId, defaultExpanded) => expandedAccessoryGroups[accessoryGroupExpansionKey(template.id, groupId)] ?? defaultExpanded}
                           onGroupExpandedChange={(groupId, expanded) => setExpandedAccessoryGroups((current) => ({ ...current, [accessoryGroupExpansionKey(template.id, groupId)]: expanded }))}
                           onResetRequired={(itemId) => setRequiredOverrides((current) => ({ ...current, [template.id]: withoutRequiredOverride(current[template.id] ?? {}, itemId) }))}
-                          onQuantityChange={(groupItemIds, itemId, quantity, replaceGroup) => {
+                          onQuantityChange={(groupItemIds, itemId, quantity, replaceGroup, fromSuggestion = false) => {
+                            setSuggestedAccessoryFills((current) => ({ ...current, [template.id]: nextSuggestedQuantityFills(current[template.id] ?? {}, groupItemIds, itemId, quantity, replaceGroup, fromSuggestion) }));
                             if (!replaceGroup && requiredCompanionItems(accessoryConfiguration.groups).some((entry) => entry.itemId === itemId)) {
                               setRequiredOverrides((current) => ({ ...current, [template.id]: withRequiredOverride(current[template.id] ?? {}, itemId, quantity, ordinaryOptionDependentItemIds.has(itemId) ? optionItemRequiredTrigger : requiredComponentTrigger) }));
                               return;
