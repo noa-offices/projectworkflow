@@ -1861,7 +1861,7 @@ function AccessoryConditionalRuleEditor({
                 const usesSpecificItems = rule.allowed_item_ids !== undefined;
                 return (
                   <div key={ruleKey(rule) || `unavailable:${ruleIndex}`} className="rounded border border-zinc-200 bg-white p-2">
-                    <div className="grid gap-2 sm:grid-cols-[minmax(12rem,1fr)_auto_minmax(8rem,auto)_minmax(6rem,auto)_auto] sm:items-end">
+                    <div className="grid gap-2 sm:grid-cols-[minmax(12rem,1fr)_auto_minmax(8rem,auto)_minmax(6rem,auto)_minmax(6rem,auto)_auto] sm:items-end">
                       <div><p className={`text-xs font-semibold ${model ? "text-zinc-900" : "text-amber-800"}`}>{model ? applicabilityTargetChoiceLabel(model) : "Unavailable model target · ⚠"}</p>{model ? <p className="mt-0.5 text-[10px] text-zinc-500">{model.groupLabel}</p> : <p className="mt-0.5 text-[10px] text-amber-700">Preserved until corrected.</p>}</div>
                       <label className="flex items-center gap-1 text-xs text-zinc-700">
                         <input type="checkbox" checked={configuration.role === "companion" || rule.required} disabled={configuration.role === "companion"} onChange={(event) => update((current) => updateAccessoryApplicabilityRule(current, ruleIndex, { required: event.target.checked }))} />
@@ -1885,10 +1885,23 @@ function AccessoryConditionalRuleEditor({
                           min={1}
                           step={1}
                           value={rule.fixed_quantity ?? ""}
-                          onChange={(event) => update((current) => updateAccessoryApplicabilityRule(current, ruleIndex, { fixed_quantity: event.target.value ? Math.max(1, Math.trunc(Number(event.target.value) || 1)) : undefined }))}
+                          onChange={(event) => update((current) => updateAccessoryApplicabilityRule(current, ruleIndex, event.target.value ? { fixed_quantity: Math.max(1, Math.trunc(Number(event.target.value) || 1)), suggested_quantity: undefined } : { fixed_quantity: undefined }))}
                           className="mt-1 h-8 w-20 border border-zinc-300 bg-white px-2 outline-none focus:border-emerald-800"
                         />
                       </label>
+                      {!rule.required && configuration.role !== "companion" ? (
+                        <label className="block text-xs text-zinc-600" title="Filled in when the item is ticked. Users can still change it.">
+                          <span className="font-semibold text-zinc-700">Suggested Qty</span>
+                          <input
+                            type="number"
+                            min={1}
+                            step={1}
+                            value={rule.suggested_quantity ?? ""}
+                            onChange={(event) => update((current) => updateAccessoryApplicabilityRule(current, ruleIndex, event.target.value ? { suggested_quantity: Math.max(1, Math.trunc(Number(event.target.value) || 1)), fixed_quantity: undefined } : { suggested_quantity: undefined }))}
+                            className="mt-1 h-8 w-20 border border-zinc-300 bg-white px-2 outline-none focus:border-emerald-800"
+                          />
+                        </label>
+                      ) : null}
                       <button type="button" onClick={() => update((current) => removeAccessoryApplicabilityRule(current, ruleIndex))} className="text-xs font-semibold text-red-700">Remove</button></div>
                     {usesSpecificItems ? (
                       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">

@@ -123,7 +123,7 @@ function savedRules(draft: ProductTemplateDraft, group: ProductTemplateDraftOpti
     return target ? [[`${target.kind}\u0000${target.group_id}\u0000${target.row_id}`, {
       target,
       items: JSON.stringify(rule.allowed_item_ids ? [...rule.allowed_item_ids].sort() : null),
-      settings: JSON.stringify([rule.required, rule.visible !== false, rule.fixed_quantity ?? null, rule.scale_with_target_quantity === true]),
+      settings: JSON.stringify([rule.required, rule.visible !== false, rule.fixed_quantity ?? null, rule.scale_with_target_quantity === true, rule.suggested_quantity ?? null]),
     }] as const] : [];
   }));
   return { name: saved?.group_name ?? route.groupName, required: saved?.group_is_required === true, defaults: [...(saved?.default_item_ids ?? [])].sort(), role: configuration?.role ?? "accessory", selection: configuration?.selection ?? "unrestricted", targets };

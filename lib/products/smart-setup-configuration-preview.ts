@@ -71,9 +71,10 @@ export function smartSetupConfigurationPreview(draft: ProductTemplateDraft, plan
     const exactlyOne = evaluation.maxSelections === 1;
     const picked = (choice.picks?.[group.id] ?? []).filter((id) => evaluation.allowedItemIds.includes(id));
     const chosen = picked.length ? (exactlyOne ? picked.slice(0, 1) : picked) : evaluation.required && items[0] ? [items[0].id] : [];
-    const quantity = evaluation.fixedQuantity ?? 1;
-    quantities[group.id] = Object.fromEntries(chosen.map((id) => [id, quantity]));
-    previewGroups.push({ groupId: group.id, groupName: group.group_name, required: evaluation.required, fixedQuantity: evaluation.fixedQuantity, exactlyOne, items, selected: chosen.flatMap((id) => { const item = items.find((entry) => entry.id === id); return item ? [{ item, quantity }] : []; }) });
+    // A ticked optional item starts at its suggested quantity, as in the quotation builder.
+    const quantityOf = (id: string) => evaluation.fixedQuantity ?? evaluation.suggestedQuantities?.[id] ?? 1;
+    quantities[group.id] = Object.fromEntries(chosen.map((id) => [id, quantityOf(id)]));
+    previewGroups.push({ groupId: group.id, groupName: group.group_name, required: evaluation.required, fixedQuantity: evaluation.fixedQuantity, exactlyOne, items, selected: chosen.flatMap((id) => { const item = items.find((entry) => entry.id === id); return item ? [{ item, quantity: quantityOf(id) }] : []; }) });
   });
   // Second pass with the selections, for the builder's own messages (missing required choice, fixed quantity ...).
   evaluateAccessoryConfigurationForModel({ accessoryGroups: groups, baseModelGroupId: null, baseModelRowId: null, selectedModelTarget: model.target, selectedQuantitiesByGroupId: quantities })

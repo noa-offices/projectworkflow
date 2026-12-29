@@ -94,7 +94,7 @@ function accessoryConfiguration(group: JsonRow): SmartReviewAccessoryConfigurati
     if (!rule || typeof rule !== "object") return [];
     const item = rule as JsonRow;
     const target = applicabilityTarget(item.target);
-    return [{ ...(target ? { target } : { baseModelGroupId: text(item.base_model_group_id) ?? "", baseModelRowId: text(item.base_model_row_id) ?? "" }), required: item.required === true, visible: item.visible !== false, ...(Array.isArray(item.allowed_item_ids) ? { allowedItemIds: item.allowed_item_ids as string[] } : {}), ...(Number.isFinite(Number(item.fixed_quantity)) ? { fixedQuantity: Number(item.fixed_quantity) } : {}), ...(item.scale_with_target_quantity === true ? { scaleWithTargetQuantity: true } : {}) }];
+    return [{ ...(target ? { target } : { baseModelGroupId: text(item.base_model_group_id) ?? "", baseModelRowId: text(item.base_model_row_id) ?? "" }), required: item.required === true, visible: item.visible !== false, ...(Array.isArray(item.allowed_item_ids) ? { allowedItemIds: item.allowed_item_ids as string[] } : {}), ...(Number.isFinite(Number(item.fixed_quantity)) ? { fixedQuantity: Number(item.fixed_quantity) } : {}), ...(item.scale_with_target_quantity === true ? { scaleWithTargetQuantity: true } : {}), ...(Number.isFinite(Number(item.suggested_quantity)) && item.suggested_quantity !== undefined && item.suggested_quantity !== null ? { suggestedQuantity: Number(item.suggested_quantity) } : {}) }];
   }) : [] };
 }
 

@@ -247,7 +247,7 @@ export type ProductTemplateDraftCategoryPricedOptionItem = ProductTemplateDraftO
  * Optional row-specific enforcement metadata, reusing the exact runtime
  * AccessoryConditionalConfiguration shape (role/selection/applicability, with
  * target.kind of base_model | price_matrix | modular | workstation | option_item,
- * allowed_item_ids, fixed_quantity, and scale_with_target_quantity) so extraction can legally represent a
+ * allowed_item_ids, fixed_quantity, scale_with_target_quantity and suggested_quantity) so extraction can legally represent a
  * Required Companion, its exact target rows, and any fixed quantity without
  * inventing new field names. Ordinary option groups may omit this field.
  */
@@ -709,12 +709,20 @@ function applicabilityRule(value: unknown, path: string, issues: IssueCollector,
   if (scaleWithTargetQuantity === true && selectionMode === "exactly_one") {
     error(issues, `${path}.scale_with_target_quantity`, "Quantity scaling cannot be combined with exactly-one selection.");
   }
+  const suggestedQuantity = source.suggested_quantity === undefined ? undefined : nullableFiniteNumber(source.suggested_quantity, `${path}.suggested_quantity`, issues);
+  if (suggestedQuantity !== undefined && suggestedQuantity !== null && (!Number.isInteger(suggestedQuantity) || suggestedQuantity <= 0)) {
+    error(issues, `${path}.suggested_quantity`, "Suggested quantity must be a positive integer.");
+  }
+  if (suggestedQuantity && fixedQuantity) {
+    error(issues, `${path}.suggested_quantity`, "Use either a fixed quantity or a suggested quantity, not both.");
+  }
   return {
     target,
     required: source.required === true,
     visible: source.visible !== false,
     ...(allowedItemIds?.length ? { allowed_item_ids: allowedItemIds } : {}),
     ...(fixedQuantity ? { fixed_quantity: fixedQuantity } : {}),
+    ...(suggestedQuantity ? { suggested_quantity: suggestedQuantity } : {}),
     ...(scaleWithTargetQuantity === true ? { scale_with_target_quantity: true } : {}),
   };
 }

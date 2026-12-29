@@ -27,6 +27,7 @@ export function mapReviewedRule(rule: SmartReviewRule): AccessoryModelApplicabil
     ...(rule.allowedItemIds ? { allowed_item_ids: rule.allowedItemIds } : {}),
     ...(rule.fixedQuantity !== undefined ? { fixed_quantity: rule.fixedQuantity } : {}),
     ...(rule.scaleWithTargetQuantity === true ? { scale_with_target_quantity: true } : {}),
+    ...(rule.suggestedQuantity !== undefined ? { suggested_quantity: rule.suggestedQuantity } : {}),
   };
 }
 
