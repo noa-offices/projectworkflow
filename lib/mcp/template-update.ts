@@ -10,6 +10,7 @@ import { isApplicabilityPatch, planApplicabilityChanges, savedOptionGroupRules }
 import { productChangeContext, productChangeSummary } from "./template-product-context";
 import { listDraftImages } from "./draft-images";
 import { applyTemplateChangePatches, templateDraftRows, mergeTemplateChangePatches, TEMPLATE_CHANGES_MODE, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
+import { priceComponentsText, readPriceComponents } from "../products/price-components";
 
 /**
  * Claude edits an EXISTING product template through a draft: it reads the saved template as Smart Setup
@@ -44,6 +45,9 @@ export async function getTemplateUpdateKit(client: SupabaseClient, args: { templ
     // Just the ids, codes and names: enough to add row images or small changes without the whole JSON.
     const rows = templateDraftRows(workspace.draft as unknown as Record<string, unknown>).map(({ row, where }) => ({
       id: row.id, code: Array.isArray(row.supplierCodes) ? row.supplierCodes[0] ?? null : null, name: row.displayName ?? row.label ?? null, where, ...(row.isActive === false ? { active: false } : {}),
+      ...(typeof row.price === "number" ? { price: row.price } : {}),
+      // Parts: what the row's one price is built from. Its order notes help Claude propose parts; they are never parts by themselves.
+      ...partsInfo(row),
     }));
     const offset = args.offset ?? 0;
     return { template_id: template.id, name: template.template_name, product: productChangeSummary(await productChangeContext(client, args.template_id)), option_group_rules: offset ? undefined : savedOptionGroupRules(workspace.draft, workspace.plan.routes), rows_total: rows.length, rows: rows.slice(offset, offset + ROWS_PAGE), offset, how_to_use: "Row and accessory item ids of the saved product, and its sub categories and photos. Use the ids as row_id for row images in a template update draft saved without json, and in edit_template_update_draft (which also changes sub categories, sub category photos and product photos)." };
@@ -135,6 +139,12 @@ async function writeTemplateUpdateDraft(client: SupabaseClient, input: { templat
 }
 
 const MAX_PATCHES = 500;
+
+function partsInfo(row: Record<string, unknown>) {
+  const parts = readPriceComponents(row.priceComponents);
+  const notes = Array.isArray(row.importantRequirements) ? row.importantRequirements.filter((item): item is string => typeof item === "string") : [];
+  return { ...(parts.kind === "parts" ? { parts: priceComponentsText(parts.parts) } : parts.kind === "invalid" ? { parts_problem: parts.reason } : {}), ...(notes.length ? { order_notes: notes } : {}) };
+}
 
 /** Checks patches against the saved product: every one must apply, or nothing is saved. */
 async function checkPatches(client: SupabaseClient, templateId: string, patches: readonly TemplateChangePatch[], uploaded: readonly string[] = []) {

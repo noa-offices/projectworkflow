@@ -36,7 +36,16 @@ export type SourceIdentity = {
   companion_notes?: string[];
   key: string; code: string; price_field: string; dimension: string; finishes: string[];
   price: number | null; currency: SupportedCurrency; row_keys: string[]; issues: string[];
+  /**
+   * Only on a "parts" source: a product row priced from several supplier lines (see price-components.ts). `price` is then the sum of
+   * part price x quantity, and each part names the real supplier identity it was read from. Never stored as a supplier identity.
+   */
+  components?: SourceComponent[];
 };
+/** One part of a parts source: the real supplier identity, its price, and how many of it the row needs. */
+export type SourceComponent = { key: string; code: string; price_field: string; price: number; currency: SupportedCurrency; quantity: number };
+/** One part a product row is priced from, as saved on the row (price_components). `code` is normalized for matching. */
+export type TargetComponent = { code: string; raw_code: string; quantity: number };
 export type ProductPriceInput = Record<string, unknown> & { id: string; brand_id: string; template_name: string; pricing_version: number | string };
 export type PriceTarget = {
   key: string; template_id: string; template_name: string; brand_id: string; architecture: string;
@@ -45,11 +54,21 @@ export type PriceTarget = {
   pricing_version: string; label: string;
   /** The pricing column's displayed label (e.g. "SG1") when the target is a matrix/category column. Display only; never a stored identity. */
   dimension_label?: string;
+  /** The row is priced from several supplier lines (its saved price_components). It never matches one supplier code on its own. */
+  components?: TargetComponent[];
+  /** The row has price_components that are not valid (or sit on a price that cannot use them). It never matches anything until fixed. */
+  components_invalid?: string;
 };
 export type DimensionRule = { id: string; brand_id: string; template_id?: string | null; group_id?: string | null; raw_labels: string[]; finish_codes: string[]; dimension_code: string };
 export type DurableBinding = { id: string; code: string; price_field: string; source_dimension: string; target_keys: string[]; kind: "alias" | "shared" | "disambiguation"; confirmed: boolean };
 export type MatchClassification = "increased" | "decreased" | "unchanged" | "changed" | "unmatched" | "referenced_companion" | "ambiguous" | "shared" | "needs_dimension_mapping" | "baseline_drift" | "invalid_source" | "target_not_represented";
-export type PriceMatch = { key: string; source: SourceIdentity | null; targets: PriceTarget[]; classification: MatchClassification; comparison?: "increased" | "decreased" | "changed" | "unchanged" | null; candidate_shared: boolean; /** Several confirmed single-target aliases reaching this same row. */ aliasSources?: Array<{ key: string; tier: string; price: number; currency: SupportedCurrency }>; decision?: "reviewed" | "skip" | "reject" | "mapping_proposed" | "confirmed_unchanged" | "excluded_from_source"; proposed_target_keys?: string[]; provenance?: Array<{ row_number: number; sheet: string; raw_extras: Record<string, unknown> }> };
+export type MatchPart = { code: string; quantity: number; price: number | null; currency: SupportedCurrency | null; found: "ok" | "missing" | "unclear" | "invalid" };
+export type PriceMatch = { key: string; source: SourceIdentity | null; targets: PriceTarget[]; classification: MatchClassification; comparison?: "increased" | "decreased" | "changed" | "unchanged" | null; candidate_shared: boolean; /** Several confirmed single-target aliases reaching this same row. */ aliasSources?: Array<{ key: string; tier: string; price: number; currency: SupportedCurrency }>; decision?: "reviewed" | "skip" | "reject" | "mapping_proposed" | "confirmed_unchanged" | "excluded_from_source"; proposed_target_keys?: string[];
+  /** Only on a parts match: each part of the row, with the supplier price found for it (null when it is missing or unclear). */
+  parts?: MatchPart[];
+  /** Only on a parts match that could not be summed: why, in plain words. */
+  parts_note?: string;
+  provenance?: Array<{ row_number: number; sheet: string; raw_extras: Record<string, unknown> }> };
 export type SourceVersion = { id: string; brand_id: string; title: string; filename: string; file_hash: string; source_type: string; currency: SupportedCurrency; basis: PriceBasis; status: string; expected_rows: number; expected_cells: number; expected_chunks: number; stored_rows: number; stored_cells: number; identity_count: number; profile: SupplierProfile; original_reference: string | null; working_reference: string | null; effective_from: string | null; received_at: string | null; definition_id?: string | null; rows_compacted_at?: string | null };
 export type ReviewBatch = { id: string; brand_id: string; source_id: string; scope: SourceScope; selected_template_ids: string[]; status: string; basis_warning: string; title: string; coverage_template_ids?: string[] | null };
 

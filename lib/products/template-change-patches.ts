@@ -9,13 +9,16 @@
  */
 import { isProductChangePatch, productChangeKey, type ProductChangePatch } from "./template-product-changes";
 import { isApplicabilityPatch, type ApplicabilityPatch } from "./template-applicability-changes";
+import { priceComponentsText, readPriceComponents } from "./price-components";
 
 /** Row-level patches; product-level ones (sub categories, photos) are in template-product-changes. */
 export type TemplateRowChangePatch =
   | { op: "rename_group"; group_id: string; name: string }
   | { op: "set_price"; row_id: string; column_id?: string; price: number | null }
   | { op: "set_row_text"; row_id: string; field: "label" | "displayName" | "specification"; value: string }
-  | { op: "set_row_active"; row_id: string; active: boolean };
+  | { op: "set_row_active"; row_id: string; active: boolean }
+  /** The supplier lines the row's one price is built from (code + quantity). An empty list removes the parts. */
+  | { op: "set_price_components"; row_id: string; parts: Array<{ code: string; quantity: number }> };
 export type TemplateChangePatch = TemplateRowChangePatch | ProductChangePatch | ApplicabilityPatch;
 
 export function isRowChangePatch(patch: TemplateChangePatch): patch is TemplateRowChangePatch {
@@ -44,6 +47,7 @@ function isPatch(value: unknown): value is TemplateChangePatch {
   if (patch.op === "set_price") return typeof patch.row_id === "string" && (patch.price === null || typeof patch.price === "number") && (patch.column_id === undefined || typeof patch.column_id === "string");
   if (patch.op === "set_row_text") return typeof patch.row_id === "string" && (patch.field === "label" || patch.field === "displayName" || patch.field === "specification") && typeof patch.value === "string";
   if (patch.op === "set_row_active") return typeof patch.row_id === "string" && typeof patch.active === "boolean";
+  if (patch.op === "set_price_components") return typeof patch.row_id === "string" && Array.isArray(patch.parts);
   return false;
 }
 
@@ -54,6 +58,7 @@ export function templateChangeKey(patch: TemplateChangePatch): string {
   if (patch.op === "rename_group") return `group:${patch.group_id}`;
   if (patch.op === "set_price") return `price:${patch.row_id}:${patch.column_id ?? ""}`;
   if (patch.op === "set_row_text") return `text:${patch.row_id}:${patch.field}`;
+  if (patch.op === "set_price_components") return `parts:${patch.row_id}`;
   return `active:${patch.row_id}`;
 }
 
@@ -130,6 +135,15 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
         lines.push({ key, what: "Price", where: label, current: shown(row.price), new: shown(patch.price) });
         row.price = patch.price;
       }
+    } else if (patch.op === "set_price_components") {
+      const parts = readPriceComponents(patch.parts);
+      if (parts.kind === "invalid") { refused.push(`set_price_components: "${patch.row_id}": ${parts.reason}`); continue; }
+      if (where === "Workstation" || where.startsWith("Matrix:") || (row.prices && typeof row.prices === "object" && !Array.isArray(row.prices) && Object.keys(row.prices as Json).length)) { refused.push(`set_price_components: "${patch.row_id}" has more than one price; parts can only be set on a row with one price.`); continue; }
+      const current = readPriceComponents(row.priceComponents);
+      const next = parts.kind === "parts" ? parts.parts : [];
+      if (!next.length && current.kind === "none") { refused.push(`set_price_components: "${patch.row_id}" has no parts to remove.`); continue; }
+      lines.push({ key, what: "Price parts", where: label, current: current.kind === "parts" ? priceComponentsText(current.parts) : current.kind === "invalid" ? shown(row.priceComponents) : null, new: next.length ? priceComponentsText(next) : null });
+      if (next.length) row.priceComponents = next; else delete row.priceComponents;
     } else if (patch.op === "set_row_text") {
       const what = patch.field === "label" ? "Label" : patch.field === "displayName" ? "Display name" : "Specification";
       lines.push({ key, what, where: label, current: shown(row[patch.field]), new: patch.value || null });

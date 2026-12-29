@@ -243,7 +243,7 @@ function SourceLines({ source, brandId, templateId, templateName, onDone, onStat
                 ) : ((line) => (
                   <tr key={line.key} className="border-t border-zinc-100 align-top">
                     <td className="px-3 py-2 font-semibold text-zinc-900">{line.code}</td>
-                    <td className="px-3 py-2 text-zinc-600">{line.field || "—"}{line.linkedTiers?.length ? <span className="block text-xs">Linked to {line.linkedTiers.join(", ")}</span> : null}</td>
+                    <td className="px-3 py-2 text-zinc-600">{line.field || "—"}{line.linkedTiers?.length ? <span className="block text-xs">Linked to {line.linkedTiers.join(", ")}</span> : null}{line.parts?.length ? <span className="block text-xs">Parts: {line.parts.map((part) => `${part.code} x ${part.quantity}${part.price === null ? (part.found === "missing" ? " (not in list)" : " (unclear)") : ` (${money(part.price, part.currency)})`}`).join(" + ")}</span> : null}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{money(line.ourPrice, line.ourCurrency)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{money(line.supplierPrice, line.supplierCurrency)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{line.difference === null ? "—" : `${line.difference > 0 ? "+" : ""}${line.difference.toLocaleString("en-US", { minimumFractionDigits: 2 })}`}</td>

@@ -49,7 +49,8 @@ export function attentionLine(line: PriceLine) {
     supplier_price: price(line.supplierPrice, line.supplierCurrency),
     ...(suggestion ? { suggested_row: { row_key: suggestion.mapping.targetKey, row: suggestion.row, row_price: price(suggestion.mapping.targetPrice, suggestion.mapping.targetCurrency), why: suggestion.why } } : {}),
     ...(line.link && !line.link.notInProduct ? { rows_to_choose: line.link.rows.filter((row) => !row.taken).slice(0, 8).map((row) => ({ row_key: row.targetKey, row: [row.code, row.name].filter(Boolean).join(" · "), price: price(row.price, row.currency) })) } : {}),
-    ...(line.familyHint ? { note: "Choose a family for this product first (in the Supplier price lines window)." } : line.applyHint === "set_by_hand" ? { note: "Empty price: set it in Edit Template." } : {}),
+    ...(line.parts ? { parts: line.parts.map((part) => ({ code: part.code, quantity: part.quantity, supplier_price: price(part.price, part.currency), ...(part.found !== "ok" ? { problem: part.found === "missing" ? "not in the price list" : part.found === "invalid" ? "invalid price in the list" : "more than one or no matching line" } : {}) })), supplier_price_is: "sum of part price x quantity" } : {}),
+    ...(line.familyHint ? { note: "Choose a family for this product first (in the Supplier price lines window)." } : line.applyHint === "set_by_hand" ? { note: "Empty price: set it in Edit Template." } : line.matchHint ? { note: line.matchHint } : {}),
   };
 }
 

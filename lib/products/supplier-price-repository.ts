@@ -4,6 +4,7 @@ import type { DimensionRule, DurableBinding, PriceMatch, PriceTarget, ProductPri
 import { expectedPricingVersion, pricingConflictMessage } from "./pricing-write-version";
 import { brandPriceTargets, type PriceTargetOptions } from "./supplier-price-targets";
 import { comparisonCode, matchSupplierPrices } from "./supplier-price-matching";
+import { priceComponentsTotal } from "./price-components";
 
 export type SupplierSourceInspectorRow = {
   key: string; code: string; price: number | null; currency: string; priceField: string; dimension: string; finishes: string[]; sourceRowCount: number; warnings: string[]; multiplePriceIdentities?: boolean;
@@ -293,6 +294,43 @@ export function supplierTargetWrite(current: PriceTarget, templates: Map<string,
 }
 
 /** Called only after the server action's existing approver guard. No browser baseline is accepted. */
+const partsChangedMessage = "This row is priced from several supplier codes, and its parts or their prices changed. Build a fresh Supplier comparison.";
+export const partsRowMessage = "This row is priced from several supplier codes (its parts). It cannot use one supplier code's price.";
+/**
+ * The supplier price a stored match may write, read again from this immutable source. A plain match reloads its one identity. A parts
+ * match reloads every part's identity, checks each is still exactly what was reviewed, and returns the parts source with the sum
+ * recomputed; any difference refuses. A parts source is never looked up as one identity.
+ */
+async function reloadMatchSource(client: SupabaseClient, sourceId: string, matchSource: SourceIdentity): Promise<SourceIdentity> {
+  if (!matchSource.components) {
+    const identityResult = await client.from("supplier_source_identities").select("data").eq("source_id", sourceId).eq("key", matchSource.key).single<{ data: SourceIdentity }>();
+    if (identityResult.error || !identityResult.data) throw Error(identityResult.error?.message ?? "Supplier price unavailable in this source.");
+    return identityResult.data.data;
+  }
+  const components = matchSource.components;
+  if (!components.length || new Set(components.map((part) => part.key)).size !== components.length) throw Error(partsChangedMessage);
+  const result = await client.from("supplier_source_identities").select("key,data").eq("source_id", sourceId).in("key", components.map((part) => part.key));
+  if (result.error) throw Error(result.error.message);
+  const rows = (result.data ?? []) as Array<{ key: string; data: SourceIdentity }>;
+  for (const part of components) {
+    const identity = rows.find((row) => row.key === part.key)?.data;
+    if (!identity || identity.issues.length || identity.code !== part.code || identity.price_field !== part.price_field || identity.price !== part.price || identity.currency !== part.currency || identity.currency !== matchSource.currency) throw Error(partsChangedMessage);
+    if (!Number.isInteger(part.quantity) || part.quantity < 1) throw Error(partsChangedMessage);
+  }
+  if (priceComponentsTotal(components) !== matchSource.price) throw Error(partsChangedMessage);
+  return matchSource;
+}
+/** The row's saved parts, as compared: a stored match must still describe the same parts as the live row. */
+const sameParts = (current: PriceTarget, baseline: PriceTarget) => JSON.stringify(current.components ?? null) === JSON.stringify(baseline.components ?? null) && (current.components_invalid ?? null) === (baseline.components_invalid ?? null);
+/** A parts row may only take a parts source built for exactly its parts; a plain source never writes to it. */
+function assertPartsSource(current: PriceTarget, source: SourceIdentity) {
+  if (current.components_invalid) throw Error(partsRowMessage);
+  if (!current.components && !source.components) return;
+  if (!current.components || !source.components) throw Error(partsRowMessage);
+  const want = current.components.map((part) => [comparisonCode(part.code), part.quantity]);
+  const got = source.components.map((part) => [comparisonCode(part.code), part.quantity]);
+  if (JSON.stringify(want) !== JSON.stringify(got)) throw Error(partsChangedMessage);
+}
 export async function supplierApplyReviewedPrice(client: SupabaseClient, batchId: string, matchKey: string) {
   if (typeof batchId !== "string" || !batchId || typeof matchKey !== "string" || !matchKey) throw Error("Supplier batch and match required.");
   const batchResult = await client.from("supplier_price_batches").select("*").eq("id", batchId).single<SupplierApplyBatch>();
@@ -313,9 +351,7 @@ export async function supplierApplyReviewedPrice(client: SupabaseClient, batchId
   if (stored.supplier_price_decisions?.decision !== "reviewed") throw Error("Review this Supplier price before applying.");
   if (!match.source || match.source.price === null || !Number.isFinite(match.source.price) || match.source.price < 0 || match.source.issues.length) throw Error("Supplier source price is invalid.");
   // Reload the identity from this immutable source, rather than relying on a match's embedded price.
-  const identityResult = await client.from("supplier_source_identities").select("data").eq("source_id", source.id).eq("key", match.source.key).single<{ data: SourceIdentity }>();
-  if (identityResult.error || !identityResult.data) throw Error(identityResult.error?.message ?? "Supplier price unavailable in this source.");
-  const identity = identityResult.data.data;
+  const identity = await reloadMatchSource(client, source.id, match.source);
   if (["key", "code", "price_field", "price", "currency"].some((field) => identity[field as keyof SourceIdentity] !== match.source![field as keyof SourceIdentity])
     || JSON.stringify(identity.row_keys) !== JSON.stringify(match.source.row_keys) || identity.issues.length) throw Error("Supplier match source does not match this source version.");
   const brandResult = await client.from("brands").select("id,stored_price_basis").eq("id", batch.brand_id).single<{ id: string; stored_price_basis: string }>();
@@ -342,7 +378,10 @@ export async function supplierApplyReviewedPrice(client: SupabaseClient, batchId
   const baselineFields = ["key", "brand_id", "template_id", "pricing_version", "price", "currency", "raw_code", "code", "architecture", "group_id", "row_id", "column_id", "physical_field", "price_field", "dimension"] as const;
   const currents = baselines.map((baseline) => {
     const current = targets.find((target) => target.key === baseline.key);
-    if (!current || baselineFields.some((field) => current[field] !== baseline[field]) || current.price === identity.price || expectedPricingVersion(current.pricing_version) === null) throw Error(freshSupplierComparison);
+    if (!current || baselineFields.some((field) => current[field] !== baseline[field]) || !sameParts(current, baseline) || current.price === identity.price || expectedPricingVersion(current.pricing_version) === null) throw Error(freshSupplierComparison);
+    // Shared Apply writes one supplier line to several rows: never to a row priced from parts.
+    if (shared && (current.components || current.components_invalid)) throw Error(partsRowMessage);
+    assertPartsSource(current, identity);
     return current;
   });
   if (!shared) {
@@ -397,9 +436,7 @@ export async function supplierConfirmUnchangedPrice(client: SupabaseClient, batc
   if (match.classification !== "unchanged") throw Error("Only unchanged Supplier prices can be confirmed unchanged.");
   if (match.targets.length !== 1) throw Error("Confirm unchanged supports exactly one target.");
   if (!match.source || match.source.price === null || !Number.isFinite(match.source.price) || match.source.price < 0 || match.source.issues.length) throw Error("Supplier source price is invalid.");
-  const identityResult = await client.from("supplier_source_identities").select("data").eq("source_id", source.id).eq("key", match.source.key).single<{ data: SourceIdentity }>();
-  if (identityResult.error || !identityResult.data) throw Error(identityResult.error?.message ?? "Supplier price unavailable in this source.");
-  const identity = identityResult.data.data;
+  const identity = await reloadMatchSource(client, source.id, match.source);
   if (["key", "code", "price_field", "price", "currency"].some((field) => identity[field as keyof SourceIdentity] !== match.source![field as keyof SourceIdentity]) || identity.issues.length) throw Error("Supplier match source does not match this source version.");
   const brandResult = await client.from("brands").select("id,stored_price_basis").eq("id", batch.brand_id).single<{ id: string; stored_price_basis: string }>();
   if (brandResult.error || !brandResult.data || brandResult.data.id !== batch.brand_id) throw Error(brandResult.error?.message ?? "Supplier Brand unavailable.");
@@ -413,7 +450,8 @@ export async function supplierConfirmUnchangedPrice(client: SupabaseClient, batc
   const current = targets.find((target) => target.key === baseline.key);
   const baselineFields = ["key", "brand_id", "template_id", "pricing_version", "price", "currency", "raw_code", "code", "architecture", "group_id", "row_id", "column_id", "physical_field", "price_field", "dimension"] as const;
   // Another price row in the same Template may have advanced pricing_version; only this exact target must be intact and still equal.
-  if (!current || baselineFields.some((field) => field !== "pricing_version" && current[field] !== baseline[field]) || current.price !== identity.price || current.currency !== source.currency) throw Error(freshBeforeConfirming);
+  if (!current || baselineFields.some((field) => field !== "pricing_version" && current[field] !== baseline[field]) || !sameParts(current, baseline) || current.price !== identity.price || current.currency !== source.currency) throw Error(freshBeforeConfirming);
+  assertPartsSource(current, identity);
   // Same decision path and upsert as every review decision; a repeat rewrites the one row. The reviewer's note is kept.
   await supplierWrite(client, "decision", { batch_id: batch.id, key: matchKey, decision: "confirmed_unchanged", note: stored.supplier_price_decisions?.note ?? "", proposed_target_keys: [] });
   return { message: "Unchanged price confirmed." };

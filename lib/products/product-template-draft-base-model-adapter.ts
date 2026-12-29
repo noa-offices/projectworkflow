@@ -9,7 +9,7 @@ function dimensionText(dimension: ProductTemplateDraftPricedRow["dimensions"]) {
 
 function mapRow(row: ProductTemplateDraftPricedRow | ProductTemplateDraftMatrixRow, price: number | null, index: number, role?: ProductTemplateDraftBaseModelRole) {
   const codes = [...row.supplierCodes, ...row.referenceCodes];
-  return { id: row.id, variant_name: row.label ?? row.id, display_name: row.displayName ?? row.label ?? "", supplier_price_list_code: codes[0] ?? "", dimension: dimensionText(row.dimensions), price, currency: row.currency ?? undefined, specification: row.specification ?? "", ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...(role ? { role } : {}), is_active: row.isActive !== false, sort_order: index };
+  return { id: row.id, variant_name: row.label ?? row.id, display_name: row.displayName ?? row.label ?? "", supplier_price_list_code: codes[0] ?? "", dimension: dimensionText(row.dimensions), price, currency: row.currency ?? undefined, specification: row.specification ?? "", ...(row.importantRequirements?.length ? { importantRequirements: row.importantRequirements } : {}), ...(row.priceComponents?.length ? { price_components: row.priceComponents.map((part) => ({ code: part.code, quantity: part.quantity })) } : {}), ...(role ? { role } : {}), is_active: row.isActive !== false, sort_order: index };
 }
 
 function mapBaseModelDraftRow(row: ProductTemplateDraftBaseModelRow, index: number, warnings: string[]) {

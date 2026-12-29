@@ -4,6 +4,7 @@
  * to the current database payload or alter existing save behaviour.
  */
 
+import { readPriceComponents, type PriceComponent } from "./price-components";
 import {
   ACCESSORY_APPLICABILITY_TARGET_KINDS,
   ACCESSORY_CONFIGURATION_ROLES,
@@ -75,6 +76,11 @@ export type ProductTemplateDraftPricedRow = ProductTemplateDraftReferences & {
   price: ProductTemplateDraftPrice;
   specification: string | null;
   importantRequirements?: string[];
+  /**
+   * The supplier lines this row's one price is built from, with quantities (e.g. a run of desks = starter x 1 + add-on x 2). The supplier
+   * price check compares the price with their sum. Only for a row with one price (Base/Model and accessory rows). See price-components.ts.
+   */
+  priceComponents?: PriceComponent[];
   /** Saved-template round trip only: an explicitly inactive saved row stays inactive. Omitted means active (default). */
   isActive?: boolean;
 };
@@ -486,6 +492,8 @@ function dimensions(value: unknown, path: string, issues: IssueCollector): Produ
 function pricedRow(value: unknown, path: string, issues: IssueCollector): ProductTemplateDraftPricedRow {
   const source = object(value, path, issues);
   const requirements = importantRequirements(source.importantRequirements, `${path}.importantRequirements`, issues);
+  const parts = readPriceComponents(source.priceComponents);
+  if (parts.kind === "invalid") error(issues, `${path}.priceComponents`, parts.reason);
   return {
     id: requiredId(source.id, `${path}.id`, issues),
     label: nullableText(source.label, `${path}.label`, issues),
@@ -495,6 +503,7 @@ function pricedRow(value: unknown, path: string, issues: IssueCollector): Produc
     price: price(source.price, `${path}.price`, issues),
     specification: nullableText(source.specification, `${path}.specification`, issues),
     ...(requirements?.length ? { importantRequirements: requirements } : {}),
+    ...(parts.kind === "parts" ? { priceComponents: parts.parts } : {}),
     ...references(source, path, issues),
   };
 }

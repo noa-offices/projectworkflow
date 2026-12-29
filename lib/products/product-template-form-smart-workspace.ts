@@ -8,6 +8,7 @@ import { normalizeWorkstationPricing } from "./workstation-pricing-groups";
 import { reviewImportantRequirements } from "./smart-product-review";
 import { parseSupportedCurrency } from "../currencies";
 import { pricingColumns } from "./pricing-category-columns";
+import { readPriceComponents } from "./price-components";
 
 type FormSnapshot = Record<string, string>;
 type JsonRow = Record<string, unknown>;
@@ -42,7 +43,14 @@ function countMissingPricingIds(pricing: SavedPricing) {
   }
   return { rows, groups };
 }
-const row = (item: JsonRow, id: string): ProductTemplateDraftPricedRow => ({ id, label: text(item.variant_name ?? item.label ?? item.item_name), displayName: text(item.display_name ?? item.item_name), dimensions: dimension(item.dimension ?? item.default_dimension), currency: currency(item.currency), price: price(item.price ?? item.default_price), specification: text(item.specification), ...(Array.isArray(item.importantRequirements) ? { importantRequirements: reviewImportantRequirements(item.importantRequirements.filter((value): value is string => typeof value === "string").join("\n")) } : {}), ...(item.is_active === false ? { isActive: false } : {}), supplierCodes: code(item.supplier_price_list_code ?? item.base_supplier_price_list_code), referenceCodes: [] });
+const row = (item: JsonRow, id: string): ProductTemplateDraftPricedRow => ({ id, label: text(item.variant_name ?? item.label ?? item.item_name), displayName: text(item.display_name ?? item.item_name), dimensions: dimension(item.dimension ?? item.default_dimension), currency: currency(item.currency), price: price(item.price ?? item.default_price), specification: text(item.specification), ...(Array.isArray(item.importantRequirements) ? { importantRequirements: reviewImportantRequirements(item.importantRequirements.filter((value): value is string => typeof value === "string").join("\n")) } : {}), ...(item.is_active === false ? { isActive: false } : {}), ...savedPriceComponents(item.price_components), supplierCodes: code(item.supplier_price_list_code ?? item.base_supplier_price_list_code), referenceCodes: [] });
+// Saved parts come back exactly as saved, so open -> Save keeps them. Invalid saved parts are kept as written (never dropped): the
+// draft check then reports them instead of the row silently losing them.
+function savedPriceComponents(value: unknown): { priceComponents?: Array<{ code: string; quantity: number }> } {
+  const parts = readPriceComponents(value);
+  if (parts.kind === "parts") return { priceComponents: parts.parts };
+  return parts.kind === "invalid" && Array.isArray(value) ? { priceComponents: value as Array<{ code: string; quantity: number }> } : {};
+}
 const matrixRow = (item: JsonRow, columns: string[], id: string) => { const base = row(item, id); const prices = (item.prices && typeof item.prices === "object" ? item.prices : {}) as Record<string, unknown>; return { id: base.id, label: base.label, displayName: base.displayName, dimensions: base.dimensions, currency: base.currency, specification: base.specification, supplierCodes: base.supplierCodes, referenceCodes: base.referenceCodes, ...(base.importantRequirements ? { importantRequirements: base.importantRequirements } : {}), ...(base.isActive === false ? { isActive: false } : {}), prices: Object.fromEntries(columns.map((column) => [column, price(prices[column] ?? (column === "price" ? base.price : null))])), unavailableCategoryIds: Array.isArray(item.unavailable_categories) ? item.unavailable_categories.filter((category): category is string => typeof category === "string" && columns.includes(category)) : [] }; };
 // Saved order is authoritative: sort_order (when present) decides the order, so open -> Apply -> save never reorders saved data.
 const ordered = <T extends { sort_order?: unknown }>(items: T[]): T[] => items.map((item, index) => ({ item, index, key: typeof item.sort_order === "number" && Number.isFinite(item.sort_order) ? item.sort_order : index })).sort((left, right) => left.key - right.key || left.index - right.index).map((entry) => entry.item);

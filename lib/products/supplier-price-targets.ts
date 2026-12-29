@@ -5,7 +5,8 @@ import { hasMeaningfulBaseModelPricing, type BaseModelPricingLike } from "./base
 import { hasMeaningfulWorkstationPricing, type WorkstationPricingLike } from "./workstation-pricing-state";
 import { hasMeaningfulCategoryPricing, type CategoryPricingLike } from "./category-pricing-state";
 import { hasMeaningfulModularPricing, type ModularPricingLike } from "./modular-pricing-state";
-import type { PriceTarget, ProductPriceInput } from "./supplier-price-contracts";
+import type { PriceTarget, ProductPriceInput, TargetComponent } from "./supplier-price-contracts";
+import { readPriceComponents } from "./price-components";
 
 type RecordValue = Record<string, unknown>;
 function record(value: unknown): RecordValue { return value && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {}; }
@@ -23,9 +24,10 @@ export function brandPriceTargets(templates: ProductPriceInput[], components: Re
   const targets: PriceTarget[] = []; const keys = new Set<string>();
   for (const template of templates) {
     const add = (architecture: string, group: RecordValue, row: RecordValue, physicalField: string, priceField = "unit_price", column?: { id: string; dimension_code: string; label?: string }) => {
-      const rawCode = text(row.supplier_price_list_code ?? row.item_code);
+      const parts = readPriceComponents(row.price_components);
+      const rawCode = text(row.supplier_price_list_code ?? row.item_code) || (parts.kind === "parts" ? parts.parts[0].code : "");
       if (row.is_active === false || group.is_active === false) return;
-      if (!rawCode.trim()) {
+      if (!rawCode.trim() && parts.kind === "none") {
         // Codeless rows are kept only on request, and only when they carry stored ids (a row without ids cannot be written safely).
         if (!options.includeCodeless || !text(row.id) || !text(group.id)) return;
       }
@@ -38,7 +40,12 @@ export function brandPriceTargets(templates: ProductPriceInput[], components: Re
       if (keys.has(key)) throw Error(`Duplicate persisted target identity: ${key}`);
       keys.add(key);
       const prices = record(row.prices);
-      targets.push({ key, template_id: template.id, template_name: template.template_name, brand_id: template.brand_id, architecture, group_id: groupId, row_id: rowId, column_id: columnId, dimension: column?.dimension_code ?? "", price_field: priceField, physical_field: physicalField, code: normalizeManufacturerCode(rawCode), raw_code: rawCode, price: number(column ? prices[column.id] : row[physicalField]), currency, pricing_version: String(template.pricing_version), label: text(row.variant_name ?? row.item_name ?? row.label ?? row.component_name ?? template.template_name), ...(column?.label?.trim() ? { dimension_label: column.label } : {}) });
+      // Parts apply only to a row's one plain price; anywhere else they are reported, never ignored, so the row cannot match one code.
+      const components: { components?: TargetComponent[]; components_invalid?: string } = parts.kind === "none" ? {}
+        : parts.kind === "invalid" ? { components_invalid: parts.reason }
+        : physicalField !== "price" || column ? { components_invalid: "Parts can only be set on a row with one price." }
+        : { components: parts.parts.map((part) => ({ code: normalizeManufacturerCode(part.code), raw_code: part.code, quantity: part.quantity })) };
+      targets.push({ ...components, key, template_id: template.id, template_name: template.template_name, brand_id: template.brand_id, architecture, group_id: groupId, row_id: rowId, column_id: columnId, dimension: column?.dimension_code ?? "", price_field: priceField, physical_field: physicalField, code: normalizeManufacturerCode(rawCode), raw_code: rawCode, price: number(column ? prices[column.id] : row[physicalField]), currency, pricing_version: String(template.pricing_version), label: text(row.variant_name ?? row.item_name ?? row.label ?? row.component_name ?? template.template_name), ...(column?.label?.trim() ? { dimension_label: column.label } : {}) });
     };
     const flattened = (field: string) => (Array.isArray(template[field]) ? template[field] as unknown[] : []).flatMap((root) => Array.isArray(record(root).items) ? record(root).items as unknown[] : [root]).map(record).filter((row) => row.is_active !== false);
     const categories = (Array.isArray(template.category_pricing) ? template.category_pricing : []) as CategoryPricingLike[];

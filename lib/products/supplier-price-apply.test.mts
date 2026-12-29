@@ -8,6 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supplierApplyReviewedPrice, supplierBrandTargets, supplierConfirmUnchangedPrice } from "./supplier-price-repository.js";
 import type { PriceMatch, SourceIdentity, SourceVersion, ReviewBatch } from "./supplier-price-contracts.js";
+import { matchSupplierPrices } from "./supplier-price-matching.js";
 
 const a = "00000000-0000-0000-0000-000000000001", b = "00000000-0000-0000-0000-000000000002", c = "00000000-0000-0000-0000-000000000003";
 const fresh = /This Product Template changed\. Build a fresh Supplier comparison before applying\./;
@@ -85,9 +86,9 @@ async function fixture(includeDynamicHistoryFields = true) {
           const field = table === "product_templates" ? "default_unit_price" : "unit_price";
           return { ...row, [field]: row[field] === null ? null : Number(row[field]) };
         });
-        return rows.filter((row) => Object.entries(filters).every(([key, value]) => row[key] === value)).slice(start, end + 1);
+        return rows.filter((row) => Object.entries(filters).every(([key, value]) => value instanceof Set ? value.has(row[key]) : row[key] === value)).slice(start, end + 1);
       };
-      return { select() { return this; }, eq(key: string, value: unknown) { filters[key] = value; return this; }, order() { return this; }, range(from: number, to: number) { start = from; end = to; return this; },
+      return { select() { return this; }, eq(key: string, value: unknown) { filters[key] = value; return this; }, in(key: string, values: unknown[]) { filters[key] = new Set(values); return this; }, order() { return this; }, range(from: number, to: number) { start = from; end = to; return this; },
         async single() { const rows = await execute(); return { data: rows.length === 1 ? structuredClone(rows[0]) : null, error: rows.length === 1 ? null : { message: "Record unavailable" } }; },
         then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) { return execute().then((data) => resolve({ data, error: null }), reject); } };
     },
@@ -645,5 +646,56 @@ test("one-line Apply from the popup against the real SQL: empty price forms, ver
     await setVariant({ price: 100 }); await f.db.exec("update brands set stored_price_basis='net'");
     await assert.rejects(f.apply(), /basis/i);
     assert.equal(await histories(), before);
+  } finally { await f.db.close(); }
+});
+
+// A run of 2 desks priced from parts: starter 111 606 x 1 + add-on 111 656 x 1. Apply must write the sum, never one part's price.
+async function partsFixture(addOnPrice: number) {
+  const f = await fixture();
+  await f.db.exec("update product_templates set variant_pricing='[]',category_pricing='[]',desking_size_pricing='[]',accessory_pricing='[]'");
+  await f.db.query("update product_templates set variant_pricing=$1", [JSON.stringify([{ id: "qdesk", items: [
+    { id: "single", supplier_price_list_code: "111 606", variant_name: "Single desk", price: 391, currency: "EUR" },
+    { id: "run2", supplier_price_list_code: "111 606", variant_name: "Run 2", price: 662, currency: "EUR", price_components: [{ code: "111 606", quantity: 1 }, { code: "111 656", quantity: 1 }] },
+  ] }])]);
+  const starter: SourceIdentity = { key: "s-606", code: "111606", price_field: "unit_price", dimension: "", finishes: [], price: 391, currency: "EUR", row_keys: ["r1"], issues: [] };
+  const addOn: SourceIdentity = { key: "s-656", code: "111656", price_field: "unit_price", dimension: "", finishes: [], price: addOnPrice, currency: "EUR", row_keys: ["r2"], issues: [] };
+  f.state.identity = { source_id: b, key: starter.key, data: starter };
+  f.extraIdentities.push({ source_id: b, key: addOn.key, data: addOn });
+  const { targets } = await supplierBrandTargets(f.client, a);
+  const matches = matchSupplierPrices([starter, addOn], targets);
+  const parts = matches.find((item) => item.key.startsWith("parts:"))!;
+  f.state.match = { batch_id: c, key: parts.key, data: parts, supplier_price_decisions: { decision: "reviewed" } };
+  return { f, parts, targets, matches };
+}
+const runPrice = async (f: Awaited<ReturnType<typeof fixture>>) => ((await f.db.query<{ v: Array<{ items: Array<{ id: string; price: number }> }> }>("select variant_pricing v from product_templates")).rows[0].v[0].items.find((item) => item.id === "run2")!.price);
+
+test("parts Apply writes the sum of part price x quantity to the row, never the starter price", async () => {
+  const { f, parts, matches } = await partsFixture(280);
+  try {
+    assert.equal(parts.classification, "increased"); assert.equal(parts.source!.price, 671);
+    assert.equal(matches.find((item) => item.source?.key === "s-606")!.classification, "unchanged"); // the single desk keeps matching its one code
+    await supplierApplyReviewedPrice(f.client, c, parts.key);
+    assert.equal(await runPrice(f), 671);
+    const history = f.calls.at(-1)!.args.p_history as Record<string, unknown>;
+    assert.equal(history.source_record_id, "run2");
+  } finally { await f.db.close(); }
+});
+
+test("a crafted single-code match can never write to a row priced from parts", async () => {
+  const { f, targets } = await partsFixture(271);
+  try {
+    const run = targets.find((item) => item.row_id === "run2")!;
+    f.state.match = { batch_id: c, key: "match-key", data: { key: "match-key", source: structuredClone(f.state.identity.data), targets: [run], classification: "decreased", candidate_shared: false }, supplier_price_decisions: { decision: "reviewed" } };
+    await assert.rejects(f.apply(), /priced from several supplier codes/);
+    assert.deepEqual(f.calls, []); assert.equal(await runPrice(f), 662);
+  } finally { await f.db.close(); }
+});
+
+test("parts Apply refuses when a part's price in the list is not what was reviewed", async () => {
+  const { f, parts } = await partsFixture(280);
+  try {
+    f.extraIdentities[0].data = { ...f.extraIdentities[0].data, price: 300 };
+    await assert.rejects(supplierApplyReviewedPrice(f.client, c, parts.key), /parts or their prices changed/);
+    assert.deepEqual(f.calls, []); assert.equal(await runPrice(f), 662);
   } finally { await f.db.close(); }
 });
