@@ -280,8 +280,8 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_template_price_lines",
-    description: "Use to check ONE product against its current supplier price list (Supplier Sources imports with supplier codes, e.g. LAS MOBILI, INTERSTUHL). Same data and rules as the Supplier price lines window: per price list the counts Same / Changed / Needs mapping / Other, the blockers for Mark prices as checked, and only the lines that need attention (line_key, code, our price, supplier price, suggested row). 40 lines a page. Read only.",
-    input: z.object({ template_id: id, source_id: id.optional().describe("Only this price list (from an earlier answer)."), offset }),
+    description: "Use to check ONE product against its current supplier price list (Supplier Sources imports with supplier codes, e.g. LAS MOBILI, INTERSTUHL). Same data and rules as the Supplier price lines window: per price list the counts Same / Changed / Needs mapping / Other, the blockers for Mark prices as checked, and only the lines that need attention (line_key, code, our price, supplier price, suggested row). all_lines true lists every line instead, Same ones too. 40 lines a page. Read only.",
+    input: z.object({ template_id: id, source_id: id.optional().describe("Only this price list (from an earlier answer)."), offset, all_lines: z.boolean().optional().describe("List every line (Same ones too), 40 a page, instead of only the lines that need attention.") }),
     allowed: canUseSupplierPriceLines,
     run: getTemplatePriceLines,
   },

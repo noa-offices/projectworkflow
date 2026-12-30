@@ -54,10 +54,12 @@ export function attentionLine(line: PriceLine) {
   };
 }
 
-export function sourceSummary(source: Source, offset = 0) {
+export function sourceSummary(source: Source, offset = 0, allLines = false) {
   const counts = summarizePriceLines(source.lines);
   const verdict = evaluateTemplateCheck(source);
   const attention = source.lines.filter((line) => !line.link?.notInProduct && !isOk(line));
+  // all_lines: every line of this product (Same ones too) in the same compact shape, paged the same way.
+  const listed = allLines ? source.lines.filter((line) => !line.link?.notInProduct) : attention;
   return {
     source_id: source.sourceId,
     price_list: source.definitionName,
@@ -69,8 +71,10 @@ export function sourceSummary(source: Source, offset = 0) {
     blockers: verdict.blockers,
     suggested_links: source.lines.filter((line) => suggestedMapping(line)).length,
     attention_total: attention.length,
-    attention_lines: attention.slice(offset, offset + ATTENTION_PAGE).map(attentionLine),
-    next_offset: offset + ATTENTION_PAGE < attention.length ? offset + ATTENTION_PAGE : null,
+    ...(source.truncated ? { lines_cut_off: true } : {}),
+    listed: allLines ? "every line" : "only lines that need attention",
+    attention_lines: listed.slice(offset, offset + ATTENTION_PAGE).map(attentionLine),
+    next_offset: offset + ATTENTION_PAGE < listed.length ? offset + ATTENTION_PAGE : null,
   };
 }
 
@@ -92,15 +96,15 @@ function pickSource(result: PriceLinesResult, sourceId: string | undefined): Sou
   throw new Error("This product is in more than one price list. Give source_id (from get_template_price_lines).");
 }
 
-export async function getTemplatePriceLines(client: SupabaseClient, args: { template_id: string; source_id?: string; offset?: number }) {
+export async function getTemplatePriceLines(client: SupabaseClient, args: { template_id: string; source_id?: string; offset?: number; all_lines?: boolean }) {
   const { template, result } = await sources(client, args.template_id);
   const list = args.source_id ? [pickSource(result, args.source_id)] : result.sources;
   return {
     product: template.template_name,
     template_id: template.id,
-    price_lists: list.map((source) => sourceSummary(source, args.offset ?? 0)),
+    price_lists: list.map((source) => sourceSummary(source, args.offset ?? 0, args.all_lines === true)),
     ...(list.length ? {} : { note: "This product is not covered by an imported supplier price list (Supplier Sources). For a manual price check brand use get_brand_price_lines." }),
-    how_to_use: "Same / Changed / Needs mapping / Other are the Supplier price lines window's counts. Lines that already match are left out. To link Needs mapping lines use preview_price_line_mappings; when blockers is empty use preview_mark_prices_checked. Changed prices are not changed here: they are updated through Price updates.",
+    how_to_use: "Same / Changed / Needs mapping / Other are the Supplier price lines window's counts. Lines that already match are left out unless all_lines is true (then attention_lines lists every line, 40 a page; use next_offset). To link Needs mapping lines use preview_price_line_mappings; when blockers is empty use preview_mark_prices_checked. Changed prices are not changed here: they are updated through Price updates.",
   };
 }
 

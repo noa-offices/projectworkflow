@@ -50,7 +50,13 @@ export type PriceLine = {
   /** The row is priced from parts: each part with the supplier price found for it. supplierPrice is their sum only when every part was found. */
   parts?: MatchPart[];
 };
-export const priceLineLimit = 500;
+/**
+ * Safety cap on the lines built for ONE product. Matching always runs over the whole price list; this only bounds what is returned.
+ * A product with more lines than this is still never marked as checked (the result is flagged truncated). Products with 2,000+ rows fit.
+ */
+export const priceLineLimit = 5000;
+/** How many lines the Supplier price lines window draws at a time ("Show more" adds the next page). Display only: counts use every line. */
+export const priceLinePageSize = 200;
 
 const states: Partial<Record<string, PriceLineState>> = {
   unchanged: "same", increased: "changed", decreased: "changed", changed: "changed", target_not_represented: "not_in_supplier_list",
