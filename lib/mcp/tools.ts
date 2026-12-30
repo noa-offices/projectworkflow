@@ -21,6 +21,7 @@ import { applyQuotationEdit, attachQuoteImage, getLineProductImages, getQuoteIma
 import { getClientHistory } from "./client-history";
 import { getQuotationGuide } from "./quotation-guide";
 import { findQuoteProducts, priceQuoteItem, saveQuotePicksDraft } from "./quote-picks";
+import { simulateConfigurationTool } from "./simulate";
 import { findFinishes } from "./finishes";
 import { findClients } from "./clients";
 import { applyMaterialLinkChange, linkMaterialGroup, listMaterialGroups, MATERIAL_BATCH_MAX, previewMaterialLink, previewMaterialLinkChange, saveMaterialBatchDraft } from "./materials";
@@ -616,6 +617,26 @@ const TOOLS: Tool[] = [
     }),
     allowed: canManageProductLibrary,
     run: priceQuoteItem,
+  },
+  {
+    name: "simulate_configuration",
+    description: "Use to test a product's rules and prices before or after saving, without a browser: it runs the Product Library configurator's own code for template_id and the chosen rows (variant_row_id for a Base / Model row; category_row_id and price_column for a price matrix; modular_quantities by row id for a product built from parts, like 3 lockers; workstation_size_id; system_row_id and system_quantity for a System / Base). Then it ticks accessory items in the order given (ticks: item_id, checked false to untick, optional quantity typed in the box afterwards) exactly as the screen does on a tick, and returns the visible groups with their allowed items, each tick's filled quantity and whether the box can be edited or is locked, items the configurator adds by itself (required companions), linked products (linked: same as price_quote_item), validation messages, whether Add to Local Workspace is enabled (blocked_by says why not), price lines with supplier codes and the total, and the quotation's own price check. Give draft_id of a pending changes draft (edit_template_update_draft) to test its rules and prices in memory before the person presses Save Changes. Read only; saves nothing.",
+    input: z.object({
+      template_id: id,
+      draft_id: id.optional(),
+      variant_row_id: z.string().max(200).optional(),
+      category_group_id: z.string().max(200).optional(),
+      category_row_id: z.string().max(200).optional(),
+      price_column: z.string().max(100).optional(),
+      workstation_size_id: z.string().max(200).optional(),
+      system_row_id: z.string().max(200).optional(),
+      system_quantity: z.number().int().min(1).max(999).optional(),
+      modular_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional(),
+      ticks: z.array(z.object({ item_id: z.string().max(200), checked: z.boolean().optional(), quantity: z.number().int().min(1).max(9999).optional() })).max(60).optional(),
+      linked: z.array(z.object({ link_id: z.string().max(200), qty: z.number().int().min(0).max(999), variant_row_id: z.string().max(200).optional(), category_row_id: z.string().max(200).optional(), price_column: z.string().max(100).optional(), accessory_quantities: z.record(z.string().max(200), z.number().int().min(0).max(999)).optional() })).max(10).optional(),
+    }),
+    allowed: canManageProductLibrary,
+    run: simulateConfigurationTool,
   },
   {
     name: "find_finishes",

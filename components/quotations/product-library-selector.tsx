@@ -64,7 +64,6 @@ import {
 import {
   isDirectModularPricingGroup,
   isSingleStarterModularGroup,
-  modularItemPricingGroups,
   modularPricingDefaultsFromRows,
   modularRowRole,
   modularSelectionFamily,
@@ -89,7 +88,9 @@ import { filterCompatibleBaseModelGroups, unionStructuralSupportCompatibleTarget
 import { defaultProductAccessoryQuantities, evaluateProductAccessorySelection } from "@/lib/quotations/product-accessory-configuration";
 import { accessorySuggestedQuantities, nextSuggestedQuantityFills, refreshSuggestedQuantities, type SuggestedQuantityFills } from "@/lib/products/suggested-accessory-quantities";
 import { accessoryOptionLabel } from "@/lib/quotations/accessory-option-label";
-import { flattenWorkstationPricingRows, workstationPricingGroups } from "@/lib/products/workstation-pricing-groups";
+import { activeModularGroups, activeWorkstationPricingGroups } from "@/lib/products/configurator-pricing-rows";
+import { accessoryCheckboxTick, accessoryExactlyOnePick, accessoryExactlyOneQuantityEditable, accessoryLockedQuantity, accessoryQuantityEditable, followLockedQuantities } from "@/lib/products/accessory-tick";
+import { flattenWorkstationPricingRows } from "@/lib/products/workstation-pricing-groups";
 import { variantOptionLabel } from "@/lib/products/variant-option-label";
 import { productTemplateRowReferenceKey, selectedRowReferencePreview, type ProductTemplateRowReferencePreview } from "@/lib/products/product-template-row-references";
 import { formatRuleMoney, quotationLinePricing, ruleExactAmount, type PricingRule } from "@/lib/quotation-pricing";
@@ -326,60 +327,6 @@ function defaultLinkedProductInstance(linkId: string): LinkedProductInstance {
   };
 }
 
-function parseSizeLabel(label?: string | null) {
-  const normalized = (label ?? "")
-    .replace(/[A-Za-z]+$/g, "")
-    .trim();
-  const parts = normalized
-    .split(/\s*x\s*/i)
-    .map((part) => Number(part.trim()))
-    .filter((value) => Number.isFinite(value));
-
-  if (parts.length !== 3) {
-    return null;
-  }
-
-  return {
-    depth: parts[1],
-    height: parts[2],
-    length: parts[0],
-  };
-}
-
-function normalizedWorkstationLayoutType(value: unknown) {
-  return value === "Linear" || value === "Cluster" || value === "Both" ? value : "Linear";
-}
-
-function normalizedSizePricingRow(row: DeskingSizePricingRow, index: number): DeskingSizePricingRow {
-  const parsedLabel = parseSizeLabel(
-    typeof row.default_dimension === "string" && row.default_dimension.trim()
-      ? row.default_dimension
-      : row.label,
-  );
-  const length = parsedLabel?.length ?? numberValue(row.length);
-  const depth = parsedLabel?.depth ?? numberValue(row.depth);
-  const height = parsedLabel?.height ?? numberValue(row.height);
-  const baseSupplierPriceListCode = row.base_supplier_price_list_code?.trim() || row.supplier_price_list_code?.trim() || "";
-
-  return {
-    ...row,
-    additional_supplier_price_list_code: row.additional_supplier_price_list_code?.trim() || "",
-    base_supplier_price_list_code: baseSupplierPriceListCode,
-    currency: normalizeCurrency(row.currency ?? "AED"),
-    default_dimension: row.default_dimension?.trim() || (length && depth && height ? `${length}x${depth}x${height}` : ""),
-    depth,
-    height,
-    id: row.id ?? `size-${index}`,
-    is_active: row.is_active !== false,
-    label: row.label?.trim() || `${length}x${depth}x${height}`,
-    length,
-    layout_type: normalizedWorkstationLayoutType(row.layout_type),
-    specification: row.specification?.trim() || "",
-    supplier_price_list_code: baseSupplierPriceListCode,
-    sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : index,
-  };
-}
-
 function formatPriceCheckDate(value: string | null) {
   if (!value) return "";
 
@@ -490,19 +437,6 @@ function PriceCheckBadge({
   );
 }
 
-function activeWorkstationPricingGroups(rows: unknown) {
-  return workstationPricingGroups<DeskingSizePricingRow>(Array.isArray(rows) ? rows : [])
-    .filter((group) => group.is_active)
-    .map((group) => ({
-      ...group,
-      items: group.items
-        .map((row, index) => normalizedSizePricingRow({ ...row, id: row.id || `${group.id}-size-${index}` }, index))
-        .filter((row) => row.is_active !== false)
-        .filter((row) => Boolean(row.label?.trim() || row.default_dimension?.trim() || numberValue(row.default_price) > 0 || numberValue(row.additional_price) > 0))
-        .sort((left, right) => numberValue(left.sort_order) - numberValue(right.sort_order)),
-    }));
-}
-
 /* Private signed thumbnails intentionally use native image elements. */
 /* eslint-disable @next/next/no-img-element */
 function BaseModelBrowseAll({ currency, groups, onSelect, rowReferences, selectedRowId, subgroupReferences }: { currency: string; groups: BaseModelPricingGroup<VariantPricingRow>[]; onSelect: (rowId: string) => void; rowReferences: Readonly<Record<string, ProductTemplateRowReferencePreview>>; selectedRowId: string | null; subgroupReferences: Readonly<Record<string, ProductTemplateSubgroupReferencePreview>> }) {
@@ -521,31 +455,6 @@ function BaseModelHierarchySelector({ currency, groups, onSelect, rowReferences,
   const [subgroupId, setSubgroupId] = useState(() => baseModelPlacement(groups, selectedRowId)?.subgroupId ?? "");
   const { group, rows, subgroups, ungrouped, resolvedSubgroupId: fixedSubgroup } = guidedBaseModelSelection(groups, groupId, subgroupId);
   return <div className="mt-2 grid gap-3"><div className="grid gap-3 sm:grid-cols-2">{groups.length > 1 ? <label><span className="text-[10px] font-bold uppercase text-zinc-500">Choose Product Family</span><select value={group?.id ?? ""} onChange={(event) => { setGroupId(event.target.value); setSubgroupId(""); onSelect(""); }} className="mt-1 h-9 w-full border border-zinc-300 bg-white px-2 text-xs">{groups.map((item) => <option key={item.id} value={item.id}>{item.group_name}</option>)}</select></label> : null}{subgroups.length ? <label><span className="text-[10px] font-bold uppercase text-zinc-500">Choose Configuration</span>{subgroups.length === 1 && !ungrouped.length ? <p className="mt-1 h-9 rounded border border-zinc-200 bg-zinc-50 px-2 py-2 text-xs">{subgroups[0].subgroup_name}</p> : <select value={fixedSubgroup} onChange={(event) => { setSubgroupId(event.target.value); onSelect(""); }} className="mt-1 h-9 w-full border border-zinc-300 bg-white px-2 text-xs"><option value="">Choose configuration</option>{subgroups.map((item) => <option key={item.id} value={item.id}>{item.subgroup_name}</option>)}{ungrouped.length ? <option value="__ungrouped__">Other Models</option> : null}</select>}</label> : null}</div><label><span className="text-[10px] font-bold uppercase text-zinc-500">Choose Model / Size</span><select value={selectedRowId ?? ""} disabled={!rows.length} onChange={(event) => onSelect(event.target.value)} className="mt-1 h-9 w-full border border-zinc-300 bg-white px-2 text-xs"><option value="">{rows.length ? "Choose model" : subgroups.length ? "Choose configuration first" : "No models available"}</option>{rows.map((row) => <option key={row.id} value={row.id}>{pricingOptionLabel({ currency: row.currency ?? currency, dimension: row.dimension, displayName: pricingDisplayName(row), price: numberValue(row.price), supplierCode: row.supplier_price_list_code })}</option>)}</select></label><details><summary className="cursor-pointer text-xs font-semibold text-emerald-900">Browse all models</summary><BaseModelBrowseAll currency={currency} groups={groups} onSelect={onSelect} rowReferences={rowReferences} selectedRowId={selectedRowId} subgroupReferences={subgroupReferences} /></details></div>;
-}
-
-function activeModularGroups(rows?: CategoryPricingRow[] | null) {
-  return modularItemPricingGroups(rows)
-    .map((group, groupIndex) => {
-      const sourceGroup = group as CategoryPricingRow;
-
-      return {
-      id: sourceGroup.id ?? `modular-group-${groupIndex}`,
-      group_name: sourceGroup.group_name?.trim() || "Modular Items",
-      is_active: sourceGroup.is_active !== false,
-      sort_order: numberValue(sourceGroup.sort_order, groupIndex),
-      // Preserve the Phase 2 direct-pricing mode and composition contract.
-      modular_pricing_mode: sourceGroup.modular_pricing_mode ?? null,
-      modular_composition: sourceGroup.modular_composition ?? null,
-      modular_excludes_base_models: sourceGroup.modular_excludes_base_models === true,
-      items: (sourceGroup.items ?? [])
-        .filter((row) => row.is_active !== false)
-        .filter((row) => row.variant_name || row.display_name || row.dimension || numberValue(row.price) > 0 || Object.values(row.prices ?? {}).some((price) => numberValue(price) > 0))
-        .sort((left, right) => numberValue(left.sort_order) - numberValue(right.sort_order)),
-    };
-  })
-    .filter((group) => group.is_active !== false)
-    .filter((group) => group.items.length > 0)
-    .sort((left, right) => left.sort_order - right.sort_order);
 }
 
 function pricingDisplayName(row?: { display_name?: string; variant_name?: string } | null) {
@@ -711,8 +620,8 @@ function AccessoryConfigurationFields({
                 <select
                   value={selectedId}
                   onChange={(event) => {
-                    const suggested = evaluation.fixedQuantity === null ? evaluation.suggestedQuantities?.[event.target.value] : undefined;
-                    onQuantityChange(groupItemIds, event.target.value, event.target.value ? suggested ?? 1 : 0, true, Boolean(event.target.value) && suggested !== undefined);
+                    const tick = accessoryExactlyOnePick(evaluation, event.target.value);
+                    onQuantityChange(groupItemIds, event.target.value, tick.quantity, tick.replaceGroup, tick.fromSuggestion);
                   }}
                   className="mt-1 h-8 w-full border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800"
                 >
@@ -721,7 +630,7 @@ function AccessoryConfigurationFields({
                     <option key={item.id} value={item.id}>{accessoryOptionLabel(item, formatMoney(item.currency ?? rowCurrency, priceFor(item)))}</option>
                   ))}
                 </select>
-                {selectedId && evaluation.fixedQuantity === null && evaluation.suggestedQuantities?.[selectedId] !== undefined ? (
+                {accessoryExactlyOneQuantityEditable(evaluation, selectedId) ? (
                   <label className="mt-1 flex items-center justify-end gap-2 text-xs text-zinc-700">
                     <span>Qty</span>
                     <input type="number" min={1} step={1} value={quantities[selectedId] || evaluation.suggestedQuantities?.[selectedId]} onChange={(event) => onQuantityChange(groupItemIds, selectedId, Math.max(1, Math.trunc(Number(event.target.value) || 1)), false)} className="h-8 w-20 border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800" />
@@ -736,19 +645,18 @@ function AccessoryConfigurationFields({
                     const isRequired = itemId === requiredItemId;
                     const locked = Boolean(lockedItemIds?.has(itemId));
                     const quantity = isRequired ? evaluation.selectedQuantity : quantities[itemId] ?? 0;
-                    const lockedFixedQuantity = ordinaryOptionGroupIds?.has(group.id) && evaluation.fixedQuantity !== null ? evaluation.fixedQuantity : null;
-                    // An optional rule's suggested quantity fills the box when ticked; it stays editable.
-                    const suggestedQuantity = !isRequired && lockedFixedQuantity === null ? evaluation.suggestedQuantities?.[itemId] : undefined;
+                    // An optional rule's suggested quantity fills the box when ticked; it stays editable. Shared with simulate_configuration.
+                    const suggestedQuantity = !isRequired && accessoryLockedQuantity(evaluation, isRequired) === null ? evaluation.suggestedQuantities?.[itemId] : undefined;
                     return (
                       <Fragment key={itemId}>
                       <label className="grid gap-2 text-xs text-zinc-700 sm:grid-cols-[1fr_auto_80px] sm:items-center">
                         <span className="min-w-0">
-                          <input type="checkbox" checked={quantity > 0} onChange={(event) => onQuantityChange(groupItemIds, itemId, event.target.checked ? (isRequired ? evaluation.requiredQuantity ?? 1 : lockedFixedQuantity ?? suggestedQuantity ?? Math.max(1, quantity || 1)) : 0, false, event.target.checked && suggestedQuantity !== undefined)} disabled={locked || undefined} className="mr-2 h-4 w-4 rounded border-zinc-300 align-middle" />
+                          <input type="checkbox" checked={quantity > 0} onChange={(event) => { const tick = accessoryCheckboxTick(evaluation, { itemId, checked: event.target.checked, isRequired, currentQuantity: quantity, ordinaryOptionGroupIds }); onQuantityChange(groupItemIds, itemId, tick.quantity, tick.replaceGroup, tick.fromSuggestion); }} disabled={locked || undefined} className="mr-2 h-4 w-4 rounded border-zinc-300 align-middle" />
                           <span className="font-medium text-zinc-900">{item.item_name}</span>{locked ? <span className="ml-1 text-[10px] font-semibold text-zinc-500">(required, locked)</span> : null}
                           {item.supplier_price_list_code ? <span className="mt-1 block text-[11px] text-zinc-500"><span className="font-semibold text-zinc-700">Supplier Code:</span> {item.supplier_price_list_code}</span> : null}<AccessoryItemMetadata groupId={group.id} item={item} rowReferences={rowReferences} onViewDiagram={onViewDiagram} />
                         </span>
                         <span className="font-semibold">{formatMoney(item.currency ?? rowCurrency, priceFor(item))}</span>
-                        <input type="number" min={1} step={1} value={quantity || (isRequired ? evaluation.requiredQuantity : null) || suggestedQuantity || 1} disabled={quantity <= 0 || (!isRequired && evaluation.fixedQuantity !== null)} readOnly={locked || undefined} onChange={(event) => onQuantityChange(groupItemIds, itemId, Math.max(1, Math.trunc(Number(event.target.value) || 1)), false)} className="h-8 border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800 disabled:bg-zinc-100" />
+                        <input type="number" min={1} step={1} value={quantity || (isRequired ? evaluation.requiredQuantity : null) || suggestedQuantity || 1} disabled={!accessoryQuantityEditable(evaluation, isRequired, quantity)} readOnly={locked || undefined} onChange={(event) => onQuantityChange(groupItemIds, itemId, Math.max(1, Math.trunc(Number(event.target.value) || 1)), false)} className="h-8 border border-zinc-300 bg-white px-2 text-xs outline-none focus:border-emerald-800 disabled:bg-zinc-100" />
                       </label>
                       {categoryPicker(item)}
                       </Fragment>
@@ -776,6 +684,19 @@ function SuggestedQuantityRefresh({ quantities, fills, suggestions, onRefresh }:
   useEffect(() => {
     const result = refreshSuggestedQuantities(quantities, fills, suggestions);
     if (result.changed) onRefresh(result.quantities, result.fills);
+  });
+  return null;
+}
+
+/** Keeps a locked (fixed) quantity on its calculated number when the selected rows change (renders nothing). */
+function LockedQuantityRefresh({ evaluations, quantities, onRefresh }: {
+  evaluations: readonly AccessoryGroupEvaluation[];
+  quantities: Record<string, number>;
+  onRefresh: (quantities: Record<string, number>) => void;
+}) {
+  useEffect(() => {
+    const next = followLockedQuantities(evaluations, quantities);
+    if (next) onRefresh(next);
   });
   return null;
 }
@@ -3945,6 +3866,11 @@ export function ProductLibrarySelector({
                             setPricingAccessoryQuantities((current) => ({ ...current, [template.id]: quantities }));
                             setSuggestedAccessoryFills((current) => ({ ...current, [template.id]: fills }));
                           }}
+                        />
+                        <LockedQuantityRefresh
+                          evaluations={accessoryConfiguration.groups}
+                          quantities={templatePricingAccessoryQuantities}
+                          onRefresh={(quantities) => setPricingAccessoryQuantities((current) => ({ ...current, [template.id]: quantities }))}
                         />
                         <AccessoryConfigurationFields
                           evaluations={conditionalFieldEvaluations}

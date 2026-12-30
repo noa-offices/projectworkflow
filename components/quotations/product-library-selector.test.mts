@@ -71,7 +71,7 @@ test("direct Modular uses scalar prices and suppresses category UI", () => {
 
 test("derived required companions are selected and locked, while modular avoids CL2 and Base/Model copy", () => {
   const source = readFileSync("components/quotations/product-library-selector.tsx", "utf8");
-  ["const requiredItemId = evaluation.role === \"companion\"", "disabled={quantity <= 0 || (!isRequired && evaluation.fixedQuantity !== null)}", "!usesWorkstationFlow && !usesModularPricing", "Select a modular item to configure required components and options."].forEach((expected) => assert.ok(source.includes(expected), `Expected Direct Modular companion/UI behavior: ${expected}`));
+  ["const requiredItemId = evaluation.role === \"companion\"", "disabled={!accessoryQuantityEditable(evaluation, isRequired, quantity)}", "!usesWorkstationFlow && !usesModularPricing", "Select a modular item to configure required components and options."].forEach((expected) => assert.ok(source.includes(expected), `Expected Direct Modular companion/UI behavior: ${expected}`));
 });
 
 test("Direct Modular rows render a compact role-grouped table with expandable details", () => {

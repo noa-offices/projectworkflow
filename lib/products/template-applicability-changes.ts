@@ -3,7 +3,7 @@ import { LEGACY_BASE_MODEL_GROUP_ID } from "./base-model-pricing-groups";
 import type { ProductTemplateDraft } from "./product-template-draft";
 import { mapReviewedRule } from "./product-template-draft-accessory-adapter";
 import { parseSmartProductJsonImport } from "./smart-product-json-import";
-import { createSmartSetupReviewRouting, smartReviewSelectionContract, type SmartReviewAccessoryConfiguration, type SmartReviewRoute } from "./smart-product-review-routing";
+import { createSmartSetupReviewRouting, fixedQuantityCombinationErrors, smartReviewSelectionContract, type SmartReviewAccessoryConfiguration, type SmartReviewRoute } from "./smart-product-review-routing";
 
 /**
  * Option group rules ("which top goes with which cabinet") for a saved product, as small changes in
@@ -94,6 +94,8 @@ export function planApplicabilityChanges(draft: ProductTemplateDraft, routes: re
     const checked = parsed.validation.draft.optionGroups[index];
     const accessory = createSmartSetupReviewRouting(parsed.validation.draft).routes.find((route) => route.key === `option:${patch.group_id}`)?.accessory;
     if (!checked?.conditionalConfiguration || !accessory) { refused.push(`set_applicability "${patch.group_id}": the rules could not be read.`); continue; }
+    const combination = fixedQuantityCombinationErrors(current.name, accessory.rules);
+    if (combination.length) { refused.push(`set_applicability "${patch.group_id}": ${combination.join(" ")}`); continue; }
     results.push({ groupId: patch.group_id, conditionalConfiguration: checked.conditionalConfiguration, accessory });
     lines.push({ key: `rules:${patch.group_id}`, what: "Option group rules", where: `Accessory: ${current.name}`, current: describe(current), new: describe(checked.conditionalConfiguration) });
   }
