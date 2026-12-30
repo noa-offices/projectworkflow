@@ -10,6 +10,7 @@ import { loadProcurementRfqSettings } from "@/lib/quotations/procurement-rfq-set
 import { buildEffectiveDocumentGroups } from "@/lib/quotations/document-grouping";
 import {
   loadQuotationDerivedDocumentData,
+  collectSupplierCodeSummary,
   supplierPriceListCodeFromSourceData,
 } from "@/lib/quotations/derived-document-data";
 
@@ -146,7 +147,8 @@ export default async function ProcurementRfqPage({ params, searchParams }: Procu
           include_in_total: item.include_in_total,
           is_rate_only: item.is_rate_only,
           supplier_name_snapshot: item.supplier_name_snapshot,
-          supplier_price_list_code_snapshot: supplierPriceListCodeFromSourceData(item),
+          supplier_price_list_code_snapshot: supplierPriceListCodeFromSourceData(item, item.qty),
+          supplier_code_entries: collectSupplierCodeSummary(item),
           qty: item.qty,
           imageUrl: data.imageUrlByItemId.get(item.id) ?? null,
         })),

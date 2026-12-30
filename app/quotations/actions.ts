@@ -126,6 +126,7 @@ import {
   resolveProductSpecificationSnapshot,
 } from "@/lib/quotations/product-template-snapshot";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { persistedPriceComponents } from "@/lib/products/price-components";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
 import { finishRowsForVisibleLinks, materialGroupVisibilitySelections } from "@/lib/products/material-group-visibility";
 
@@ -1413,6 +1414,7 @@ type VariantPricingRow = {
   price?: number;
   currency?: string;
   specification?: string;
+  price_components?: unknown;
   is_active?: boolean;
   sort_order?: number;
 };
@@ -1434,6 +1436,7 @@ type CategoryPricingRow = {
   prices?: Record<string, number>;
   /** Direct-priced modular rows carry one scalar price instead of category cells. */
   price?: number | null;
+  price_components?: unknown;
   specification?: string;
   modular_default_dimension?: string | null;
   modular_default_specification?: string | null;
@@ -1473,6 +1476,8 @@ type AccessoryPricingItem = {
   dimension?: string;
   specification?: string;
   importantRequirements?: string[];
+  /** Supplier lines the item's one price is built from (office documents list them; never on client documents). */
+  price_components?: unknown;
   is_active?: boolean;
   sort_order?: number;
 };
@@ -6708,6 +6713,7 @@ export async function addProductTemplateToQuotation(formData: FormData) {
         qty,
         specification: row.specification ?? "",
         supplier_price_list_code: row.supplier_price_list_code ?? null,
+        ...persistedPriceComponents(isDirectModularPricingGroup(group) ? row.price_components : undefined),
         total: money(unitPrice * qty),
         unit_price: unitPrice,
         variant_name: row.variant_name ?? null,
@@ -6891,6 +6897,7 @@ export async function addProductTemplateToQuotation(formData: FormData) {
           selected_category_label: category?.label ?? null,
           currency: normalizeCurrency(accessory.currency ?? rowCurrency),
           supplier_price_list_code: accessory.supplier_price_list_code ?? null,
+          ...persistedPriceComponents(accessory.price_components),
           specification: accessory.specification ?? "",
           importantRequirements: accessory.importantRequirements ?? [],
         };
@@ -6979,6 +6986,7 @@ export async function addProductTemplateToQuotation(formData: FormData) {
               price: calculationNumber(accessory.price),
               currency: normalizeCurrency(accessory.currency ?? currency),
               supplier_price_list_code: accessory.supplier_price_list_code ?? null,
+              ...persistedPriceComponents(accessory.price_components),
               specification: accessory.specification ?? "",
             };
           }),
@@ -7006,6 +7014,7 @@ export async function addProductTemplateToQuotation(formData: FormData) {
           categoryRow?.supplier_price_list_code ??
           variantRow?.supplier_price_list_code ??
           null,
+        ...persistedPriceComponents(categoryRow ? categoryRow.price_components : variantRow?.price_components),
         qty: selection.qty,
         unit_price: unitPrice,
         currency,
@@ -7338,6 +7347,7 @@ export async function addProductTemplateToQuotation(formData: FormData) {
     label: item.item_name,
     selected_category: selectedCategory,
     supplier_price_list_code: item.supplier_price_list_code,
+    ...(item.price_components ? { price_components: item.price_components } : {}),
     specification: item.specification,
     dimension: item.dimension,
     qty: item.qty,

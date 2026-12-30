@@ -1,4 +1,5 @@
 import { getCompanyProfile, type CompanyProfile } from "@/lib/company-profile";
+import { formatSupplierCodeSummary, supplierCodeEntryParts, type SupplierCodeEntry } from "./supplier-code-summary";
 import { resolveDocumentSetup } from "@/lib/quotations/document-setup";
 import { loadProjectScope } from "@/lib/projects/project-scope";
 import { createClient as createSupabaseClient } from "@/lib/supabase/server";
@@ -154,10 +155,6 @@ export function documentItemTitle(item: Pick<DerivedDocumentItem, "item_name_sna
   return item.item_name_snapshot || item.model_snapshot || item.item_code_snapshot || "Quotation Item";
 }
 
-type SupplierCodeEntry = {
-  code: string;
-  label: string;
-};
 
 function splitSupplierCodes(value: string | null | undefined) {
   return (value ?? "")
@@ -176,13 +173,28 @@ function addSupplierCodeEntries(
   seenCodes: Set<string>,
   codeValue: string | null | undefined,
   label: string | null | undefined,
-  options: { skipSeenCodes?: boolean } = {},
+  options: { skipSeenCodes?: boolean; parts?: SupplierCodeEntry["parts"] | null } = {},
 ) {
   const normalizedLabel = label?.trim() || "Item";
   const codes = splitSupplierCodes(codeValue);
   const uniqueCodes = codes.filter((code, index) =>
     codes.findIndex((candidate) => candidate.toLowerCase() === code.toLowerCase()) === index
   );
+
+  // A row priced from several supplier lines lists every part, even when the row itself has no code yet.
+  if (options.parts?.length) {
+    const parts = options.parts;
+    const partsKey = `${normalizedLabel.toLowerCase()}::parts::${parts.map((part) => `${part.code.toLowerCase()}*${part.quantity}`).join("+")}`;
+    if (seenEntries.has(partsKey)) return;
+    seenEntries.add(partsKey);
+    for (const code of [...uniqueCodes, ...parts.map((part) => part.code)]) {
+      seenCodes.add(code.toLowerCase());
+      seenEntries.add(`${normalizedLabel.toLowerCase()}::${code.toLowerCase()}`);
+    }
+    entries.push({ code: parts.map((part) => part.code).join(" / "), label: normalizedLabel, parts });
+    return;
+  }
+
   const nextCodes: string[] = [];
 
   for (const code of uniqueCodes) {
@@ -207,6 +219,12 @@ function addSupplierCodeEntries(
       label: normalizedLabel,
     });
   }
+}
+
+/** How many of a snapshot row one unit of the quotation line holds (accessory / modular / linked quantity); 1 when not given. */
+function entryQuantity(record: Record<string, unknown>) {
+  const value = typeof record.qty === "number" ? record.qty : typeof record.qty === "string" ? Number(record.qty) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : 1;
 }
 
 function supplierCodeLabel(record: Record<string, unknown>, fallback: string) {
@@ -269,6 +287,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
       seenCodes,
       stringFromRecord(variantPricing, ["supplier_price_list_code"]),
       "Main",
+      { parts: supplierCodeEntryParts(variantPricing.price_components) },
     );
   }
 
@@ -295,6 +314,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
       seenCodes,
       stringFromRecord(item, ["supplier_price_list_code"]),
       compactSupplierCodeLabel(supplierCodeLabel(item, "Modular item"), "Modular"),
+      { parts: supplierCodeEntryParts(item.price_components, entryQuantity(item)) },
     );
   }
 
@@ -307,6 +327,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
       seenCodes,
       stringFromRecord(selectedRow, ["supplier_price_list_code"]),
       "Main",
+      { parts: supplierCodeEntryParts(selectedRow.price_components) },
     );
   }
 
@@ -323,6 +344,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
         seenCodes,
         stringFromRecord(item, ["supplier_price_list_code"]),
         compactSupplierCodeLabel(supplierCodeLabel(item, "Accessory"), "Accessory"),
+        { parts: supplierCodeEntryParts(item.price_components, entryQuantity(item)) },
       );
     }
   }
@@ -337,6 +359,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
       seenCodes,
       stringFromRecord(item, ["supplier_price_list_code"]),
       compactSupplierCodeLabel(supplierCodeLabel(item, "Linked product"), "Linked product"),
+      { parts: supplierCodeEntryParts(item.price_components, entryQuantity(item)) },
     );
 
     const accessories = Array.isArray(item.accessories) ? item.accessories : [];
@@ -348,6 +371,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
         seenCodes,
         stringFromRecord(accessory, ["supplier_price_list_code"]),
         compactSupplierCodeLabel(supplierCodeLabel(accessory, "Add-on"), "Add-on"),
+        { parts: supplierCodeEntryParts(accessory.price_components, entryQuantity(accessory)) },
       );
     }
   }
@@ -365,6 +389,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
       seenCodes,
       stringFromRecord(option, ["supplier_price_list_code", "component_code"]),
       compactSupplierCodeLabel(supplierCodeLabel(option, "Option"), "Option"),
+      { parts: supplierCodeEntryParts(option.price_components, entryQuantity(option)) },
     );
 
     const selectedVariant = isRecord(option.selected_variant) ? option.selected_variant : null;
@@ -375,6 +400,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
         seenCodes,
         stringFromRecord(selectedVariant, ["supplier_price_list_code"]),
         compactSupplierCodeLabel(supplierCodeLabel(selectedVariant, "Option"), "Option"),
+        { parts: supplierCodeEntryParts(selectedVariant.price_components) },
       );
     }
 
@@ -387,6 +413,7 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
         seenCodes,
         stringFromRecord(accessory, ["supplier_price_list_code"]),
         compactSupplierCodeLabel(supplierCodeLabel(accessory, "Add-on"), "Add-on"),
+        { parts: supplierCodeEntryParts(accessory.price_components, entryQuantity(accessory)) },
       );
     }
   }
@@ -403,18 +430,17 @@ export function collectSupplierCodeSummary(sourceData: unknown): SupplierCodeEnt
   return entries;
 }
 
-export function formatSupplierCodeSummary(entries: SupplierCodeEntry[]) {
-  return entries.map((entry) => `${entry.label} ${entry.code}`).join(" | ");
-}
+export { formatSupplierCodeSummary, type SupplierCodeEntry } from "./supplier-code-summary";
 
-export function supplierPriceListCodeFromSourceData(sourceData: unknown) {
+/** The line's supplier codes for one unit; a row with parts lists every part (Purchase Order, RFQ only). */
+export function supplierPriceListCodeFromSourceData(sourceData: unknown, lineQuantity = 1) {
   const entries = collectSupplierCodeSummary(sourceData);
 
   if (!entries.length) {
     return null;
   }
 
-  return formatSupplierCodeSummary(entries);
+  return formatSupplierCodeSummary(entries, lineQuantity);
 }
 
 export function isDocumentItem(item: Pick<DerivedDocumentItem, "item_type" | "line_style" | "is_active">) {

@@ -18,7 +18,9 @@ export type TemplateRowChangePatch =
   | { op: "set_row_text"; row_id: string; field: "label" | "displayName" | "specification"; value: string }
   | { op: "set_row_active"; row_id: string; active: boolean }
   /** The supplier lines the row's one price is built from (code + quantity). An empty list removes the parts. */
-  | { op: "set_price_components"; row_id: string; parts: Array<{ code: string; quantity: number }> };
+  | { op: "set_price_components"; row_id: string; parts: Array<{ code: string; quantity: number }> }
+  /** The row's own supplier price list code (the starter code for a row with parts). Office use only; never on client documents. */
+  | { op: "set_supplier_code"; row_id: string; code: string };
 export type TemplateChangePatch = TemplateRowChangePatch | ProductChangePatch | ApplicabilityPatch;
 
 export function isRowChangePatch(patch: TemplateChangePatch): patch is TemplateRowChangePatch {
@@ -48,6 +50,7 @@ function isPatch(value: unknown): value is TemplateChangePatch {
   if (patch.op === "set_row_text") return typeof patch.row_id === "string" && (patch.field === "label" || patch.field === "displayName" || patch.field === "specification") && typeof patch.value === "string";
   if (patch.op === "set_row_active") return typeof patch.row_id === "string" && typeof patch.active === "boolean";
   if (patch.op === "set_price_components") return typeof patch.row_id === "string" && Array.isArray(patch.parts);
+  if (patch.op === "set_supplier_code") return typeof patch.row_id === "string" && typeof patch.code === "string";
   return false;
 }
 
@@ -59,6 +62,7 @@ export function templateChangeKey(patch: TemplateChangePatch): string {
   if (patch.op === "set_price") return `price:${patch.row_id}:${patch.column_id ?? ""}`;
   if (patch.op === "set_row_text") return `text:${patch.row_id}:${patch.field}`;
   if (patch.op === "set_price_components") return `parts:${patch.row_id}`;
+  if (patch.op === "set_supplier_code") return `code:${patch.row_id}`;
   return `active:${patch.row_id}`;
 }
 
@@ -67,6 +71,8 @@ export function mergeTemplateChangePatches(current: readonly TemplateChangePatch
   for (const patch of [...current, ...incoming]) { const key = templateChangeKey(patch); byKey.delete(key); byKey.set(key, patch); }
   return [...byKey.values()];
 }
+
+export const MAX_SUPPLIER_CODE_LENGTH = 100;
 
 type Located = { row: Json; where: string; groupId: string | null };
 
@@ -144,6 +150,16 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
       if (!next.length && current.kind === "none") { refused.push(`set_price_components: "${patch.row_id}" has no parts to remove.`); continue; }
       lines.push({ key, what: "Price parts", where: label, current: current.kind === "parts" ? priceComponentsText(current.parts) : current.kind === "invalid" ? shown(row.priceComponents) : null, new: next.length ? priceComponentsText(next) : null });
       if (next.length) row.priceComponents = next; else delete row.priceComponents;
+    } else if (patch.op === "set_supplier_code") {
+      const code = patch.code.trim();
+      if (!code || code.length > MAX_SUPPLIER_CODE_LENGTH) { refused.push(`set_supplier_code: "${patch.row_id}" needs a supplier code of 1 to ${MAX_SUPPLIER_CODE_LENGTH} characters.`); continue; }
+      const supplierCodes = Array.isArray(row.supplierCodes) ? row.supplierCodes.filter((value): value is string => typeof value === "string" && value.trim() !== "") : [];
+      const referenceCodes = Array.isArray(row.referenceCodes) ? row.referenceCodes.filter((value): value is string => typeof value === "string" && value.trim() !== "") : [];
+      // The saved code is the first of supplierCodes then referenceCodes (see the draft adapters), so that is the current value.
+      const current = supplierCodes[0] ?? referenceCodes[0] ?? null;
+      if (current === code) { refused.push(`set_supplier_code: "${patch.row_id}" already has the code ${code}.`); continue; }
+      lines.push({ key, what: "Supplier code", where: label, current, new: code });
+      row.supplierCodes = [code, ...supplierCodes.slice(1)];
     } else if (patch.op === "set_row_text") {
       const what = patch.field === "label" ? "Label" : patch.field === "displayName" ? "Display name" : "Specification";
       lines.push({ key, what, where: label, current: shown(row[patch.field]), new: patch.value || null });

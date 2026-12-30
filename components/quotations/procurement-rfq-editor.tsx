@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import type { ReactNode } from "react";
+import { supplierCodeSummaryText, type SupplierCodeEntry } from "@/lib/quotations/supplier-code-summary";
 import { useState, useTransition } from "react";
 import { DocumentPrintPagePlanner, DocumentPrintSetupPanel, type PrintPlannerItem } from "@/components/quotations/document-print-setup-panel";
 import { ProcurementRfqDocument } from "@/components/quotations/procurement-rfq-document";
@@ -71,6 +72,8 @@ type ProcurementRfqItem = {
   is_rate_only: boolean;
   supplier_name_snapshot: string | null;
   supplier_price_list_code_snapshot: string | null;
+  /** Structured supplier codes (office documents only); a row with parts lists every part, multiplied by the quantity here. */
+  supplier_code_entries?: SupplierCodeEntry[] | null;
   qty: number;
   imageUrl: string | null;
 };
@@ -376,6 +379,11 @@ function SupplierSummary({
   );
 }
 
+/** The line's supplier codes for the document quantity: every part of a row priced from parts, times the quantity. */
+function lineSupplierCode(item: { supplier_code_entries?: SupplierCodeEntry[] | null; supplier_price_list_code_snapshot: string | null }, quantity: number) {
+  return supplierCodeSummaryText(item.supplier_code_entries, quantity) ?? item.supplier_price_list_code_snapshot ?? "";
+}
+
 export function ProcurementRfqEditor({
   data,
   defaultLogoUrl,
@@ -412,7 +420,7 @@ export function ProcurementRfqEditor({
           item,
           description: override?.description || documentItemTitle(item),
           finish: override?.finish || selectedFinishSummaries(item).join("\n"),
-          priceListCode: override?.priceListCode || item.supplier_price_list_code_snapshot || "",
+          priceListCode: override?.priceListCode || lineSupplierCode(item, override?.quantity ?? item.qty),
           productDetails: override?.productDetails || compactSpecification(item.specification_snapshot) || "",
           quantity: override?.quantity ?? item.qty,
           remark: override?.remark ?? "",
@@ -844,7 +852,7 @@ export function ProcurementRfqEditor({
                                 description: storedOverride?.description || documentItemTitle(item),
                                 size: storedOverride?.size || item.size_snapshot || "",
                                 finish: storedOverride?.finish || selectedFinishSummaries(item).join("\n"),
-                                priceListCode: storedOverride?.priceListCode || item.supplier_price_list_code_snapshot || "",
+                                priceListCode: storedOverride?.priceListCode || lineSupplierCode(item, storedOverride?.quantity ?? item.qty),
                                 productDetails: storedOverride?.productDetails || compactSpecification(item.specification_snapshot) || "",
                                 quantity: storedOverride?.quantity ?? item.qty,
                                 remark: storedOverride?.remark ?? "",
