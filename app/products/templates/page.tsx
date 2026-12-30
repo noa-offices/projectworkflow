@@ -563,6 +563,8 @@ async function loadPendingMcpDraft(supabase: Awaited<ReturnType<typeof createCli
   const { imageHints, ...productJson } = (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload) ? data.payload : {}) as Record<string, unknown>;
   // A template update "changes" draft: small changes by id and row images for the saved product (no product JSON).
   const changes = data.kind === "template_update" ? templateChangesPayload(data.payload) : null;
+  // A changes draft with added JSON (Add More JSON parts) is saved only by Claude's apply_draft, so the form never marks it used without them.
+  if (changes?.additions?.length) return null;
   const allImages = data.kind === "product_template" || changes ? await loadMcpDraftImages(supabase, data.created_by, data.id) : [];
   const images = allImages.filter((image) => !isMcpDraftProductImage(image.rowId));
   const sortedProductImages = allImages.filter((image) => isMcpDraftProductImage(image.rowId)).sort((a, b) => mcpDraftProductImageOrder(a.rowId) - mcpDraftProductImageOrder(b.rowId));

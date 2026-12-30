@@ -28,7 +28,8 @@ export function isRowChangePatch(patch: TemplateChangePatch): patch is TemplateR
 }
 
 export const TEMPLATE_CHANGES_MODE = "changes";
-export type TemplateChangesPayload = { mode: typeof TEMPLATE_CHANGES_MODE; patches: TemplateChangePatch[] };
+/** additions: "Add More JSON" parts (rows, option groups, rules for the saved product); only apply_draft saves them. */
+export type TemplateChangesPayload = { mode: typeof TEMPLATE_CHANGES_MODE; patches: TemplateChangePatch[]; additions?: Array<{ json: Record<string, unknown>; groups?: unknown[] }> };
 
 type Json = Record<string, unknown>;
 const arr = (value: unknown): Json[] => Array.isArray(value) ? value.filter((item): item is Json => Boolean(item) && typeof item === "object") : [];
@@ -38,7 +39,8 @@ export function templateChangesPayload(payload: unknown): TemplateChangesPayload
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const root = payload as Json;
   if (root.mode !== TEMPLATE_CHANGES_MODE) return null;
-  return { mode: TEMPLATE_CHANGES_MODE, patches: Array.isArray(root.patches) ? root.patches.filter(isPatch) : [] };
+  const additions = Array.isArray(root.additions) ? root.additions.filter((item): item is { json: Record<string, unknown>; groups?: unknown[] } => Boolean(item) && typeof item === "object" && Boolean((item as Json).json) && typeof (item as Json).json === "object" && !Array.isArray((item as Json).json)) : [];
+  return { mode: TEMPLATE_CHANGES_MODE, patches: Array.isArray(root.patches) ? root.patches.filter(isPatch) : [], ...(additions.length ? { additions } : {}) };
 }
 
 function isPatch(value: unknown): value is TemplateChangePatch {

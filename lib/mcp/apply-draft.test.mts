@@ -137,3 +137,49 @@ test("a new product draft saves as Apply + Add template would, and reopening it 
   assert.deepEqual(headlessUnchangedSave(saved.columns), saved.columns);
   assert.deepEqual(saveChanges(saved.columns, []).result.columns, saved.columns);
 });
+
+test("Add More JSON: the same JSON again adds nothing; a new option group is added and every saved row and price stays", async () => {
+  const { enosiLikeJson } = await import("../products/testing/enosi-like-draft.js");
+  const { parseSmartProductJsonImport } = await import("../products/smart-product-json-import.js");
+  const { smartSetupDraftApplyCheck, initialSmartSetupReviewSubgroups } = await import("../products/smart-setup-apply-gate.js");
+  const { applyTemplateAdditions, additionSummary, parseAdditionJson } = await import("../products/template-additions.js");
+  const parsed = parseSmartProductJsonImport(enosiLikeJson()) as { validation: { draft: ProductTemplateDraft } };
+  const check = smartSetupDraftApplyCheck(parsed.validation.draft);
+  const saved = headlessSmartSetupSave(null, { draft: reviewedProductTemplateDraftForApply(check.draft), plan: check.plan, subgroupAssignments: canonicalSubgroupsForSmartSetupApply(check.draft, check.plan, initialSmartSetupReviewSubgroups(check.draft, "import")) }).columns;
+  const texts = { template_name: "Test", currency: "EUR" };
+  const workspace = savedTemplateSmartWorkspace(saved, texts);
+  const current = createReviewedProductTemplateDraft(workspace.draft);
+  const save = (draft: ProductTemplateDraft, plan: typeof workspace.plan) => headlessSmartSetupSave(saved, { draft: reviewedProductTemplateDraftForApply(draft), plan, subgroupAssignments: canonicalSubgroupsForSmartSetupApply(draft, plan, workspace.subgroups ?? {}), snapshotTexts: texts }).columns;
+
+  // The same JSON again: the dialog's recommendations add nothing new.
+  const same = applyTemplateAdditions(current, workspace.plan, [{ json: JSON.parse(enosiLikeJson()) }]);
+  assert.deepEqual(same.problems, []);
+  const sameChanges = pricingChanges(saved, save(same.draft, same.plan));
+  assert.deepEqual([sameChanges.added.length, sameChanges.prices.length, sameChanges.removed.length], [0, 0, 0]);
+
+  // A JSON with one new accessory group.
+  const json = JSON.parse(enosiLikeJson()) as { optionGroups: Array<Record<string, unknown>>; pricing: Record<string, unknown[]> };
+  const extra = { id: "cable-tray", label: "Cable Tray", selection: { mode: "choose_multiple", minSelections: 0, maxSelections: null, defaultItemIds: [] },
+    items: [{ id: "tray-1", label: "Cable Tray W1200", displayName: "Cable Tray W1200", price: 45, currency: "EUR", dimensions: null, specification: "Steel cable tray.", supplierCodes: ["CT120"], sourceRefs: [] }] };
+  const onlyNew = { ...json, optionGroups: [extra], pricing: { workstationRows: [], baseModelRows: [], modularGroups: [], priceMatrices: [] } };
+  const incoming = parseAdditionJson(onlyNew);
+  assert.ok(!("errors" in incoming), JSON.stringify("errors" in incoming ? incoming.errors : []));
+  const summary = additionSummary(current, workspace.plan, (incoming as { draft: ProductTemplateDraft }).draft);
+  assert.deepEqual(summary.groups.map((group) => [group.group, group.action]), [["Cable Tray", "add"]]);
+  const added = applyTemplateAdditions(current, workspace.plan, [{ json: onlyNew }]);
+  assert.deepEqual(added.problems, []);
+  const changes = pricingChanges(saved, save(added.draft, added.plan));
+  assert.deepEqual(changes.added.map((line) => line.id), ["tray-1"]);
+  assert.deepEqual([changes.prices.length, changes.removed.length, changes.switched.length], [0, 0, 0]);
+
+  // A merge into a group it is not compatible with is refused before anything is saved.
+  const bad = applyTemplateAdditions(current, workspace.plan, [{ json: onlyNew, groups: [{ route_key: summary.groups[0].route_key, action: "merge", target_key: "matrix:foil" }] }]);
+  assert.ok(bad.problems.some((problem) => /target_key/.test(problem)));
+});
+
+test("Add More JSON: the app never opens a changes draft with added JSON, and the edit tool keeps the added JSON", () => {
+  const page = readFileSync("app/products/templates/page.tsx", "utf8");
+  assert.match(page, /if \(changes\?\.additions\?\.length\) return null;/);
+  const update = readFileSync("lib/mcp/template-update.ts", "utf8");
+  assert.match(update, /patches: merged, \.\.\.\(current\.additions\?\.length \? \{ additions: current\.additions \} : \{\}\)/);
+});
