@@ -49,7 +49,7 @@ test("actual Smart Setup Apply flow preserves category accessories through recei
   assert.equal(scalarGroup.price_categories, undefined);
   assert.equal(scalarGroup.items[0].price, 35);
 
-  const editorSource = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const editorSource = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(editorSource.includes("row.price_categories?.length ? { price_categories: row.price_categories.map((category) => ({ ...category })) }"));
   assert.ok(editorSource.includes("(group.price_categories ?? []).length"));
   assert.ok(editorSource.includes("item.prices?.[category.id] ?? \"\""));

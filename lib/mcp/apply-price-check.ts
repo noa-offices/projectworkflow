@@ -149,6 +149,10 @@ export async function listClaudeChanges(client: SupabaseClient, args: { offset?:
       if (item.action === "template_price_check") {
         return { change_id: item.id, when: item.created_at, kind: "price_checked_mark", product: item.product_templates?.template_name ?? item.template_id, undone: Boolean(item.undone_at) };
       }
+      if (item.action === "template_draft_apply") {
+        const saved = item.changes as unknown as { columns?: string[] } | null;
+        return { change_id: item.id, when: item.created_at, kind: "product_saved_from_draft", product: item.product_templates?.template_name ?? item.template_id, fields_saved: saved?.columns?.length ?? 0, undone: Boolean(item.undone_at) };
+      }
       if (item.action === "template_links") {
         const links = Array.isArray(item.changes) ? item.changes as unknown as Array<{ op?: string }> : [];
         return { change_id: item.id, when: item.created_at, kind: "product_links", product: item.product_templates?.template_name ?? (item.template_id ? item.template_id : "several products"), links_added: links.filter((link) => link.op === "add").length, links_changed: links.filter((link) => link.op === "change").length, links_switched_off: links.filter((link) => link.op === "remove").length, undone: Boolean(item.undone_at) };
@@ -186,6 +190,12 @@ export async function undoClaudeChange(client: SupabaseClient, args: { change_id
     const result = await client.rpc("mcp_undo_template_price_check", { p_change_id: data.id });
     if (result.error) throw new Error(result.error.message);
     return { undone: true, change_id: data.id, note: "The price checked mark was taken off (nothing deleted). Product prices did not change." };
+  }
+  if (data.action === "template_draft_apply") {
+    const result = await client.rpc("mcp_undo_template_draft", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    const archived = Boolean((result.data as { archived?: boolean } | null)?.archived);
+    return { undone: true, change_id: data.id, note: archived ? "The product Claude created is archived (not deleted). Quotations that already use it are not changed." : "The product's old pricing, details, sub categories and row pictures are back, and its changes draft is pending again. Quotation lines already saved are not changed." };
   }
   if (data.action === "template_links") {
     const result = await client.rpc("mcp_undo_template_links", { p_change_id: data.id });

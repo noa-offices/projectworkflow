@@ -23,17 +23,17 @@ function reviewGroupColumnsForTest(group: TestModularGroup) {
 }
 
 test("accessory editor retains and edits the optional dimension field", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   ["dimension?: string", "dimension: row.dimension?.trim() ?? \"\"", "<th className=\"px-2 py-2\">Dimension</th>", "value={item.dimension ?? \"\"}", "updateItem(groupIndex, itemIndex, { dimension: e.target.value })"].forEach((expected) => assert.ok(source.includes(expected)));
 });
 
 test("pricing editors keep important requirements separate and normalize one line per value", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   ["function ImportantRequirementsTextarea", "One requirement per line", "reviewImportantRequirements(next)", "value={row.importantRequirements}", "value={normalizedRow.importantRequirements}", "value={item.importantRequirements}", "{ importantRequirements }"] .forEach((expected) => assert.ok(source.includes(expected)));
 });
 
 test("accessory editor replacement state retains category definitions and price maps", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   [
     "row.price_categories?.length ? { price_categories: row.price_categories.map((category) => ({ ...category })) }",
     "row.prices ? { prices: Object.fromEntries(Object.entries(row.prices)",
@@ -45,7 +45,7 @@ test("accessory editor replacement state retains category definitions and price 
 });
 
 test("accessory editor validates the final live groups for dangling option_item references before submit", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   [
     "const finalAccessoryGroups = useMemo(",
     "const referenceIssues = useMemo(() => accessoryPricingReferenceIssues(finalAccessoryGroups), [finalAccessoryGroups]);",
@@ -56,34 +56,34 @@ test("accessory editor validates the final live groups for dangling option_item 
 });
 
 test("conditional configuration editor includes workstation applicability choices", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes("applicabilityTargetChoices(baseModelGroups, categoryPricingGroups, modularPricingGroups, workstationPricingGroups)"));
   assert.ok(source.includes("workstationPricingGroups={workstationPricingGroups}"));
 });
 
 test("direct Modular groups retain scalar rows, roles, composition, and no fallback categories", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   ["function normalizeDirectModularRow", "price: parseNullablePricingNumber(row.price)", "modular_role:", "const direct = isDirectModularPricingGroup(sourceGroup)", "price_categories: direct ? [] : priceCategories", 'modular_pricing_mode: "direct"', "modular_composition: sourceGroup.modular_composition"].forEach((expected) => assert.ok(source.includes(expected), `Expected Direct Modular preservation: ${expected}`));
 });
 
 test("Direct Modular editor exposes scalar price and editable role without Matrix cells", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   ["const directGroup = isDirectModularPricingGroup(group)", "Direct Price", "aria-label=\"Modular Role\"", "<option value=\"starter\">Starter</option>", "<option value=\"intermediate\">Intermediate</option>", "<option value=\"terminal\">Terminal</option>", "modular_role: e.target.value || undefined"].forEach((expected) => assert.ok(source.includes(expected), `Expected Direct Modular editor control: ${expected}`));
 });
 
 test("Direct Modular rows collapse verbose metadata and use a synchronized real-table scrollbar", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   ["function SyncedHorizontalScrollContainer", "primaryRef", "stickyRef", "onScroll={syncPrimary}", "onScroll={syncSticky}", "ResizeObserver(measure)", "window.addEventListener(\"scroll\", measure, true)", "group.getBoundingClientRect()", "viewportVisible", "fixed bottom-20", "hasOverflow", "expandedRowByGroup", "Edit / Details", "Hide details", "<ImportantRequirementsTextarea value={normalizedRow.importantRequirements}", "<SyncedHorizontalScrollContainer>"].forEach((expected) => assert.ok(source.includes(expected), `Expected compact detail/scroll behavior: ${expected}`));
 });
 
 test("all pricing-table editors reuse the floating scrollbar wrapper without changing their table data paths", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok((source.match(/<SyncedHorizontalScrollContainer>/g) ?? []).length >= 4);
   ["name=\"variant_pricing\" value={serialized}", "name=\"category_pricing\" value={serialized}", "name=\"modular_item_pricing\" value={serialized}", "name=\"accessory_pricing\" value={serialized}"].forEach((expected) => assert.ok(source.includes(expected), `Expected preserved editor serialization: ${expected}`));
 });
 
 test("Matrix Modular rows expose the same compact Role selector as Direct Modular while keeping category price cells, and group composition is no longer gated to Direct Modular only", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   [
     // Role column/selector is now rendered for every modular group (direct or matrix), not only inside the directGroup branch.
     '<th className="px-2 py-2">Role</th>',
@@ -101,7 +101,7 @@ test("Matrix Modular rows expose the same compact Role selector as Direct Modula
 });
 
 test("Matrix and Accessory rows keep commercial pricing visible while collapsing verbose metadata", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   ["expandedCategoryRowByGroup", "Edit / Details", "groupPriceCategories.map((category)", "unavailable_categories", "<details><summary", "item.prices?.[category.id]", "<ImportantRequirementsTextarea value={item.importantRequirements}"].forEach((expected) => assert.ok(source.includes(expected), `Expected compact Matrix/Accessory behavior: ${expected}`));
 });
 
@@ -112,7 +112,7 @@ test("Matrix and Accessory rows keep commercial pricing visible while collapsing
 // ---------------------------------------------------------------------------
 
 test("8/9/10: Matrix Modular rows use the same compact row presentation as Direct Modular, with Specification and Important Requirements hidden until Edit / Details", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes('<th className="px-2 py-2">Details</th>'), "Expected one shared \"Details\" column header for both Direct and Matrix Modular");
   assert.ok(!source.includes('"Specification note"'), "Expected the old always-visible \"Specification note\" column label to be removed");
   assert.ok(source.includes('<td className="px-2 py-2 align-top"><button type="button" aria-expanded={expanded} onClick={() => setExpandedRowByGroup((current) => ({ ...current, [groupId]: expanded ? null : normalizedRow.id ?? null }))} className="rounded border border-zinc-300 px-2 py-1 text-xs font-semibold text-emerald-900">{expanded ? "Hide details" : "Edit / Details"}</button></td>'), "Expected the collapsed-row cell to always render the Edit / Details toggle, not inline Specification/Requirements fields");
@@ -122,29 +122,29 @@ test("8/9/10: Matrix Modular rows use the same compact row presentation as Direc
 });
 
 test("11: all Matrix price columns remain visible and directly editable in the collapsed row", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes('{directGroup ? <th className="px-2 py-2">Direct Price</th> : priceCategories.map((category) => <th key={category} className="px-2 py-2">{category}</th>)}'), "Expected every Matrix price category to render its own header column, unaffected by the Details change");
   assert.ok(source.includes('priceCategories.map((category) => <td key={category} className="px-2 py-2 align-top"><input type="number" value={normalizedRow.prices?.[category] ?? ""}'), "Expected every Matrix price category cell to remain a directly editable input in the collapsed row");
 });
 
 test("12: Modular Role remains visible and editable in the collapsed row for both pricing modes", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes('<td className="px-2 py-2 align-top"><select aria-label="Modular Role" value={normalizedRow.modular_role ?? ""}'), "Expected the Role selector to remain unconditional (outside the Details toggle) in the collapsed row");
 });
 
 test("13: the row reference image remains visible in the collapsed row for both pricing modes", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes('<td className="px-2 py-2 align-top">{group.id && row.id ? <PricingRowReferenceImage templateId={templateId} templateIsPersisted={templateIsPersisted} pricingType="modular" groupId={group.id} rowId={row.id} />'), "Expected the Image column to remain unconditional (outside the directGroup ternary)");
 });
 
 test("14: the floating synchronized horizontal scrollbar still wraps the shared Modular table (Direct and Matrix alike)", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes('<div className="mt-4 rounded-md border border-zinc-200 bg-white"><SyncedHorizontalScrollContainer>'), "Expected the Modular table to still be wrapped in the shared floating scrollbar container");
   assert.ok(source.includes('</SyncedHorizontalScrollContainer></div>'));
 });
 
 test("root cause fix: the saved modular_item_pricing payload includes price_categories for Matrix Modular groups, not only Direct Modular", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(
     source.includes('...(isDirectModularPricingGroup(group) ? { modular_pricing_mode: "direct", price_categories: [] } : { price_categories: priceCategories }),'),
     "Expected Matrix Modular groups to submit price_categories: priceCategories, not omit the field entirely",
@@ -156,7 +156,7 @@ test("root cause fix: the saved modular_item_pricing payload includes price_cate
 });
 
 test("15: Direct Modular price/role/currency/active/remove wiring and the directGroup branch itself are untouched", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   [
     "const directGroup = isDirectModularPricingGroup(group)",
     '{directGroup ? <td className="px-2 py-2 align-top"><input aria-label="Direct Price" type="number" value={normalizedRow.price ?? ""}',
@@ -197,7 +197,7 @@ test("5: zero incoming columns produce zero review columns", () => {
 });
 
 test("6: manual \"+ Add price category column\" still works and no longer injects Cat A-D as a side effect", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes("+ Add price category column"), "Expected the manual add-column button to remain");
   assert.ok(source.includes("function addPriceCategoryColumn() {"), "Expected the Matrix Modular add-column handler to remain");
   const occurrences = source.split("...normalizedPriceMap(row.prices, false),").length - 1;
@@ -215,7 +215,7 @@ test("7: Matrix Modular row prices stay attached to the correct incoming columns
 });
 
 test("8: Category/Matrix (non-modular) import already behaves the same way — every call site passes includeDefaultPriceCategories: false", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes("groupedStandardCategoryPricingRows(rows).map((group, index) => normalizeCategoryGroup(group, index, false))"), "Expected CategoryPricingTable's mount-time initialGroups to already pass false");
   assert.ok(source.includes("setGroups((replacementGroups ?? []).map((group, index) => normalizeCategoryGroup(group, index, false)));"), "Expected CategoryPricingTable's replacement effect to already pass false");
   assert.ok(source.includes("price_categories: [...groupPriceCategories, normalizedCategory],"), "Expected CategoryPricingTable's own add-column handler to remain");
@@ -224,7 +224,7 @@ test("8: Category/Matrix (non-modular) import already behaves the same way — e
 });
 
 test("root cause fix: ModularItemPricingTable's mount-time review state never auto-injects Cat A-D defaults", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(source.includes("const initialGroups = useMemo(() => normalizeModularGroups(rows, false), [rows]);"), "Expected mount-time initialGroups to pass includeDefaultPriceCategories: false");
   assert.ok(!source.includes("const initialGroups = useMemo(() => normalizeModularGroups(rows), [rows]);"), "Expected the old defaults-including mount-time call to be gone");
   assert.ok(source.includes('const [priceCategories, setPriceCategories] = useState<string[]>(() => modularPriceCategories(initialGroups, false));'), "Expected the initial shared priceCategories state to pass includeDefaultPriceCategories: false");
@@ -232,7 +232,7 @@ test("root cause fix: ModularItemPricingTable's mount-time review state never au
 });
 
 test("9: Direct Modular regression — normalizeDirectModularRow, price_categories: [] for direct groups, and role/composition wiring are untouched by the default-category fix", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   [
     "function normalizeDirectModularRow",
     "const direct = isDirectModularPricingGroup(sourceGroup)",

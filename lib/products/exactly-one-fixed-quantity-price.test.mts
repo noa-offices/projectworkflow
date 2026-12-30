@@ -34,7 +34,7 @@ test("6: one unit, or two different items, stay invalid; fixed quantity 1 keeps 
 });
 
 test("6: the rule editor no longer calls a fixed quantity above 1 an error; a connected option item still must use 1", () => {
-  assert.doesNotMatch(readFileSync("components/products/variant-pricing-tables.tsx", "utf8"), /Exactly One requires a fixed quantity of 1\./);
+  assert.doesNotMatch((readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8")), /Exactly One requires a fixed quantity of 1\./);
   const routing = readFileSync("lib/products/smart-product-review-routing.ts", "utf8");
   assert.match(routing, /target\?\.kind === "option_item" && route\.accessory\?\.selection === "required_exactly_one" && rule\.scaleWithTargetQuantity !== true && rule\.fixedQuantity !== undefined && rule\.fixedQuantity !== 1\) errors\.push/);
 });
