@@ -31,7 +31,7 @@ export type GalleryPriceContext = {
 };
 export type RecipePrice =
   | { status: "priced"; sourceTotals: Array<{ currency: string; amount: number }> }
-  | { status: "needs_configure"; reason: string };
+  | { status: "needs_configure"; reason: string; /** What the check found, when it can say (replay problems, rule messages). */ problems?: string[] };
 
 type PricingRow = {
   id?: string; pricing_type?: string; variant_name?: string; display_name?: string; dimension?: string;
@@ -49,7 +49,7 @@ type AccessoryGroup = Accessory & OptionItemPassGroup & {
 };
 type WorkstationRow = Record<string, unknown> & PricingRow & { default_price?: number; additional_price?: number };
 
-const needs = (reason: string): RecipePrice => ({ status: "needs_configure", reason });
+const needs = (reason: string, problems?: string[]): RecipePrice => problems?.length ? { status: "needs_configure", reason, problems } : { status: "needs_configure", reason };
 const amount = (value: unknown, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const rows = <T,>(value: unknown): T[] => Array.isArray(value) ? value : [];
 const active = <T extends { is_active?: boolean }>(row: T) => row.is_active !== false;
@@ -131,8 +131,9 @@ export function priceRecipe(template: GalleryPriceTemplate, rawRecipe: unknown, 
     const selected = replay.state;
     // The engine's exchange-rate issue means it could not combine currencies. The quotation action
     // retains these source buckets separately; later conversion is outside this module.
-    if (!selected || replay.validation.problems.some((problem) =>
-      problem.kind !== "rule_changed" || !problem.label.startsWith("An exchange rate is required for: "))) return needs("unresolved_choices");
+    const replayProblems = replay.validation.problems.filter((problem) =>
+      problem.kind !== "rule_changed" || !problem.label.startsWith("An exchange rate is required for: "));
+    if (!selected || replayProblems.length) return needs("unresolved_choices", replayProblems.map((problem) => `${problem.kind}: ${problem.label}`));
 
     const baseGroups = activeBaseModelPricingGroups<Record<string, unknown> & PricingRow>(template.variant_pricing ?? []);
     const baseRows = baseGroups.flatMap((group) => group.items);
@@ -244,7 +245,11 @@ export function priceRecipe(template: GalleryPriceTemplate, rawRecipe: unknown, 
       ...allQty,
       ...effectiveRequiredQuantities(evaluate(allQty, extra).groups.filter((group) => dependentGroups.has(group.groupId)), overrides, requiredComponentTriggerKey(extra.targets, extra.quantities)),
     }, extra) : first;
-    if (!final.valid || Object.keys(accessoryQty).some((id) => accessoryQty[id] > 0 && !Object.hasOwn(final.activeQuantities, id) && primary[id] !== 0)) return needs("unresolved_choices");
+    const droppedAccessories = Object.keys(accessoryQty).filter((id) => accessoryQty[id] > 0 && !Object.hasOwn(final.activeQuantities, id) && primary[id] !== 0);
+    if (!final.valid || droppedAccessories.length) return needs("unresolved_choices", [
+      ...final.blockingRequirements.map((issue) => `${groups.find((group) => group.id === issue.groupId)?.group_name ?? issue.groupId}: ${issue.message}`),
+      ...droppedAccessories.map((id) => `accessory ${id} is not applicable to the chosen rows`),
+    ]);
 
     const totals = new Map<string, number>();
     const add = (rawCurrency: unknown, value: number) => {
