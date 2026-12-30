@@ -139,6 +139,12 @@ import { heroLinkMap, pickCategoryHero, type HeroTemplate } from "@/lib/products
 import { templateHasMain, templateHasSub, templateMainIds, templateSubIds } from "@/lib/products/template-sub-categories";
 import { linkedAccessorySummary as linkedAccessorySummaryText, linkedAccessoryName } from "./linked-accessory-view";
 import { AccessoryBlockedList, accessoryBlockedEntries, AccessoryGroupCounts, AccessoryGroupsToolbar, revealAccessoryGroup } from "./accessory-group-status";
+import { persistedPriceComponents } from "@/lib/products/price-components";
+
+/** A row's saved supplier parts, carried into the line snapshot for office documents (Purchase Order, RFQ) only. */
+function rowPriceComponents(row: unknown) {
+  return row && typeof row === "object" ? (row as { price_components?: unknown }).price_components : undefined;
+}
 
 export type ProductLibraryBrand = {
   default_currency?: string | null;
@@ -2610,6 +2616,7 @@ export function ProductLibrarySelector({
                     price: line.unitPrice,
                     currency: normalizeCurrency(line.accessory.currency ?? rowCurrency),
                     supplier_price_list_code: line.accessory.supplier_price_list_code ?? null,
+                    ...persistedPriceComponents(rowPriceComponents(line.accessory)),
                     specification: line.accessory.specification ?? "",
                     ...(line.accessory.importantRequirements?.length ? { importantRequirements: line.accessory.importantRequirements } : {}),
                   }));
@@ -2625,6 +2632,7 @@ export function ProductLibrarySelector({
                       line.childCategoryRow?.supplier_price_list_code ??
                       line.childVariantRow?.supplier_price_list_code ??
                       null,
+                    ...persistedPriceComponents(rowPriceComponents(line.childCategoryRow ?? line.childVariantRow)),
                     specification: line.childCategoryRow?.specification ?? line.childVariantRow?.specification ?? null,
                     qty: line.qty,
                     unit_price: line.unitPrice,
@@ -2638,6 +2646,7 @@ export function ProductLibrarySelector({
                       price: numberValue(accessoryLine.accessory.price),
                       currency: normalizeCurrency(accessoryLine.accessory.currency ?? line.currency),
                       supplier_price_list_code: accessoryLine.accessory.supplier_price_list_code ?? null,
+                      ...persistedPriceComponents(rowPriceComponents(accessoryLine.accessory)),
                     })),
                   }));
                   const sourceCurrencyTotals = Object.fromEntries(
@@ -2798,6 +2807,7 @@ export function ProductLibrarySelector({
                     item_name: pricingDisplayName(line.row) || line.row.variant_name || "Modular item",
                     selected_category: selectedFabricCategory,
                     supplier_price_list_code: line.row.supplier_price_list_code ?? null,
+                    ...persistedPriceComponents(rowPriceComponents(line.row)),
                     specification: line.row.specification ?? "",
                     ...(line.row.importantRequirements?.length ? { importantRequirements: line.row.importantRequirements } : {}),
                     dimension: line.row.dimension ?? null,

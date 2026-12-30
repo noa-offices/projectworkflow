@@ -316,3 +316,15 @@ test("F18-F20: a targeted-style decisions map (only the launch target merges) ne
   assert.deepEqual(merged.draft.sources.map((item) => item.id), ["s1"], "Supplemental sources still merge exactly as top-level Add More JSON already does");
   assert.deepEqual(Object.keys(merged.addedRowsByTarget), ["base_model:rows"], "Only the targeted route reports newly added rows");
 });
+
+test("Add More JSON matches an existing row by id first, and by supplier code only when no id matches", () => {
+  // A single desk and the 2- and 3-desk runs share the starter code 111 353.
+  const current = draft("OXI", [row("single", "111 353", 391), row("run2", "111 353", 662), row("run3", "111 353", 933)]);
+  const incoming = draft("OXI", [row("run3", "111 353", 950), row("new-id", "111 353", 400)]);
+  const groups = smartAdditionalJsonGroups(current, createSmartSetupReviewRouting(current), incoming);
+  const duplicates = smartAdditionalDuplicateRows(current, incoming, groups[0].route, groups[0].compatibleTargets[0]);
+  assert.deepEqual(duplicates.map((entry) => [entry.key, entry.existing.id]), [["run3", "run3"], ["new-id", "single"]]);
+  const merged = applySmartAdditionalJson(current, createSmartSetupReviewRouting(current), incoming, { [groups[0].route.key]: decision("merge", groups[0].compatibleTargets[0].key, { run3: "incoming" }) });
+  const rows = merged.draft.pricing.baseModelRows;
+  assert.deepEqual(rows.map((item) => [item.id, item.price]), [["single", 391], ["run2", 662], ["run3", 950]], "Use Incoming replaces the row with the same id, never the first row with the same code");
+});

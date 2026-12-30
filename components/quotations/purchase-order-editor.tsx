@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import type { ReactNode } from "react";
+import { supplierCodeSummaryText, type SupplierCodeEntry } from "@/lib/quotations/supplier-code-summary";
 import { useState, useTransition } from "react";
 import { buildEffectiveDocumentGroups, type EffectiveDocumentGroup } from "@/lib/quotations/document-grouping";
 import { normalizePurchaseOrderCurrency, purchaseOrderCurrencies } from "@/lib/quotations/purchase-order-currency";
@@ -71,6 +72,8 @@ type PurchaseOrderItem = {
   is_rate_only: boolean;
   supplier_name_snapshot: string | null;
   supplier_price_list_code_snapshot: string | null;
+  /** Structured supplier codes (office documents only); a row with parts lists every part, multiplied by the quantity here. */
+  supplier_code_entries?: SupplierCodeEntry[] | null;
   qty: number;
   currency: string;
   imageUrl: string | null;
@@ -355,6 +358,11 @@ function SetupPanel({
   );
 }
 
+/** The line's supplier codes for the document quantity: every part of a row priced from parts, times the quantity. */
+function lineSupplierCode(item: { supplier_code_entries?: SupplierCodeEntry[] | null; supplier_price_list_code_snapshot: string | null }, quantity: number) {
+  return supplierCodeSummaryText(item.supplier_code_entries, quantity) ?? item.supplier_price_list_code_snapshot ?? "";
+}
+
 export function PurchaseOrderEditor({
   data,
   defaultLogoUrl,
@@ -400,7 +408,7 @@ export function PurchaseOrderEditor({
         description: override.description || documentItemTitle(item),
         size: override.size || item.size_snapshot || "",
         finish: override.finish || selectedFinishSummaries(item).join("\n"),
-        priceListCode: override.priceListCode || item.supplier_price_list_code_snapshot || "",
+        priceListCode: override.priceListCode || lineSupplierCode(item, quantity),
         productDetails: override.productDetails || compactSpecification(item.specification_snapshot) || "",
         quantity,
         unitPrice,
@@ -816,7 +824,7 @@ export function PurchaseOrderEditor({
                             description: storedOverride?.description || documentItemTitle(item),
                             size: storedOverride?.size || item.size_snapshot || "",
                             finish: storedOverride?.finish || selectedFinishSummaries(item).join("\n"),
-                            priceListCode: storedOverride?.priceListCode || item.supplier_price_list_code_snapshot || "",
+                            priceListCode: storedOverride?.priceListCode || lineSupplierCode(item, storedOverride?.quantity ?? item.qty),
                             productDetails: storedOverride?.productDetails || compactSpecification(item.specification_snapshot) || "",
                             quantity: storedOverride?.quantity ?? item.qty,
                             unitPrice: storedOverride?.unitPrice ?? null,

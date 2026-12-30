@@ -9,7 +9,7 @@ import {
 import { buildEffectiveDocumentGroups } from "@/lib/quotations/document-grouping";
 import { normalizePurchaseOrderCurrency } from "@/lib/quotations/purchase-order-currency";
 import { loadPurchaseOrderSettings } from "@/lib/quotations/purchase-order-settings-store";
-import { loadQuotationDerivedDocumentData, supplierPriceListCodeFromSourceData } from "@/lib/quotations/derived-document-data";
+import { collectSupplierCodeSummary, loadQuotationDerivedDocumentData, supplierPriceListCodeFromSourceData } from "@/lib/quotations/derived-document-data";
 
 export const dynamic = "force-dynamic";
 
@@ -225,7 +225,8 @@ export default async function PurchaseOrderPage({ params, searchParams }: Purcha
           include_in_total: item.include_in_total,
           is_rate_only: item.is_rate_only,
           supplier_name_snapshot: item.supplier_name_snapshot,
-          supplier_price_list_code_snapshot: supplierPriceListCodeFromSourceData(item),
+          supplier_price_list_code_snapshot: supplierPriceListCodeFromSourceData(item, item.qty),
+          supplier_code_entries: collectSupplierCodeSummary(item),
           qty: item.qty,
           currency: item.currency,
           imageUrl: data.imageUrlByItemId.get(item.id) ?? null,

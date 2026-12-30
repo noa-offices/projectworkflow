@@ -20,9 +20,19 @@ export type SmartAdditionalGroup = { route: SmartReviewRoute; compatibleTargets:
 
 type ReviewRow = ProductTemplateDraftPricedRow | ProductTemplateDraftMatrixRow;
 
+/**
+ * The existing row an incoming row duplicates. The row id decides first: rows of a product often share a starter code
+ * (a single desk and the runs built from it), so a code match must never win over the row whose id matches. Only when no
+ * existing row has the incoming id is the first supplier / reference code used.
+ */
 function duplicateRow<T extends ReviewRow>(existing: T[], incoming: T) {
-  const evidence = new Set([incoming.id, incoming.supplierCodes.find(Boolean), incoming.referenceCodes.find(Boolean)].filter((value): value is string => Boolean(value)));
-  return existing.find((row) => [row.id, row.supplierCodes.find(Boolean), row.referenceCodes.find(Boolean)].some((value) => value && evidence.has(value)));
+  if (incoming.id) {
+    const byId = existing.find((row) => row.id === incoming.id);
+    if (byId) return byId;
+  }
+  const evidence = new Set([incoming.supplierCodes.find(Boolean), incoming.referenceCodes.find(Boolean)].filter((value): value is string => Boolean(value)));
+  if (!evidence.size) return undefined;
+  return existing.find((row) => [row.supplierCodes.find(Boolean), row.referenceCodes.find(Boolean)].some((value) => value && evidence.has(value)));
 }
 
 function routeRows(draft: ProductTemplateDraft, route: SmartReviewRoute): ReviewRow[] {
