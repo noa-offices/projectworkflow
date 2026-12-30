@@ -324,7 +324,7 @@ test("14: Product Library composition blocking (modularCompositionIssue) is wire
     "const modularCompositionIssue = validateModularCompositionGroups(",
     // Blocking Add to Local Workspace / Add uses usesModularPricing (both pricing modes), not usesDirectModularPricing only.
     "const missingRequiredModularSelection = usesModularPricing && (selectedModularItems.length > 0 ? Boolean(modularCompositionIssue) : !baseModeChosen);",
-    "disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || needsUpdatedPriceDecision || hasUnavailableSelectedPrice}",
+    "disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || missingRequiredLinkedAccessory || needsUpdatedPriceDecision || hasUnavailableSelectedPrice}",
     // Matrix Modular keeps its Fabric/Category selector, gated only by !usesDirectModularPricing (unaffected by role/composition support).
     "{!usesDirectModularPricing ? <div className=\"grid gap-3 md:grid-cols-2\">",
     "<span className=\"text-[10px] font-bold uppercase text-zinc-500\">Fabric / Category</span>",

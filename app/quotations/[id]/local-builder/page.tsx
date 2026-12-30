@@ -230,7 +230,7 @@ export default async function LocalQuotationBuilderPage({ params, searchParams }
       .order("id", { ascending: true }).range(from, to).returns<ProductLibraryComponent[]>()),
     readProductPages((from, to) => supabase
       .from("product_template_linked_families")
-      .select("id,parent_template_id,linked_template_id,label,is_required,allow_multiple,add_to_parent_price,append_to_specification,default_qty,sort_order,is_active")
+      .select("id,parent_template_id,linked_template_id,label,is_required,allow_multiple,add_to_parent_price,append_to_specification,default_qty,sort_order,is_active,default_accessories")
       .eq("is_active", true)
       .order("parent_template_id", { ascending: true })
       .order("sort_order", { ascending: true })

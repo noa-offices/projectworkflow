@@ -14,10 +14,13 @@ export function SaveToMyCollectionButton({
   defaultName,
   state,
   templateId,
+  blockedReason,
 }: {
   defaultName: string;
   state: SavedSetupPlainState;
   templateId: string;
+  /** When set, the setup is not complete (for example a linked screen with no stirrup kit): the button is off. */
+  blockedReason?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(defaultName);
@@ -28,6 +31,7 @@ export function SaveToMyCollectionButton({
   const [duplicate, setDuplicate] = useState<DuplicateInfo | null>(null);
 
   function submit(anyway = false) {
+    if (blockedReason) return;
     startTransition(async () => {
       if (!anyway) {
         const check = await checkSetupDuplicate({ templateId, state });
@@ -49,7 +53,7 @@ export function SaveToMyCollectionButton({
 
   return (
     <div className="mt-2">
-      {open ? (
+      {open && !blockedReason ? (
         <div className="space-y-2 border border-zinc-200 bg-zinc-50 p-2">
           <input
             value={name}
@@ -99,13 +103,15 @@ export function SaveToMyCollectionButton({
       ) : (
         <button
           type="button"
+          disabled={Boolean(blockedReason)}
+          title={blockedReason ?? undefined}
           onClick={() => {
             setMessage(null);
             // Start from the current main code (e.g. EV211); the user can extend, edit or clear it.
             setName(defaultName);
             setOpen(true);
           }}
-          className="h-10 w-full border border-emerald-900 bg-white px-3 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-50"
+          className="h-10 w-full border border-emerald-900 bg-white px-3 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:border-zinc-300 disabled:bg-zinc-100 disabled:text-zinc-400"
         >
           Save to My Collection
         </button>

@@ -24,7 +24,14 @@ test(`${fixtures.length} builder selections match main across ${fixtures.length 
       const actualQuote = toQuotePrice({ ...quote, buckets: actual.buckets });
       assert.deepEqual(actual.buckets, expected.buckets, name + " buckets");
       assert.deepEqual(actual.lines, expected.lines, name + " lines");
-      assert.deepEqual(actual.linked, expected.linked, name + " linked lines");
+      // New in this version (link defaults / required check): the reference copy of main has no such fields, and no fixture
+      // has a required linked accessory group, so both stay empty and everything else matches main.
+      const actualLinked = actual.linked.map(({ autoAccessoryQuantities, missingRequiredAccessories, ...line }) => {
+        assert.deepEqual(autoAccessoryQuantities, {}, name + " no auto linked accessories");
+        assert.deepEqual(missingRequiredAccessories, [], name + " no missing linked accessories");
+        return line;
+      });
+      assert.deepEqual(actualLinked, expected.linked, name + " linked lines");
       assert.deepEqual(actual.derivedDesking, expected.derivedDesking, name + " workstation lines");
       assert.equal(actual.selectedCategoryPrice, expected.selectedCategoryPrice, name + " matrix cell");
       assert.equal(actual.matchingLinkedProductTotal, expected.matchingLinkedProductTotal, name + " matching linked total");
