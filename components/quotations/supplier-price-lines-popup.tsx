@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { applySupplierReviewedPrice, confirmSupplierBindings, removeSupplierBinding, saveSupplierDecision, setSupplierTemplateFamilies } from "@/app/products/price-updates/supplier-sources/actions";
-import { filterAndOrderPriceLines, groupSharedLines, isPriceLineGroup, priceLineStateLabels, summarizePriceLines, type PriceLine, type PriceLineFilter, type PriceLineGroup, type PriceLineState } from "@/lib/products/supplier-price-lines";
+import { filterAndOrderPriceLines, groupSharedLines, isPriceLineGroup, priceLineLimit, priceLinePageSize, priceLineStateLabels, summarizePriceLines, type PriceLine, type PriceLineFilter, type PriceLineGroup, type PriceLineState } from "@/lib/products/supplier-price-lines";
 import { ConfirmAllSuggested, SupplierLinkButton, NotInProductGroup } from "./supplier-price-link-panel";
 import { SupplierFamilyBar } from "@/components/products/supplier-family-bar";
 import { useCoverageAccess } from "./supplier-coverage-popup";
@@ -174,6 +174,7 @@ function CheckBar({ source, templateId, templateName, onDone, onStatus }: { sour
 
 function SourceLines({ source, brandId, templateId, templateName, onDone, onStatus, canSave = true }: { source: Source; brandId: string; templateId: string; templateName: string; onDone: (message: string) => void; onStatus?: StatusListener; /** False hides the save/remove buttons of shared groups. The server checks the role again. */ canSave?: boolean }) {
   const [filter, setFilter] = useState<PriceLineFilter>("all");
+  const [visible, setVisible] = useState(priceLinePageSize);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -229,7 +230,7 @@ function SourceLines({ source, brandId, templateId, templateName, onDone, onStat
             {tiles.map((tile) => <div key={tile.label} className={`rounded-lg border px-3 py-2 ${tile.tone}`}><p className="text-xl font-bold leading-6">{tile.value}</p><p className="text-xs font-medium">{tile.label}</p>{tile.note ? <p className="text-[11px] text-zinc-500">{tile.note}</p> : null}</div>)}
           </div>
           <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Show lines">
-            {filters.map((item) => <button key={item.key} type="button" aria-pressed={filter === item.key} onClick={() => setFilter(item.key)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${filter === item.key ? "border-emerald-800 bg-emerald-800 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500"}`}>{item.label} ({counts[item.key]})</button>)}
+            {filters.map((item) => <button key={item.key} type="button" aria-pressed={filter === item.key} onClick={() => { setFilter(item.key); setVisible(priceLinePageSize); }} className={`rounded-full border px-3 py-1 text-xs font-semibold ${filter === item.key ? "border-emerald-800 bg-emerald-800 text-white" : "border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500"}`}>{item.label} ({counts[item.key]})</button>)}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2"><ConfirmAllSuggested lines={source.lines} brandId={brandId} onDone={onDone} /></div>
           <div className="mt-3 max-h-[52vh] overflow-auto rounded-lg border border-zinc-200">
@@ -238,7 +239,7 @@ function SourceLines({ source, brandId, templateId, templateName, onDone, onStat
                 <tr><th className="px-3 py-2">Model code</th><th className="px-3 py-2">Price name</th><th className="px-3 py-2 text-right">Your price</th><th className="px-3 py-2 text-right">Supplier price</th><th className="px-3 py-2 text-right">Difference</th><th className="px-3 py-2">Status</th>{hasActions ? <th className="px-3 py-2">Action</th> : null}</tr>
               </thead>
               <tbody>
-                {shown.length === 0 ? <tr><td colSpan={hasActions ? 7 : 6} className="px-3 py-4 text-sm text-zinc-600">No lines in this view.</td></tr> : shown.map((item) => isPriceLineGroup(item) ? (
+                {shown.length === 0 ? <tr><td colSpan={hasActions ? 7 : 6} className="px-3 py-4 text-sm text-zinc-600">No lines in this view.</td></tr> : shown.slice(0, visible).map((item) => isPriceLineGroup(item) ? (
                   <tr key={item.key} className="border-t border-zinc-100 align-top"><td colSpan={hasActions ? 7 : 6} className="px-3 py-2"><SharedGroupCard group={item} canSave={canSave} onShare={(line) => { setError(""); setPending({ kind: "share", line }); }} onRemove={(line) => { setError(""); setPending({ kind: "remove", line }); }} /></td></tr>
                 ) : ((line) => (
                   <tr key={line.key} className="border-t border-zinc-100 align-top">
@@ -264,11 +265,12 @@ function SourceLines({ source, brandId, templateId, templateName, onDone, onStat
               </tbody>
             </table>
           </div>
+          {shown.length > visible ? <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-600"><span>Showing {visible} of {shown.length} rows.</span><button type="button" onClick={() => setVisible((count) => count + priceLinePageSize)} className="rounded-md border border-zinc-300 bg-white px-2 py-1 font-semibold text-zinc-800 hover:border-zinc-500">Show {Math.min(priceLinePageSize, shown.length - visible)} more</button><button type="button" onClick={() => setVisible(shown.length)} className="font-semibold text-emerald-800 underline">Show all</button></div> : null}
         </>
       )}
       <NotInProductGroup lines={source.lines} brandId={brandId} onDone={onDone} />
       {pending ? <ConfirmStep pending={pending} busy={busy} error={error} onCancel={() => { setPending(null); setError(""); }} onConfirm={() => void confirm()} /> : null}
-      {source.truncated ? <p className="mt-2 text-xs text-amber-800">Only the first 500 lines are shown.</p> : null}
+      {source.truncated ? <p className="mt-2 text-xs text-amber-800">Only the first {priceLineLimit} lines are shown, so this product cannot be marked as checked.</p> : null}
     </section>
   );
 }
