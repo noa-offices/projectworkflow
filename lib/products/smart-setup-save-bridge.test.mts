@@ -8,8 +8,8 @@ import { createSmartSaveTracker } from "./smart-setup-section-apply.js";
 const form = readFileSync("components/products/product-template-form.tsx", "utf8");
 const smart = readFileSync("components/products/smart-product-json-import.tsx", "utf8");
 const hook = readFileSync("components/products/use-replacement-commit.ts", "utf8");
-const variantTables = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
-const desking = readFileSync("components/products/desking-size-pricing-table.tsx", "utf8");
+const variantTables = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
+const desking = (readFileSync("components/products/desking-size-pricing-table.tsx", "utf8") + readFileSync("lib/products/workstation-editor-normalize.ts", "utf8"));
 
 const empty = { desking_size_pricing: "[]", variant_pricing: "[]", category_pricing: "[]", modular_item_pricing: "[]", accessory_pricing: "[]", currency: "AED" };
 const groups = (activeA: unknown, activeB: unknown) => JSON.stringify([

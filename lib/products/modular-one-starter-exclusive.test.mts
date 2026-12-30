@@ -234,7 +234,7 @@ test("flag normaliser: a non-boolean value is rejected with a clear path", () =>
 });
 
 test("flag editor pass-through: the Product Template editor keeps the flag on load and on save", () => {
-  const source = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const source = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.equal(source.split("modular_excludes_base_models").length - 1 >= 3, true, "type + normalise + save payload");
   assert.ok(/modular_excludes_base_models\?: boolean \| null/.test(source));
   assert.ok(source.includes("...(group.modular_excludes_base_models === true ? { modular_excludes_base_models: true } : {})"));

@@ -83,7 +83,7 @@ test("regression: the editor row serializer keeps role system_base (it was dropp
   assert.equal(normalizeBaseModelEditorRow({ id: "s", role: "system_base", price: 1 }, 0).role, "system_base");
   assert.equal("role" in normalizeBaseModelEditorRow({ id: "m", price: 1 }, 0), false);
   assert.equal("role" in normalizeBaseModelEditorRow({ id: "x", role: undefined, price: 1 }, 0), false);
-  const editor = readFileSync("components/products/variant-pricing-tables.tsx", "utf8");
+  const editor = (readFileSync("components/products/variant-pricing-tables.tsx", "utf8") + readFileSync("lib/products/pricing-editor-normalize.ts", "utf8"));
   assert.ok(editor.includes("return normalizeBaseModelEditorRow(row, index);"));
 });
 
