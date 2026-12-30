@@ -865,10 +865,13 @@ function ProductThumbnail({
   label,
   path,
   selected,
+  sizeClassName = "h-16 w-16",
 }: {
   label?: string;
   path: string | null;
   selected?: boolean;
+  /** Box size; the picture keeps the same signed-URL loading and "No image" fallback. */
+  sizeClassName?: string;
 }) {
   const [previewUrl, setPreviewUrl] = useState("");
 
@@ -897,7 +900,7 @@ function ProductThumbnail({
 
   return (
     <div
-      className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden border bg-white text-center text-[10px] ${
+      className={`flex ${sizeClassName} shrink-0 items-center justify-center overflow-hidden border bg-white text-center text-[10px] ${
         selected ? "border-emerald-900 ring-2 ring-emerald-900/20" : "border-dashed border-zinc-300"
       } text-zinc-400`}
       title={label}
@@ -4200,15 +4203,12 @@ export function ProductLibrarySelector({
                               ) : null;
                               if (!expanded && !added) {
                                 const fromPrice = lowestLinkedPrice(line.childAllVariantRows, line.childCategoryGroups, line.childTemplate.currency);
-                                const image = line.childTemplate.proposed_image_url_1 ?? line.childTemplate.default_image_url;
+                                // Template pictures are storage paths, not URLs: ProductThumbnail signs them (and shows "No image" when missing).
+                                const imagePath = line.childTemplate.proposed_image_url_1 ?? line.childTemplate.default_image_url ?? line.childTemplate.reference_image_url ?? null;
                                 return (
                                   <Fragment key={line.instanceKey}>
                                     <div className="flex items-center gap-3 border border-zinc-200 bg-white p-2">
-                                      {image ? (
-                                        <img src={image} alt="" className="h-12 w-12 shrink-0 rounded border border-zinc-200 object-contain" loading="lazy" decoding="async" />
-                                      ) : (
-                                        <span aria-hidden="true" className="h-12 w-12 shrink-0 rounded border border-dashed border-zinc-300 bg-zinc-50" />
-                                      )}
+                                      <ProductThumbnail path={imagePath} label={line.childTemplate.template_name} sizeClassName="h-12 w-12" />
                                       <div className="min-w-0 flex-1">
                                         <p className="text-[10px] font-bold uppercase text-zinc-500">{label}{line.link.is_required ? " (Required)" : ""}</p>
                                         <p className="break-words text-xs font-semibold text-zinc-900">{line.childTemplate.template_name}</p>
