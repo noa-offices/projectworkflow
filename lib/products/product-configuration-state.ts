@@ -34,11 +34,10 @@ import {
 import { guidedBaseModelSelection } from "../quotations/guided-base-model-selection";
 import { baseModelPricingSubgroupForRow } from "./base-model-pricing-subgroups";
 import type { BaseModelPricingRow, NormalizedBaseModelPricingGroup } from "./base-model-pricing-groups";
-import { evaluateProductAccessorySelection } from "../quotations/product-accessory-configuration";
+import { evaluateAccessoryRules } from "./accessory-rule-setup";
 import {
   effectiveRequiredQuantities,
   requiredCompanionItems,
-  requiredComponentTriggerKey,
   type RequiredComponentOverrides,
 } from "../quotations/required-component-overrides";
 import { groupedStandardCategoryPricingRows } from "./category-pricing-groups";
@@ -742,13 +741,27 @@ export function resolveProductConfigurationState(
     ...(nativeSystem.selected ? { [accessoryApplicabilityTargetKey({ kind: "base_model", group_id: nativeSystem.selected.group.id, row_id: nativeSystem.selected.row.id ?? "" })]: systemQuantity } : {}),
   };
 
-  const accessoryEvaluation = evaluateProductAccessorySelection({
-    accessoryGroups: template.accessoryPricing ?? [],
-    selectedModelTargets,
-    selectedModelTargetQuantities: targetQuantities,
-    selectedQuantities: accessoryQuantities,
-    allowRequiredCompanionOverrides: true,
+  // The configurator's own rule evaluation (lib/products/accessory-rule-setup): selected structural supports are
+  // targets too, and a selected accessory that other rules follow (option_item, for example a modesty panel and
+  // its stirrups) gets its second pass. Without it those followers read as "not applicable".
+  const structuralSupportTargets = parsedAccessoryGroups.flatMap((group) => (group.items ?? [])
+    .filter((item) => item.role === "structural_support" && typeof item.id === "string" && item.id && numberValue(accessoryQuantities[item.id]) > 0)
+    .map((item) => ({ kind: "option_item" as const, group_id: String(group.id ?? ""), row_id: String(item.id) })));
+  const ruleTargets = [...selectedModelTargets, ...structuralSupportTargets];
+  const ruleTargetQuantities = {
+    ...targetQuantities,
+    ...Object.fromEntries(structuralSupportTargets.map((target) => [accessoryApplicabilityTargetKey(target), numberValue(accessoryQuantities[target.row_id], 1)])),
+  };
+  const accessoryRules = evaluateAccessoryRules({
+    groups: (template.accessoryPricing ?? []) as unknown as Array<{ id: string; conditional_configuration?: { applicability: Array<{ target?: { kind: string } | null }> } | null }>,
+    baseModelGroupId: null,
+    baseModelRowId: null,
+    targets: ruleTargets,
+    targetQuantities: ruleTargetQuantities,
+    quantities: accessoryQuantities,
+    overrides: selections.requiredOverrides ?? {},
   });
+  const accessoryEvaluation = accessoryRules.configuration;
 
   for (const badId of accessoryEvaluation.unknownItemIds) {
     staleSelections.push({ key: "accessoryQuantities", id: badId, reason: "Accessory item no longer exists on this template." });
@@ -764,12 +777,18 @@ export function resolveProductConfigurationState(
 
   // ── 10. Required companions (AUTO-APPLIED, never asked) ─────────────────────────────────────
   const companionItems = requiredCompanionItems(accessoryEvaluation.groups);
-  const requiredTrigger = requiredComponentTriggerKey(selectedModelTargets, targetQuantities);
+  const requiredTrigger = accessoryRules.requiredComponentTrigger;
   const requiredOverrides = selections.requiredOverrides ?? {};
-  const effectiveCompanionQuantities = effectiveRequiredQuantities(accessoryEvaluation.groups, requiredOverrides, requiredTrigger);
+  // Companions that follow a selected accessory keep their own trigger, as in the configurator.
+  const followerGroups = accessoryRules.ordinaryOptionGroupIds;
+  const triggerFor = (itemId: string) => accessoryRules.ordinaryOptionDependentItemIds.has(itemId) ? accessoryRules.optionItemRequiredTrigger : requiredTrigger;
+  const effectiveCompanionQuantities = {
+    ...effectiveRequiredQuantities(accessoryEvaluation.groups.filter((group) => !followerGroups.has(group.groupId)), requiredOverrides, requiredTrigger),
+    ...effectiveRequiredQuantities(accessoryEvaluation.groups.filter((group) => followerGroups.has(group.groupId)), requiredOverrides, accessoryRules.optionItemRequiredTrigger),
+  };
   for (const companion of companionItems) {
     const effectiveQuantity = effectiveCompanionQuantities[companion.itemId] ?? companion.requiredQuantity;
-    const isOverridden = requiredOverrides[companion.itemId]?.trigger === requiredTrigger;
+    const isOverridden = requiredOverrides[companion.itemId]?.trigger === triggerFor(companion.itemId);
     autoApplied.push({
       stepKey: `accessory:${companion.groupId}`,
       optionId: companion.itemId,

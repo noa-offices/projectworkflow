@@ -205,6 +205,7 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
     return {
       priced: false,
       reason: price.reason,
+      ...(price.problems?.length ? { problems: price.problems.slice(0, 10) } : {}),
       what_to_do: modularBuild(template.category_pricing) && !Object.values(args.modular_quantities ?? {}).some((qty) => qty > 0)
         ? "This product is built from parts (for example a bench run of 1 starter plus intermediates). Read get_product_template and pass modular_quantities by row id (starter and intermediate rows), plus accessory_quantities for trays or covers."
         : "A choice is missing or no longer valid. Read get_product_template and pass the ids exactly: variant_row_id for a model row; or category_row_id plus price_column (the grade or size column) for a price matrix; or modular_quantities (row id to quantity) for a product built from starter and intermediate parts; or workstation_size_id. Required accessories follow the product's rules.",
