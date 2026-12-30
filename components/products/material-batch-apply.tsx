@@ -27,7 +27,7 @@ export function MaterialBatchApply({ draftId, count }: { draftId: string; count:
       if (added) await finishMaterialBatchAction(draftId, group);
       setSkipped(notAdded);
       setGroupId(added ? group : "");
-      setMessage(added ? `${added} material${added === 1 ? "" : "s"} added, marked Needs review.` : "Nothing was added. The reasons are below.");
+      setMessage(added ? `${added} material${added === 1 ? "" : "s"} added to the library.` : "Nothing was added. The reasons are below.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not add the materials.");
     } finally { setBusy(false); }

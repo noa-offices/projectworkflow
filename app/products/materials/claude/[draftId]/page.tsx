@@ -34,7 +34,7 @@ export default async function ClaudeMaterialDraftPage({ params }: { params: Prom
       {!draft || !payload ? <p role="alert" className="rounded-lg border border-red-200 bg-white p-4 text-sm text-red-700">These materials were not found.</p> : <>
         <section className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
           <h2 className="text-base font-semibold text-zinc-950">{brand?.name ?? "Brand"} · {group?.group_name ?? `${payload.new_group_name} (new group)`}</h2>
-          <p className="mt-1 text-xs text-zinc-500">{payload.materials.length} materials · added marked Needs review{missing ? ` · ${missing} without a swatch` : ""}{draft.status !== "pending" ? ` · ${draft.status}` : ""}</p>
+          <p className="mt-1 text-xs text-zinc-500">{payload.materials.length} materials{missing ? ` · ${missing} without a swatch` : ""}{draft.status !== "pending" ? ` · ${draft.status}` : ""}</p>
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
             {payload.materials.map((item) => <div key={item.key} className="rounded-md border border-zinc-100 p-2">
               {swatches.get(item.key)

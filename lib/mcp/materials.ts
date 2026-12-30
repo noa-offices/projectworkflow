@@ -6,10 +6,12 @@ import { unwrap } from "./format";
 
 /**
  * Claude and the Brand Material Library. A product may only use materials of its own brand.
- * New materials are saved as a draft the person adds in the app (marked Needs review); a material group is linked to a product
+ * New materials are saved as a draft the person checks and adds in the app (saved as confirmed); a material group is linked to a product
  * by Claude only after a preview in chat and the person's yes there (system owner and admin managers), logged and undoable.
  */
 export const MATERIAL_BATCH_MAX = 300;
+/** The person checked the swatches on the draft page before pressing Add to library, so these materials need no second review. */
+export const MATERIAL_DRAFT_REVIEW_STATUS = "confirmed";
 const KEY = /^[a-z0-9][a-z0-9-]{0,59}$/;
 
 type GroupRow = { id: string; brand_id: string; group_name: string; description: string | null; is_active: boolean };
@@ -91,7 +93,9 @@ export async function saveMaterialBatchDraft(client: SupabaseClient, args: { bra
   const { data, error } = await client.rpc("mcp_save_draft", {
     p_kind: "material_batch", p_title: title, p_payload: payload,
     p_check_report: { materials: materials.length, skipped: skipped.length, new_group: !group },
-    p_brand_id: brand.id, p_focus: null, p_draft_id: args.draft_id ?? null, p_target_record_id: group?.id ?? null,
+    p_brand_id: brand.id, p_focus: null, p_draft_id: args.draft_id ?? null,
+    // mcp_drafts.target_record_id points at product_templates, so a group id can't go there. The group is in payload.group_id.
+    p_target_record_id: null,
   });
   if (error || typeof data !== "string") throw new Error(error?.message && /^Draft not found/.test(error.message) ? error.message : "Could not save the materials draft.");
   return {
@@ -100,7 +104,7 @@ export async function saveMaterialBatchDraft(client: SupabaseClient, args: { bra
     materials: materials.length,
     ...(skipped.length ? { skipped } : {}),
     open_link: materialDraftLink(data),
-    next_step: "Upload a cropped swatch for each material with get_draft_image_upload_links (row_id = the material's key, one square image each), or attach_draft_image. Then give the person open_link: they check the swatches and press Add to library; the materials are added marked Needs review. Nothing is in the library before that.",
+    next_step: "Upload a cropped swatch for each material with get_draft_image_upload_links (row_id = the material's key, one square image each), or attach_draft_image. Then give the person open_link: they check the swatches and press Add to library; the materials are added as confirmed. Nothing is in the library before that.",
   };
 }
 

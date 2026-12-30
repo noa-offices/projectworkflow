@@ -654,7 +654,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "save_material_batch_draft",
-    description: "Saves new materials (swatches) for ONE group of ONE brand as a draft, from a supplier catalogue the person gave in chat: brand_id, and group_id of an existing group of that brand or new_group_name, and for each material a key (lowercase letters, digits, dashes, unique in the draft), name and optional code, grade (the price category, for example A or SG2), collection, colour and description. Materials already in the group (same code, or same name without a code) are skipped. Then upload one cropped square swatch per material with get_draft_image_upload_links or attach_draft_image (row_id = the key) and give the person open_link: they check the swatches and press Add to library, and the materials are added marked Needs review. Give draft_id to replace one of your pending material drafts.",
+    description: "Saves new materials (swatches) for ONE group of ONE brand as a draft, from a supplier catalogue the person gave in chat: brand_id, and group_id of an existing group of that brand or new_group_name, and for each material a key (lowercase letters, digits, dashes, unique in the draft), name and optional code, grade (the price category, for example A or SG2), collection, colour and description. Materials already in the group (same code, or same name without a code) are skipped. Then upload one cropped square swatch per material with get_draft_image_upload_links or attach_draft_image (row_id = the key) and give the person open_link: they check the swatches and press Add to library, and the materials are added as confirmed. Give draft_id to replace one of your pending material drafts.",
     input: z.object({
       brand_id: id,
       group_id: id.optional(),
