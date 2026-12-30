@@ -153,6 +153,13 @@ export async function listClaudeChanges(client: SupabaseClient, args: { offset?:
         const saved = item.changes as unknown as { columns?: string[] } | null;
         return { change_id: item.id, when: item.created_at, kind: "product_saved_from_draft", product: item.product_templates?.template_name ?? item.template_id, fields_saved: saved?.columns?.length ?? 0, undone: Boolean(item.undone_at) };
       }
+      if (item.action === "template_lifecycle") {
+        const rows = Array.isArray(item.changes) ? item.changes as unknown as Array<{ status?: string }> : [];
+        return { change_id: item.id, when: item.created_at, kind: "product_status", product: item.product_templates?.template_name ?? (item.template_id ? item.template_id : "several products"), products: rows.length, to: [...new Set(rows.map((row) => row.status))], undone: Boolean(item.undone_at) };
+      }
+      if (item.action === "material_swatch_replace") {
+        return { change_id: item.id, when: item.created_at, kind: "material_swatches", swatches: Array.isArray(item.changes) ? item.changes.length : 0, undone: Boolean(item.undone_at) };
+      }
       if (item.action === "supplier_coverage_add") {
         const added = item.changes as unknown as { added?: string[] } | null;
         return { change_id: item.id, when: item.created_at, kind: "supplier_coverage_add", product: item.product_templates?.template_name ?? (item.template_id ? item.template_id : "several products"), products_added: added?.added?.length ?? 0, undone: Boolean(item.undone_at) };
@@ -200,6 +207,16 @@ export async function undoClaudeChange(client: SupabaseClient, args: { change_id
     if (result.error) throw new Error(result.error.message);
     const archived = Boolean((result.data as { archived?: boolean } | null)?.archived);
     return { undone: true, change_id: data.id, note: archived ? "The product Claude created is archived (not deleted). Quotations that already use it are not changed." : "The product's old pricing, details, sub categories and row pictures are back, and its changes draft is pending again. Quotation lines already saved are not changed." };
+  }
+  if (data.action === "template_lifecycle") {
+    const result = await client.rpc("mcp_undo_template_lifecycle", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    return { undone: true, change_id: data.id, note: "The products have their old status back (nothing was deleted)." };
+  }
+  if (data.action === "material_swatch_replace") {
+    const result = await client.rpc("mcp_undo_material_swatches", { p_change_id: data.id });
+    if (result.error) throw new Error(result.error.message);
+    return { undone: true, change_id: data.id, note: "The materials have their old swatch pictures back (the new files are kept in storage)." };
   }
   if (data.action === "supplier_coverage_add") {
     const result = await client.rpc("mcp_undo_supplier_coverage", { p_change_id: data.id });
