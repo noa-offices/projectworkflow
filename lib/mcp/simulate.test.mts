@@ -39,9 +39,9 @@ test("simulate_configuration tries a pending changes draft in memory", async () 
   const result = await simulateConfigurationTool(client(lockersTemplate("suggested"), draft), { template_id: TEMPLATE_ID, draft_id: DRAFT_ID, modular_quantities: { l482: 3 }, ticks: [{ item_id: "a548" }] }) as any;
   assert.deepEqual(result.draft, { draft_id: DRAFT_ID, title: "Door rules", used: ["set_applicability doors"] });
   assert.equal(result.groups.find((group: any) => group.group_id === "doors").fixed_quantity, 6);
-  assert.equal(result.ticks[0].quantity, 1);
+  assert.equal(result.ticks[0].quantity, 6);
   assert.equal(result.ticks[0].editable, false);
-  assert.equal(result.add_to_local_workspace.enabled, false);
+  assert.equal(result.add_to_local_workspace.enabled, true);
   assert.match(String(result.quotation_price_check), /Not run with a draft/);
 });
 

@@ -281,6 +281,7 @@ export function validateSmartSetupReviewRouting(draft: ProductTemplateDraft, pla
       if (rule.allowedItemIds?.length === 0) errors.push(`${route.sourceName} requires at least one allowed item when Specific Items is selected.`);
       if (rule.allowedItemIds?.some((id) => !itemIds.has(id))) errors.push(`${route.sourceName} has an allowed item that is not part of the reviewed group.`);
     });
+    errors.push(...fixedQuantityCombinationErrors(route.sourceName, route.accessory?.rules ?? []));
   });
   // Cross-option-group option_item dependency: an active (destination "accessory") option group whose own
   // conditionalConfiguration targets another option group via target.kind "option_item" requires that
@@ -349,4 +350,18 @@ export function draftForSmartSetupReviewApply(draft: ProductTemplateDraft, plan:
     },
     optionGroups: ordered(draft.optionGroups, "option").filter((group) => route(`option:${group.id}`)?.destination === "accessory").map((group) => ({ ...group, label: route(`option:${group.id}`)?.groupName ?? group.label })).concat(convertedGroups),
   };
+}
+
+/**
+ * Rows that can be picked together (modular rows, option items) whose fixed quantities can't be combined into one
+ * number: some add up per unit (scale with quantity) and others give one total, or they give different totals.
+ * The configurator locks the quantity box at that number, so such rules would leave nothing to add.
+ */
+export function fixedQuantityCombinationErrors(groupName: string, rules: readonly SmartReviewRule[]): string[] {
+  const together = rules.filter((rule) => rule.visible !== false && rule.fixedQuantity !== undefined && (rule.target?.kind === "modular" || rule.target?.kind === "option_item"));
+  const scaled = together.filter((rule) => rule.scaleWithTargetQuantity === true);
+  const totals = [...new Set(together.filter((rule) => rule.scaleWithTargetQuantity !== true).map((rule) => rule.fixedQuantity))];
+  if (scaled.length && totals.length) return [`${groupName}: some rows add their fixed quantity up per unit (scale with quantity) and others give one fixed total. When they are picked together the quantity can't be worked out, so nothing could be added. Make them all scale with quantity, or all one total.`];
+  if (totals.length > 1) return [`${groupName}: rows that can be picked together ask for different fixed quantities (${totals.join(", ")}). When they are picked together the quantity can't be worked out, so nothing could be added. Turn on scale with quantity so they add up, or use one quantity.`];
+  return [];
 }

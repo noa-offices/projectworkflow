@@ -10,7 +10,7 @@
  */
 import { accessoryApplicabilityTargetKey, type AccessoryApplicabilityTarget, type AccessoryGroupEvaluation } from "./accessory-conditional-configuration";
 import { evaluateAccessoryRules } from "./accessory-rule-setup";
-import { accessoryCheckboxTick, accessoryExactlyOnePick, accessoryExactlyOneQuantityEditable, accessoryQuantityEditable, type AccessoryTick } from "./accessory-tick";
+import { accessoryCheckboxTick, accessoryExactlyOnePick, accessoryExactlyOneQuantityEditable, accessoryQuantityEditable, followLockedQuantities, type AccessoryTick } from "./accessory-tick";
 import { groupedStandardCategoryPricingRows } from "./category-pricing-groups";
 import { activeAccessoryRows, activeVariantRows, categoryPriceColumns, priceConfiguration, priceModularItems, type CategoryPricingRow, type ConfigurationPriceComponent, type ConfigurationPriceLink, type ConfigurationPriceTemplate, type VariantPricingRow } from "./configuration-price";
 import { activeModularGroups, activeWorkstationPricingGroups } from "./configurator-pricing-rows";
@@ -198,13 +198,15 @@ export function simulateConfiguration(input: SimulationInput) {
   let fills: SuggestedQuantityFills = {};
   let overrides: RequiredComponentOverrides = {};
   let rules = evaluateRules(derived, quantities, overrides, systemQuantity);
-  // What the screen does after each render: untouched suggested quantities follow the model.
+  // What the screen does after each render: untouched suggested quantities follow the model...
   const settle = () => {
     for (let pass = 0; pass < 3; pass += 1) {
       rules = evaluateRules(derived, quantities, overrides, systemQuantity);
       const refreshed = refreshSuggestedQuantities(quantities, fills, accessorySuggestedQuantities(rules.configuration.groups));
-      if (!refreshed.changed) return;
-      quantities = refreshed.quantities;
+      // ...and a locked quantity stays on its calculated number (LockedQuantityRefresh).
+      const locked = followLockedQuantities(rules.configuration.groups, refreshed.quantities);
+      if (!refreshed.changed && !locked) return;
+      quantities = locked ?? refreshed.quantities;
       fills = refreshed.fills;
     }
   };

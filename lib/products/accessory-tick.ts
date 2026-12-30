@@ -18,9 +18,11 @@ export type AccessoryTick = {
 };
 
 /** The group's locked quantity for an item ticked by the user (not the auto-selected required companion). */
-export function accessoryLockedQuantity(evaluation: TickEvaluation, isRequired: boolean, ordinaryOptionGroupIds?: ReadonlySet<string>): number | null {
+export function accessoryLockedQuantity(evaluation: TickEvaluation, isRequired: boolean): number | null {
   if (isRequired) return null;
-  return ordinaryOptionGroupIds?.has(evaluation.groupId) && evaluation.fixedQuantity !== null ? evaluation.fixedQuantity : null;
+  // A fixed quantity (scaled per selected row or not) is the only valid quantity and its box is locked, so the
+  // tick fills it in for every group. Before, only groups that follow an option item got it; the others got 1.
+  return evaluation.fixedQuantity;
 }
 
 /** The quantity box of a ticked checkbox row is locked when the group has a fixed quantity. */
@@ -32,19 +34,42 @@ export function accessoryQuantityEditable(evaluation: TickEvaluation, isRequired
 export function accessoryCheckboxTick(evaluation: TickEvaluation, input: { itemId: string; checked: boolean; isRequired: boolean; currentQuantity: number; ordinaryOptionGroupIds?: ReadonlySet<string> }): AccessoryTick {
   if (!input.checked) return { quantity: 0, fromSuggestion: false, replaceGroup: false };
   if (input.isRequired) return { quantity: evaluation.requiredQuantity ?? 1, fromSuggestion: false, replaceGroup: false };
-  const locked = accessoryLockedQuantity(evaluation, false, input.ordinaryOptionGroupIds);
+  const locked = accessoryLockedQuantity(evaluation, false);
   const suggested = locked === null ? evaluation.suggestedQuantities?.[input.itemId] : undefined;
-  return { quantity: locked ?? suggested ?? Math.max(1, input.currentQuantity || 1), fromSuggestion: suggested !== undefined, replaceGroup: false };
+  // With a locked total only one item of the group can carry it, so a second ticked item takes the place of the first.
+  const replaceGroup = locked !== null && evaluation.selectedItemIds.some((id) => id !== input.itemId);
+  return { quantity: locked ?? suggested ?? Math.max(1, input.currentQuantity || 1), fromSuggestion: suggested !== undefined, replaceGroup };
 }
 
 /** An Exactly One list: picking an item replaces the group's selection. */
 export function accessoryExactlyOnePick(evaluation: TickEvaluation, itemId: string): AccessoryTick {
   if (!itemId) return { quantity: 0, fromSuggestion: false, replaceGroup: true };
   const suggested = evaluation.fixedQuantity === null ? evaluation.suggestedQuantities?.[itemId] : undefined;
-  return { quantity: suggested ?? 1, fromSuggestion: suggested !== undefined, replaceGroup: true };
+  return { quantity: evaluation.fixedQuantity ?? suggested ?? 1, fromSuggestion: suggested !== undefined, replaceGroup: true };
 }
 
 /** The Exactly One list shows its own quantity box only for a suggested (editable) quantity. */
 export function accessoryExactlyOneQuantityEditable(evaluation: TickEvaluation, itemId: string): boolean {
   return Boolean(itemId) && evaluation.fixedQuantity === null && evaluation.suggestedQuantities?.[itemId] !== undefined;
+}
+
+type FollowEvaluation = Pick<AccessoryGroupEvaluation, "visible" | "role" | "required" | "fixedQuantity" | "selectedItemIds">;
+
+/**
+ * Keeps a locked quantity on its calculated number: when the selected rows change (for example a third locker),
+ * the one ticked item of a group with a fixed quantity takes the new fixed quantity. Required companions are left
+ * out (they follow their own required quantity and overrides). Returns null when nothing changes.
+ */
+export function followLockedQuantities(evaluations: readonly FollowEvaluation[], quantities: Readonly<Record<string, number>>): Record<string, number> | null {
+  let next: Record<string, number> | null = null;
+  for (const evaluation of evaluations) {
+    if (!evaluation.visible || evaluation.fixedQuantity === null || (evaluation.role === "companion" && evaluation.required)) continue;
+    if (evaluation.selectedItemIds.length !== 1) continue;
+    const itemId = evaluation.selectedItemIds[0];
+    if (Number(quantities[itemId] ?? 0) > 0 && quantities[itemId] !== evaluation.fixedQuantity) {
+      next ??= { ...quantities };
+      next[itemId] = evaluation.fixedQuantity;
+    }
+  }
+  return next;
 }

@@ -89,7 +89,7 @@ import { defaultProductAccessoryQuantities, evaluateProductAccessorySelection } 
 import { accessorySuggestedQuantities, nextSuggestedQuantityFills, refreshSuggestedQuantities, type SuggestedQuantityFills } from "@/lib/products/suggested-accessory-quantities";
 import { accessoryOptionLabel } from "@/lib/quotations/accessory-option-label";
 import { activeModularGroups, activeWorkstationPricingGroups } from "@/lib/products/configurator-pricing-rows";
-import { accessoryCheckboxTick, accessoryExactlyOnePick, accessoryExactlyOneQuantityEditable, accessoryLockedQuantity, accessoryQuantityEditable } from "@/lib/products/accessory-tick";
+import { accessoryCheckboxTick, accessoryExactlyOnePick, accessoryExactlyOneQuantityEditable, accessoryLockedQuantity, accessoryQuantityEditable, followLockedQuantities } from "@/lib/products/accessory-tick";
 import { flattenWorkstationPricingRows } from "@/lib/products/workstation-pricing-groups";
 import { variantOptionLabel } from "@/lib/products/variant-option-label";
 import { productTemplateRowReferenceKey, selectedRowReferencePreview, type ProductTemplateRowReferencePreview } from "@/lib/products/product-template-row-references";
@@ -646,7 +646,7 @@ function AccessoryConfigurationFields({
                     const locked = Boolean(lockedItemIds?.has(itemId));
                     const quantity = isRequired ? evaluation.selectedQuantity : quantities[itemId] ?? 0;
                     // An optional rule's suggested quantity fills the box when ticked; it stays editable. Shared with simulate_configuration.
-                    const suggestedQuantity = !isRequired && accessoryLockedQuantity(evaluation, isRequired, ordinaryOptionGroupIds) === null ? evaluation.suggestedQuantities?.[itemId] : undefined;
+                    const suggestedQuantity = !isRequired && accessoryLockedQuantity(evaluation, isRequired) === null ? evaluation.suggestedQuantities?.[itemId] : undefined;
                     return (
                       <Fragment key={itemId}>
                       <label className="grid gap-2 text-xs text-zinc-700 sm:grid-cols-[1fr_auto_80px] sm:items-center">
@@ -684,6 +684,19 @@ function SuggestedQuantityRefresh({ quantities, fills, suggestions, onRefresh }:
   useEffect(() => {
     const result = refreshSuggestedQuantities(quantities, fills, suggestions);
     if (result.changed) onRefresh(result.quantities, result.fills);
+  });
+  return null;
+}
+
+/** Keeps a locked (fixed) quantity on its calculated number when the selected rows change (renders nothing). */
+function LockedQuantityRefresh({ evaluations, quantities, onRefresh }: {
+  evaluations: readonly AccessoryGroupEvaluation[];
+  quantities: Record<string, number>;
+  onRefresh: (quantities: Record<string, number>) => void;
+}) {
+  useEffect(() => {
+    const next = followLockedQuantities(evaluations, quantities);
+    if (next) onRefresh(next);
   });
   return null;
 }
@@ -3853,6 +3866,11 @@ export function ProductLibrarySelector({
                             setPricingAccessoryQuantities((current) => ({ ...current, [template.id]: quantities }));
                             setSuggestedAccessoryFills((current) => ({ ...current, [template.id]: fills }));
                           }}
+                        />
+                        <LockedQuantityRefresh
+                          evaluations={accessoryConfiguration.groups}
+                          quantities={templatePricingAccessoryQuantities}
+                          onRefresh={(quantities) => setPricingAccessoryQuantities((current) => ({ ...current, [template.id]: quantities }))}
                         />
                         <AccessoryConfigurationFields
                           evaluations={conditionalFieldEvaluations}
