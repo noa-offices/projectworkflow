@@ -171,3 +171,63 @@ test("the window and the connector read the same lines and save the same rows", 
   assert.match(page, /supplierCodeBrandIds\.has\(selectedTemplate\.brand_id\) \? \(/, "5: the template page opens the window for supplier-code brands");
   assert.match(page, /<SupplierPriceLinesAction templateId=\{selectedTemplate\.id\}/);
 });
+
+const sharedLine = (key: string, rows: Array<{ key: string; price: number; templateId?: string; templateName?: string }>): PriceLine => line(key, "ambiguous", {
+  ourPrice: null, supplierPrice: 200,
+  shared: { code: "RANA1", priceField: "price", sourceDimension: "B", tierLabel: "B", preview: "shared", targets: rows.map((row) => ({ key: row.key, templateId: row.templateId ?? "T1", templateName: row.templateName ?? "Rana chair", label: `Row ${row.key}`, pricingVersion: "7", price: row.price, currency: "EUR" })) },
+});
+
+test("5: a line the window offers 'Map these N rows as shared' for is shown, previewed with every row and saved as ONE shared link", async () => {
+  const rows = [{ key: "s1", price: 200 }, { key: "s2", price: 200 }, { key: "s3", price: 200, templateId: "T2", templateName: "Rana stool" }];
+  // Two lines of one group carry the same shared link; it is saved once.
+  fixture = { sources: [source([sharedLine("G1", rows), sharedLine("G2", rows), linkLine("A", [{ targetKey: "r1", price: 120 }], "r1")])] };
+  targets = [target("r1", 120), ...rows.map((row) => ({ ...target(row.key, row.price), template_id: row.templateId ?? "T1" }))];
+  const list = (await lines.getTemplatePriceLines({} as never, { template_id: "T1" })).price_lists[0];
+  const offered = list.attention_lines.find((item) => item.line_key === "G1")!;
+  assert.equal(offered.can_map_as_shared?.rows, 3);
+  assert.deepEqual(offered.can_map_as_shared?.products, ["Rana chair", "Rana stool"]);
+  const c = client();
+  const preview = await lines.previewPriceLineMappings(c as never, { template_id: "T1", all_shared: true, all_suggested: true });
+  assert.equal(c.calls.length, 0, "a preview saves nothing");
+  assert.equal(preview.links_total, 1);
+  assert.equal(preview.shared_links_total, 1, "one shared link for the group");
+  assert.equal(preview.shared_links?.[0].our_rows.length, 3);
+  assert.deepEqual(preview.shared_rows_in_other_products, ["Rana stool"]);
+  assert.ok(preview.preview_token);
+  await assert.rejects(lines.applyPriceLineMappings(c as never, { template_id: "T1", all_shared: true, all_suggested: true, preview_token: preview.preview_token!, confirmed: false }));
+  await lines.applyPriceLineMappings(c as never, { template_id: "T1", all_shared: true, all_suggested: true, preview_token: preview.preview_token!, confirmed: true });
+  assert.equal(c.calls.length, 1, "ONE save for both kinds of link");
+  const bindings = (c.calls[0].args as { p_bindings: Array<{ kind: string; target_keys: string[]; baseline_snapshot: unknown[] }> }).p_bindings;
+  const sharedRow = bindings.find((item) => item.kind === "shared")!;
+  assert.deepEqual(sharedRow.target_keys, ["s1", "s2", "s3"], "exactly the matcher's rows");
+  assert.equal(sharedRow.baseline_snapshot.length, 3);
+  assert.equal(bindings.filter((item) => item.kind === "alias").length, 1);
+  // Same as the window's own save (popup): the same proposal shape.
+  const popup = readFileSync("components/quotations/supplier-price-lines-popup.tsx", "utf8");
+  assert.match(popup, /kind: "shared", target_keys: shared\.targets\.map\(\(item\) => item\.key\), expected_targets: shared\.targets\.map\(\(item\) => \(\{ key: item\.key, pricing_version: item\.pricingVersion, price: item\.price, currency: item\.currency \}\)\)/);
+});
+
+test("5: shared is refused for a line the window doesn't offer it for, when a row's price moved, or when rows no longer share one price", async () => {
+  const rows = [{ key: "s1", price: 200 }, { key: "s2", price: 200 }];
+  fixture = { sources: [source([sharedLine("G1", rows), line("ok", "same")])] };
+  const refused = await lines.previewPriceLineMappings({} as never, { template_id: "T1", shared_lines: ["ok"] });
+  assert.equal(refused.preview_token, null);
+  assert.match(refused.problems.join(" "), /can't be mapped as shared/);
+  const preview = await lines.previewPriceLineMappings({} as never, { template_id: "T1", shared_lines: ["G1"] });
+  // The row's price changed after the preview: the token no longer matches, nothing is saved.
+  fixture = { sources: [source([sharedLine("G1", [{ key: "s1", price: 210 }, { key: "s2", price: 200 }])])] };
+  const c = client();
+  await assert.rejects(lines.applyPriceLineMappings(c as never, { template_id: "T1", shared_lines: ["G1"], preview_token: preview.preview_token!, confirmed: true }), /changed after the preview/);
+  assert.equal(c.calls.length, 0);
+  // Live rows drifted apart since the lines were read: the window's own check (supplierBindingRows) refuses.
+  fixture = { sources: [source([sharedLine("G1", rows)])] };
+  targets = [target("s1", 200), target("s2", 220)];
+  const again = await lines.previewPriceLineMappings({} as never, { template_id: "T1", shared_lines: ["G1"] });
+  await assert.rejects(lines.applyPriceLineMappings(c as never, { template_id: "T1", shared_lines: ["G1"], preview_token: again.preview_token!, confirmed: true }));
+  assert.equal(c.calls.length, 0);
+});
+
+test("5: without shared links the preview token is exactly as before", () => {
+  const planned = [{ line: line("A", "needs_mapping"), mapping: mapping("r1", 120), row: "r1" }];
+  assert.equal(lines.mappingToken("T1", "S1", planned), lines.mappingToken("T1", "S1", planned, []));
+});
