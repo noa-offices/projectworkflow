@@ -98,3 +98,29 @@ test("the token does not depend on the order of the changes", () => {
   const b = { op: "add" as const, parent_template_id: "W2", linked_template_id: "P", expect_updated_at: null };
   assert.equal(linksToken([a, b]), linksToken([b, a]));
 });
+
+test("default accessories: checked against the screen's required groups and the desk's rows, shown in the preview, sent to the RPC", async () => {
+  const tables = base();
+  const desk = tables.product_templates.find((row) => row.id === "W1") as Row;
+  desk.variant_pricing = [{ id: "pdesk", items: [{ id: "r005", display_name: "P Desk W160 D70" }, { id: "pd70-067-n2", display_name: "P Bench 2 Persons W160 D145.2" }] }];
+  const screen = tables.product_templates.find((row) => row.id === "S") as Row;
+  screen.accessory_pricing = [
+    { id: "front", group_name: "Front Stirrups", items: [{ id: "880", item_name: "Art.880" }, { id: "883", item_name: "Art.883" }, { id: "887", item_name: "Art.887" }],
+      conditional_configuration: { applicability: [{ required: true, allowed_item_ids: ["880", "883"] }] } },
+    { id: "raisers", group_name: "Glass raisers", items: [{ id: "raiser", item_name: "Raiser" }] },
+  ];
+  const rules = [{ group_id: "front", item_id: "883", parent_name_contains: "Bench" }, { group_id: "front", item_id: "880" }];
+  const fake = client(tables);
+  const preview = await previewTemplateLinks(fake, { changes: [{ action: "change", template_id: "W1", linked_template_id: "S", default_accessories: rules }] });
+  assert.equal(preview.problems, undefined);
+  assert.deepEqual((preview.links[0].after as Row).default_accessories, rules);
+  assert.match(String((preview.links[0].default_accessories_check as string[])[0]), /Art\.883 for Front Stirrups, when row name has "Bench" \(1 of 2/);
+  await applyTemplateLinks(fake, { changes: [{ action: "change", template_id: "W1", linked_template_id: "S", default_accessories: rules }], preview_token: preview.preview_token!, confirmed: true });
+  assert.deepEqual((fake.calls[0].args as { p_changes: Row[] }).p_changes[0].default_accessories, rules);
+
+  const bad = await previewTemplateLinks(client(tables), { changes: [{ action: "change", template_id: "W1", linked_template_id: "S", default_accessories: [
+    { group_id: "raisers", item_id: "raiser" }, { group_id: "front", item_id: "887" }, { group_id: "front", item_id: "880", parent_group_ids: ["qdesk"] },
+  ] }] });
+  assert.equal(bad.preview_token, null);
+  assert.deepEqual(bad.problems?.map((problem) => problem.problem.replace(/:.*/, "")), ["Default 1", "Default 2", "Default 3", "Default 3"]);
+});

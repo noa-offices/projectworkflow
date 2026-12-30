@@ -69,6 +69,13 @@ const linkChange = z.object({
   spec_appended: z.boolean().optional().describe("Adds the linked product's specification to the main line. New link default true."),
   default_qty: z.number().min(0).max(999).optional().describe("New link default 0."),
   sort_order: z.number().int().min(0).max(9999).optional().describe("New link default 0."),
+  default_accessories: z.array(z.object({
+    group_id: z.string().min(1).max(120).describe("The LINKED product's required accessory group id (get_product_template on the linked product)."),
+    item_id: z.string().min(1).max(120).describe("The item picked in that group; the linked product's own rules must allow it."),
+    parent_group_ids: z.array(z.string().min(1).max(120)).max(50).optional().describe("Only for these main-product Base / Model or Price Matrix groups."),
+    parent_row_ids: z.array(z.string().min(1).max(120)).max(500).optional().describe("Only for these main-product rows."),
+    parent_name_contains: z.string().max(60).optional().describe("Only when the main product's chosen row name contains this text (any case), for example Bench."),
+  })).max(40).optional().describe("Replaces the link's default accessories ([] clears them). For REQUIRED accessory groups of the linked product only (for example the stirrup kit of a screen): in order, the first matching default fills a required group that has no pick; quantity follows the linked quantity; the person can change it. Optional accessories are never added. Confirm the exact items with the person before saving."),
 });
 const offset = z.number().int().min(0).optional().describe("Skip this many results to read the next page.");
 const quotationEditChange = z.discriminatedUnion("type", [
@@ -669,7 +676,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "get_template_links",
-    description: `Shows the products linked to each product (Linked Product Families in Product Setup: pedestals, screens, desk accessories), up to ${MAX_LINK_PRODUCTS} products at a time: links that are on and switched-off ones, with their options (required, several allowed, price added to the line, specification appended, default qty, sort order). Read only.`,
+    description: `Shows the products linked to each product (Linked Product Families in Product Setup: pedestals, screens, desk accessories), up to ${MAX_LINK_PRODUCTS} products at a time: links that are on and switched-off ones, with their options (required, several allowed, price added to the line, specification appended, default qty, sort order, default accessories). Read only.`,
     input: z.object({ template_ids: z.array(id).min(1).max(MAX_LINK_PRODUCTS) }),
     allowed: canManageProductLibrary,
     run: getTemplateLinks,

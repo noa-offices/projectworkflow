@@ -8,6 +8,7 @@ import { flattenBaseModelPricingRows } from "./base-model-pricing-groups";
 import { groupedStandardCategoryPricingRows, standardCategoryPriceColumns as groupedCategoryPriceColumns } from "./category-pricing-groups";
 import { resolveLinkedProductFamily, type LinkedFamilyStored } from "./linked-product-family";
 import { effectiveLinkedAccessoryQuantity, evaluateLinkedAccessories, linkedAccessoryRow, linkedFixedItemIds } from "./linked-accessory-rules";
+import { linkedAutoAccessories, normalizeLinkedDefaultAccessories, type LinkedParentRow } from "./linked-default-accessories";
 import { isDirectModularPricingGroup, modularItemPricingRows, modularRowRole } from "./modular-pricing";
 import { announcedQuotationDelta, announcedTotals } from "./price-announcements";
 export type DeskingSizePricingRow = {
@@ -141,6 +142,8 @@ export type ConfigurationPriceLink = {
   label: string | null;
   add_to_parent_price: boolean;
   default_qty: number;
+  /** Default picks for the linked product's required accessory groups (LinkedDefaultAccessoryRule[] as stored). */
+  default_accessories?: unknown;
 };
 
 type LinkedInstanceChoice = {
@@ -156,6 +159,8 @@ type LinkedFamilyInput<Child, Link> = {
   link: Link;
   childTemplate?: Child;
   instances: readonly LinkedInstanceChoice[];
+  /** The main product's chosen row: link defaults can depend on it (for example bench desks get another stirrup kit). */
+  parentRow?: LinkedParentRow;
 };
 
 type ModularGroup = { id: string; group_name: string; modular_pricing_mode?: string | null; items: CategoryPricingRow[] };
@@ -410,6 +415,7 @@ export function priceModularItems(modularGroups: readonly ModularGroup[], templa
 
 function priceLegacyLinked<Child extends ConfigurationPriceTemplate, Link extends ConfigurationPriceLink>(
   link: Link, childTemplate: Child, { instance, selection, quantity, accessoryQuantities, accessoryCategories, perScreenFixedQuantities }: LinkedInstanceChoice,
+  parentRow: LinkedParentRow = null,
 ) {
   const instanceKey = `${link.id}:${instance.id}`;
   const childCategoryGroups = groupedStandardCategoryPricingRows(childTemplate.category_pricing);
@@ -444,6 +450,16 @@ function priceLegacyLinked<Child extends ConfigurationPriceTemplate, Link extend
     quantity,
     numberValue(link.default_qty),
   )));
+  // Required single-item companions and the link's defaults, per linked unit; never optional groups, never over a user pick.
+  const { autoQuantities: autoAccessoryQuantities, missing: missingRequiredAccessories } = qty > 0
+    ? linkedAutoAccessories({
+        groups: childAccessoryGroups,
+        row: linkedAccessoryRow({ childCategoryRow, selectedChildCategoryGroup, childVariantRow, childVariantGroups }),
+        storedQuantities: childAccessoryQuantities,
+        rules: normalizeLinkedDefaultAccessories(link.default_accessories),
+        parentRow,
+      })
+    : { autoQuantities: {} as Record<string, number>, missing: [] };
   const fixedItemIds = perScreenFixedQuantities === true && qty !== 1
     ? linkedFixedItemIds(evaluateLinkedAccessories({
         groups: childAccessoryGroups,
@@ -455,7 +471,8 @@ function priceLegacyLinked<Child extends ConfigurationPriceTemplate, Link extend
     .flatMap((group) =>
       group.items.map((accessory) => {
         const id = accessory.id ?? accessory.item_name ?? "";
-        const accessoryQty = Math.max(0, Math.trunc(numberValue(childAccessoryQuantities[id])));
+        const storedQty = Math.max(0, Math.trunc(numberValue(childAccessoryQuantities[id])));
+        const autoQty = storedQty > 0 ? 0 : Math.max(0, Math.trunc(numberValue(autoAccessoryQuantities[id])));
 
         return {
           accessory: accessoryCategories?.[id]
@@ -463,7 +480,7 @@ function priceLegacyLinked<Child extends ConfigurationPriceTemplate, Link extend
             : accessory,
           groupName: group.group_name,
           id,
-          qty: effectiveLinkedAccessoryQuantity(accessoryQty, fixedItemIds?.has(id) === true, qty),
+          qty: autoQty > 0 ? autoQty * qty : effectiveLinkedAccessoryQuantity(storedQty, fixedItemIds?.has(id) === true, qty),
         };
       }),
     )
@@ -482,6 +499,7 @@ function priceLegacyLinked<Child extends ConfigurationPriceTemplate, Link extend
 
   return {
     accessoryTotal,
+    autoAccessoryQuantities,
     baseLineTotal,
     childCategory,
     childCategoryColumns,
@@ -501,6 +519,7 @@ function priceLegacyLinked<Child extends ConfigurationPriceTemplate, Link extend
     instanceKey,
     link,
     matchingAccessoryTotal,
+    missingRequiredAccessories,
     qty,
     selectedAccessories,
     selectedChildCategoryGroup,
@@ -545,8 +564,8 @@ export function priceConfiguration<Child extends ConfigurationPriceTemplate, Lin
   const selectedSystemPrice = systemContribution.amount;
   const matchingSystemTotal = systemContribution.matching;
   const { linkedMode = "legacy" } = context;
-  const selectedLinkedProducts = linkedMode === "legacy" ? (context.linked ?? []).flatMap(({ link, childTemplate, instances }) =>
-    childTemplate ? instances.map((choice) => priceLegacyLinked(link, childTemplate, choice)) : [],
+  const selectedLinkedProducts = linkedMode === "legacy" ? (context.linked ?? []).flatMap(({ link, childTemplate, instances, parentRow }) =>
+    childTemplate ? instances.map((choice) => priceLegacyLinked(link, childTemplate, choice, parentRow ?? null)) : [],
   ) : [];
   const matchingLinkedProductTotal = selectedLinkedProducts
     .filter((line) => line.qty > 0 && line.link.add_to_parent_price)

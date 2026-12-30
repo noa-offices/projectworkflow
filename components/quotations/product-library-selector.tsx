@@ -77,6 +77,7 @@ import { accessoryApplicabilityTargetKey } from "@/lib/products/accessory-condit
 import { flattenBaseModelPricingRows, type BaseModelPricingGroup } from "@/lib/products/base-model-pricing-groups";
 import { MATRIX_FAMILY_MISSING_MESSAGE, mixedProductFamilies, productFamilyOptions, selectedProductFamily, type ProductFamilyOption } from "@/lib/products/product-family-options";
 import { linkedProductFamilyChange, type LinkedFamilyStored } from "@/lib/products/linked-product-family";
+import { linkedAccessoriesToKeep, type LinkedParentRow } from "@/lib/products/linked-default-accessories";
 import { linkedAddAnotherLabel, linkedAddSelection, linkedPositionPlaceholder, lowestLinkedPrice, mainProductUnitWidthCm, rowsByWidthMatch, widthMatchedRow } from "@/lib/products/linked-product-suggestions";
 import { baseModelPricingSubgroupForRow, baseModelSubgroupReferenceKey } from "@/lib/products/base-model-pricing-subgroups";
 import { guidedBaseModelSelection } from "@/lib/quotations/guided-base-model-selection";
@@ -281,6 +282,8 @@ export type ProductLibraryLinkedFamily = {
   default_qty: number;
   sort_order: number;
   is_active: boolean;
+  /** Default picks for the linked product's required accessory groups (see lib/products/linked-default-accessories). */
+  default_accessories?: unknown;
 };
 
 const optionTypeLabels = new Map([
@@ -2281,6 +2284,14 @@ export function ProductLibrarySelector({
                     // after the group has opened
                     window.setTimeout(() => revealAccessoryGroup(document, groupId), 0);
                   };
+                  // The main product's chosen row: a link's default accessories can depend on it (bench desks, single desks).
+                  const linkedParentRow: LinkedParentRow = selectedVariantRow
+                    ? { groupId: selectedVariantGroup?.id ?? null, rowId: selectedVariantRow.id ?? null, name: pricingDisplayName(selectedVariantRow) || selectedVariantRow.variant_name || null }
+                    : selectedCategoryRow
+                      ? { groupId: selectedCategoryGroup?.id ?? null, rowId: selectedCategoryRow.id ?? null, name: pricingDisplayName(selectedCategoryRow) || selectedCategoryRow.variant_name || null }
+                      : usesWorkstationFlow && selectedSizeRow
+                        ? { groupId: selectedWorkstationGroup?.id ?? null, rowId: selectedSizeRow.id ?? null, name: selectedSizeRow.label ?? null }
+                        : null;
                   const price = priceConfiguration({
                     template,
                     configuration: {
@@ -2298,7 +2309,7 @@ export function ProductLibrarySelector({
                     context: {
                       accessoryGroups: allAccessoryGroups, components: templateComponents, linkedMode: "legacy",
                       linked: templateLinkedFamilies.map((link) => ({
-                        link, childTemplate: templateById.get(link.linked_template_id),
+                        link, childTemplate: templateById.get(link.linked_template_id), parentRow: linkedParentRow,
                         instances: linkedInstancesForLink(link).map((instance) => {
                           const instanceKey = linkedProductInstanceKey(link.id, instance.id);
                           return {
@@ -2316,6 +2327,12 @@ export function ProductLibrarySelector({
                     hasMixedAccessoryCurrencies, hasMixedLinkedProductCurrencies } = price;
                   const selectedLinkedProductCount = selectedLinkedProducts.filter((line) => line.qty > 0).length;
                   const hasRequiredLinkedProduct = selectedLinkedProducts.some((line) => line.link.is_required);
+                  // A linked product (for example a screen) with a required accessory group still empty: nothing can be added or saved.
+                  const linkedMissingMessages = selectedLinkedProducts.flatMap((line) => line.qty > 0
+                    ? line.missingRequiredAccessories.map((missing) => `${line.instance.label.trim() || line.link.label?.trim() || line.childTemplate.template_name}: ${missing.message}`)
+                    : []);
+                  const missingRequiredLinkedAccessory = linkedMissingMessages.length > 0;
+                  const linkedLineByKey = new Map(selectedLinkedProducts.map((line) => [line.instanceKey, line] as const));
                   type LinkedLine = (typeof selectedLinkedProducts)[number];
                   // The main product's selected row: its width and persons/desks drive the linked suggestions on "Add".
                   const linkedMainRow = selectedVariantRow ?? selectedCategoryRow ?? (usesWorkstationFlow && selectedSizeRow ? { label: selectedSizeRow.label ?? null } : null);
@@ -3023,14 +3040,16 @@ export function ProductLibrarySelector({
                       templateLinkedFamilies.flatMap((link) =>
                         linkedInstancesForLink(link).map((instance) => {
                           const instanceKey = linkedProductInstanceKey(link.id, instance.id);
+                          // The user's picks plus the defaults the screen got, so the saved setup shows the same kits.
+                          const kept = linkedAccessoriesToKeep(linkedAccessoryQuantities[instanceKey], linkedPerScreenFixedQuantities[instanceKey], linkedLineByKey.get(instanceKey)?.autoAccessoryQuantities ?? {});
                           return [instanceKey, {
                             variantRowId: selectedLinkedVariants[instanceKey] ?? null,
                             categoryGroupId: selectedLinkedCategoryGroups[instanceKey] ?? null,
                             categoryId: selectedLinkedCategories[instanceKey] ?? null,
                             fabricCategory: selectedLinkedFabricCategories[instanceKey] ?? null,
                             quantity: linkedProductQuantities[instanceKey] ?? null,
-                            accessoryQuantities: linkedAccessoryQuantities[instanceKey] ?? {},
-                            perScreenFixedQuantities: linkedPerScreenFixedQuantities[instanceKey],
+                            accessoryQuantities: kept.accessoryQuantities,
+                            perScreenFixedQuantities: kept.perScreenFixedQuantities,
                             accessoryCategories: linkedAccessoryCategories[instanceKey],
                             finishes: linkedFinishesByInstance[instanceKey],
                           }] as const;
@@ -3125,7 +3144,7 @@ export function ProductLibrarySelector({
                     : formatRuleMoney(pricingRule, previewCurrency, amount);
                   const hasReconfigurationChanges = Object.values(changes).some(Boolean);
                   const blockServerFinishAdd = blockLinkedFinishServerAdd(isLocalMode, Boolean(reconfigure), selectedLinkedProducts, linkedFinishesByInstance);
-                  const existingAddBlocked = missingExchangeRate || price.status === "needs" || needsUpdatedPriceDecision;
+                  const existingAddBlocked = missingExchangeRate || price.status === "needs" || needsUpdatedPriceDecision || missingRequiredLinkedAccessory;
                   const reconfigureBlocked = !reconfigureBaseline || ((changes.configuration || changes.price || changes.specification || changes.dimension || changes.image) && (
                     existingAddBlocked || wouldChangeDiscount || (requiresCurrentPrice && !applyCurrentPrice) ||
                     (fixedCurrencyDecision && confirmFixedDiscount !== reconfiguredCurrency) ||
@@ -4241,6 +4260,9 @@ export function ProductLibrarySelector({
                                           Qty {line.qty} · {formatMoney(line.currency, line.baseLineTotal + line.matchingAccessoryTotal)}
                                           {line.selectedAccessories.length ? ` · ${line.selectedAccessories.length} accessor${line.selectedAccessories.length === 1 ? "y" : "ies"}` : ""}
                                         </p>
+                                        {line.missingRequiredAccessories.map((missing) => (
+                                          <p key={missing.groupId} role="status" className="text-[11px] font-semibold text-amber-700">{missing.message}</p>
+                                        ))}
                                       </div>
                                       <div className="flex shrink-0 items-center gap-2">
                                         <button
@@ -4478,7 +4500,9 @@ export function ProductLibrarySelector({
                                 {line.childAccessoryGroups.length ? (
                                   <div className="mt-3 space-y-2 border-t border-zinc-200 pt-3">
                                     {!linkedAccessoryPopupBlockReason(line.childAccessoryGroups) ? (() => {
-                                      const savedQuantities = linkedAccessoryQuantities[line.instanceKey] ?? {};
+                                      // The popup starts from the picks plus the defaults the screen already got (shown in the summary).
+                                      const kept = linkedAccessoriesToKeep(linkedAccessoryQuantities[line.instanceKey], linkedPerScreenFixedQuantities[line.instanceKey], line.autoAccessoryQuantities);
+                                      const savedQuantities = kept.accessoryQuantities;
                                       const loadedLinkedRowReferences = linkedRowReferencesByTemplate[line.childTemplate.id];
                                       const selected = line.selectedAccessories.map(({ accessory, qty }) => ({ name: linkedAccessoryName(accessory), quantity: qty }));
                                       return <>
@@ -4490,13 +4514,16 @@ export function ProductLibrarySelector({
                                           }} className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:border-emerald-900 hover:text-emerald-900">Edit accessories</button>
                                         </div>
                                         <p className="break-words text-xs text-zinc-600">{linkedAccessorySummaryText(selected)}</p>
+                                        {line.qty > 0 ? line.missingRequiredAccessories.map((missing) => (
+                                          <p key={missing.groupId} role="status" className="text-xs font-semibold text-amber-700">{missing.message}. Use Edit accessories.</p>
+                                        )) : null}
                                         {linkedAccessoryPopupKey === line.instanceKey ? (
                                           <LinkedAccessoryPopup
                                             title={line.instance.label.trim() || line.link.label || line.childTemplate.template_name}
                                             groups={line.childAccessoryGroups}
                                             row={linkedAccessoryRow(line)}
                                             instanceQuantity={line.qty}
-                                            perScreenFixedQuantities={linkedPerScreenFixedQuantities[line.instanceKey]}
+                                            perScreenFixedQuantities={kept.perScreenFixedQuantities}
                                             savedQuantities={savedQuantities}
                                             savedCategories={linkedAccessoryCategories[line.instanceKey]}
                                             money={(amount) => formatMoney(line.currency, amount)}
@@ -5462,6 +5489,7 @@ export function ProductLibrarySelector({
                           </p>
                         ) : null}
                         {!accessoryConfiguration.valid ? <AccessoryBlockedList entries={accessoryBlockedEntries(accessoryConfiguration.blockingRequirements, allAccessoryGroups, accessoryConfiguration.groups)} onOpen={openBlockedAccessoryGroup} /> : null}
+                        {linkedMissingMessages.map((message) => <p key={message} role="status" className="text-xs font-semibold leading-5 text-amber-700">{message}</p>)}
                         {blockServerFinishAdd ? <p className="text-xs leading-5 text-amber-700">Use the local quotation builder to add linked screens with finishes.</p> : null}
                         {hasUnavailableSelectedPrice ? <p className="text-xs leading-5 text-amber-700">The selected category is unavailable for one or more selected modular items.</p> : null}
                         {missingConditionalModelSelection ? (
@@ -5504,7 +5532,7 @@ export function ProductLibrarySelector({
                                   setHistoryClientFacing(null);
                                   setIsOpen(false);
                                 }}
-                                  disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || needsUpdatedPriceDecision || hasUnavailableSelectedPrice}
+                                  disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || missingRequiredLinkedAccessory || needsUpdatedPriceDecision || hasUnavailableSelectedPrice}
                                   className="h-10 w-full bg-emerald-900 px-3 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
                                 >
                                   Add to Local Workspace
@@ -5512,7 +5540,7 @@ export function ProductLibrarySelector({
                               ) : (
                                 <button
                                   type="submit"
-                                  disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || needsUpdatedPriceDecision || hasUnavailableSelectedPrice || blockServerFinishAdd}
+                                  disabled={missingExchangeRate || missingRequiredWorkstationSelection || missingRequiredSystemSelection || missingRequiredModularSelection || missingRequiredAccessorySelection || missingRequiredLinkedAccessory || needsUpdatedPriceDecision || hasUnavailableSelectedPrice || blockServerFinishAdd}
                                   className="h-10 w-full bg-emerald-900 px-3 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-zinc-300"
                                 >
                                   Add
@@ -5522,6 +5550,7 @@ export function ProductLibrarySelector({
                                 defaultName={defaultSetupName({ mainCode: savedSetupState.mainCode, templateName: template.template_name })}
                                 state={savedSetupState}
                                 templateId={template.id}
+                                blockedReason={missingRequiredLinkedAccessory ? linkedMissingMessages[0] : null}
                               /> : null}
                             </div>
                           </div>

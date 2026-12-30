@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { unwrap } from "./format";
+import { normalizeLinkedDefaultAccessories, type LinkedDefaultAccessoryRule } from "../products/linked-default-accessories";
 
 /**
  * Claude and Linked Product Families (pedestals, screens, desk accessories linked to a desk or workstation).
@@ -15,22 +16,29 @@ type Template = { id: string; template_name: string; brand_id: string | null; is
 type LinkRow = {
   id: string; parent_template_id: string; linked_template_id: string; label: string | null; is_required: boolean; allow_multiple: boolean;
   add_to_parent_price: boolean; append_to_specification: boolean; default_qty: number | string; sort_order: number; is_active: boolean; updated_at: string;
+  default_accessories?: unknown;
 };
-const LINK_COLUMNS = "id,parent_template_id,linked_template_id,label,is_required,allow_multiple,add_to_parent_price,append_to_specification,default_qty,sort_order,is_active,updated_at";
+const LINK_COLUMNS = "id,parent_template_id,linked_template_id,label,is_required,allow_multiple,add_to_parent_price,append_to_specification,default_qty,sort_order,is_active,updated_at,default_accessories";
 
-export type LinkOptions = { label?: string | null; required?: boolean; several_allowed?: boolean; price_added_to_line?: boolean; spec_appended?: boolean; default_qty?: number; sort_order?: number };
+export type LinkOptions = {
+  label?: string | null; required?: boolean; several_allowed?: boolean; price_added_to_line?: boolean; spec_appended?: boolean; default_qty?: number; sort_order?: number;
+  /** Replaces the link's default accessory rules ([] clears them). */
+  default_accessories?: LinkedDefaultAccessoryRule[];
+};
 export type LinkChangeRequest = LinkOptions & { action: "add" | "change" | "remove"; template_id: string; linked_template_id: string };
 
 /** What the RPC gets for one link: the app form's columns, plus the link's updated_at seen at preview time. */
 export type PlannedLink = {
   op: "add" | "change" | "remove"; parent_template_id: string; linked_template_id: string; expect_updated_at: string | null;
   label?: string | null; is_required?: boolean; allow_multiple?: boolean; add_to_parent_price?: boolean; append_to_specification?: boolean; default_qty?: number; sort_order?: number;
+  default_accessories?: LinkedDefaultAccessoryRule[];
 };
 
 /** The app form's defaults for a new link (Product Setup: optional, several allowed, price and specification added, qty 0). */
 export const NEW_LINK_DEFAULTS = { label: null, is_required: false, allow_multiple: true, add_to_parent_price: true, append_to_specification: true, default_qty: 0, sort_order: 0 } as const;
 
-function view(row: Pick<LinkRow, "label" | "is_required" | "allow_multiple" | "add_to_parent_price" | "append_to_specification" | "default_qty" | "sort_order"> & { is_active?: boolean }) {
+function view(row: Pick<LinkRow, "label" | "is_required" | "allow_multiple" | "add_to_parent_price" | "append_to_specification" | "default_qty" | "sort_order"> & { is_active?: boolean; default_accessories?: unknown }) {
+  const defaults = normalizeLinkedDefaultAccessories(row.default_accessories);
   return {
     label: row.label ?? null,
     required: row.is_required,
@@ -40,6 +48,7 @@ function view(row: Pick<LinkRow, "label" | "is_required" | "allow_multiple" | "a
     default_qty: Number(row.default_qty),
     sort_order: row.sort_order,
     ...(row.is_active === undefined ? {} : { on: row.is_active }),
+    ...(defaults.length ? { default_accessories: defaults } : {}),
   };
 }
 
@@ -53,6 +62,7 @@ export function optionColumns(change: LinkOptions, base: typeof NEW_LINK_DEFAULT
   if (change.spec_appended !== undefined) given.append_to_specification = change.spec_appended;
   if (change.default_qty !== undefined) given.default_qty = change.default_qty;
   if (change.sort_order !== undefined) given.sort_order = change.sort_order;
+  if (change.default_accessories !== undefined) given.default_accessories = normalizeLinkedDefaultAccessories(change.default_accessories);
   return base ? { ...base, ...given } : given;
 }
 
@@ -103,6 +113,61 @@ export async function getTemplateLinks(client: SupabaseClient, args: { template_
   };
 }
 
+type PricingShape = { id: string; accessory_pricing?: unknown; variant_pricing?: unknown; category_pricing?: unknown };
+type RuleGroup = { id?: string; group_name?: string; items?: Array<{ id?: string; item_name?: string }>; conditional_configuration?: { applicability?: Array<{ required?: boolean; allowed_item_ids?: string[] }> } | null };
+const list = (value: unknown) => (Array.isArray(value) ? value : []) as Array<Record<string, unknown>>;
+const rowName = (row: Record<string, unknown>) => String(row.display_name ?? row.variant_name ?? row.item_name ?? row.label ?? "");
+
+/** The parent's Base / Model and Price Matrix groups and rows (any nesting the app stores). */
+function parentRows(template: PricingShape) {
+  const groupIds = new Set<string>();
+  const rows: Array<{ id: string; groupId: string | null; name: string }> = [];
+  for (const entry of [...list(template.variant_pricing), ...list(template.category_pricing)]) {
+    const items = list(entry.items);
+    if (items.length) {
+      if (entry.id) groupIds.add(String(entry.id));
+      for (const row of items) if (row.id) rows.push({ id: String(row.id), groupId: entry.id ? String(entry.id) : null, name: rowName(row) });
+    } else if (entry.id) {
+      const groupId = (entry.group_id ?? entry.category_group_id ?? null) as string | null;
+      if (groupId) groupIds.add(groupId);
+      rows.push({ id: String(entry.id), groupId, name: rowName(entry) });
+    }
+  }
+  return { groupIds, rows };
+}
+
+/** Checks default accessory rules against the linked product's accessory groups and the main product's rows. */
+export function checkDefaultAccessories(rules: LinkedDefaultAccessoryRule[], parent: PricingShape | undefined, child: PricingShape | undefined) {
+  const problems: string[] = [];
+  const notes: string[] = [];
+  const groups = list(child?.accessory_pricing) as RuleGroup[];
+  const { groupIds, rows } = parent ? parentRows(parent) : { groupIds: new Set<string>(), rows: [] };
+  rules.forEach((rule, index) => {
+    const at = `Default ${index + 1}`;
+    const group = groups.find((candidate) => candidate.id === rule.group_id);
+    if (!group) { problems.push(`${at}: the linked product has no accessory group ${rule.group_id}.`); return; }
+    const item = (group.items ?? []).find((candidate) => candidate.id === rule.item_id);
+    if (!item) { problems.push(`${at}: ${group.group_name ?? rule.group_id} has no item ${rule.item_id}.`); return; }
+    const required = (group.conditional_configuration?.applicability ?? []).filter((applicability) => applicability.required === true);
+    if (!required.length) { problems.push(`${at}: ${group.group_name ?? rule.group_id} is never required. Defaults are only for required groups; optional accessories are never added automatically.`); return; }
+    if (!required.some((applicability) => !applicability.allowed_item_ids || applicability.allowed_item_ids.includes(rule.item_id))) {
+      problems.push(`${at}: the linked product's own rules never allow ${item.item_name ?? rule.item_id} in ${group.group_name ?? rule.group_id}.`); return;
+    }
+    const unknownGroups = (rule.parent_group_ids ?? []).filter((id) => !groupIds.has(id));
+    if (unknownGroups.length) problems.push(`${at}: the main product has no group ${unknownGroups.join(", ")}.`);
+    const unknownRows = (rule.parent_row_ids ?? []).filter((id) => !rows.some((row) => row.id === id));
+    if (unknownRows.length) problems.push(`${at}: the main product has no row ${unknownRows.join(", ")}.`);
+    const matching = rows.filter((row) => (!rule.parent_group_ids?.length || (row.groupId !== null && rule.parent_group_ids.includes(row.groupId)))
+      && (!rule.parent_row_ids?.length || rule.parent_row_ids.includes(row.id))
+      && (!rule.parent_name_contains || row.name.toLowerCase().includes(rule.parent_name_contains.toLowerCase())));
+    const when = [rule.parent_name_contains ? `row name has "${rule.parent_name_contains}"` : null, rule.parent_group_ids?.length ? `group ${rule.parent_group_ids.join("/")}` : null, rule.parent_row_ids?.length ? `${rule.parent_row_ids.length} chosen rows` : null].filter(Boolean).join(", ");
+    notes.push(`${at}: ${item.item_name ?? rule.item_id} for ${group.group_name ?? rule.group_id}, ${when ? `when ${when}` : "for every model"} (${matching.length} of ${rows.length} main product rows match${rows.length ? `, for example ${matching.slice(0, 2).map((row) => row.name).join("; ") || "none"}` : ""}).`);
+    if (rows.length && !matching.length) problems.push(`${at}: no row of the main product matches its conditions.`);
+  });
+  if (rules.length) notes.push("The first matching default wins for a group. A pick the person makes always wins, and the quantity follows the linked quantity.");
+  return { problems, notes };
+}
+
 /** Checks every change against the live links and products; returns the RPC payload, before/after rows and any problems. */
 export async function planLinkChanges(client: SupabaseClient, changes: LinkChangeRequest[]) {
   if (!changes.length || changes.length > MAX_LINK_CHANGES) throw new Error(`Give 1 to ${MAX_LINK_CHANGES} link changes.`);
@@ -115,6 +180,10 @@ export async function planLinkChanges(client: SupabaseClient, changes: LinkChang
   const parentIds = [...new Set(changes.map((change) => change.template_id))];
   const existing = (unwrap(await client.from("product_template_linked_families").select(LINK_COLUMNS).in("parent_template_id", parentIds), "linked products") ?? []) as LinkRow[];
   const { byId, brandName } = await loadTemplates(client, changes.flatMap((change) => [change.template_id, change.linked_template_id]));
+  const pricingIds = [...new Set(changes.filter((change) => change.default_accessories?.length).flatMap((change) => [change.template_id, change.linked_template_id]))];
+  const pricing = pricingIds.length
+    ? new Map(((unwrap(await client.from("product_templates").select("id,accessory_pricing,variant_pricing,category_pricing").in("id", pricingIds), "products") ?? []) as PricingShape[]).map((row) => [row.id, row]))
+    : new Map<string, PricingShape>();
   const planned: PlannedLink[] = [];
   const rows: Array<Record<string, unknown>> = [];
   const problems: Array<{ product: string; linked_product: string; problem: string }> = [];
@@ -148,11 +217,17 @@ export async function planLinkChanges(client: SupabaseClient, changes: LinkChang
       entry = { op: "remove", parent_template_id: parent.id, linked_template_id: child.id, expect_updated_at: current.updated_at };
       next = { ...view(current), on: false };
     }
+    let defaultNotes: string[] = [];
+    if (change.action !== "remove" && change.default_accessories !== undefined) {
+      const checked = checkDefaultAccessories(normalizeLinkedDefaultAccessories(change.default_accessories), pricing.get(parent.id), pricing.get(child.id));
+      if (checked.problems.length) { checked.problems.forEach(fail); continue; }
+      defaultNotes = checked.notes;
+    }
     if (parent.brand_id !== child.brand_id && change.action !== "remove") {
       warnings.push(`${child.template_name} is ${brandName.get(child.brand_id ?? "") ?? "another brand"}, not ${brandName.get(parent.brand_id ?? "") ?? "the same brand"} like ${parent.template_name}. Product Setup allows this; say it to the person.`);
     }
     planned.push(entry);
-    rows.push({ ...names, action: change.action, ...(current && change.action === "add" ? { note: "Switches an old, switched-off link on again." } : {}), before: current ? view(current) : null, after: next });
+    rows.push({ ...names, action: change.action, ...(current && change.action === "add" ? { note: "Switches an old, switched-off link on again." } : {}), before: current ? view(current) : null, after: next, ...(defaultNotes.length ? { default_accessories_check: defaultNotes } : {}) });
   }
   return { planned, rows, problems, warnings };
 }
