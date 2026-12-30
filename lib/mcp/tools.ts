@@ -15,7 +15,7 @@ import { applyBrandPriceCheck, canApplyWithClaude, listClaudeChanges, previewBra
 import { listPriceListFiles, searchPriceList } from "./price-list-json";
 import { MCP_DRAFT_IMAGE_TYPES } from "../products/mcp-draft-images";
 import { canUseMcpPriceTools, checkPriceUpdateJson, getPriceUpdateKit, listPriceUpdateStatus, savePriceUpdateDraft } from "./prices";
-import { checkTemplateUpdateJson, editTemplateUpdateDraft, getTemplateUpdateKit, saveTemplateUpdateDraft } from "./template-update";
+import { addJsonToTemplateUpdateDraft, checkTemplateUpdateJson, editTemplateUpdateDraft, getTemplateUpdateKit, saveTemplateUpdateDraft } from "./template-update";
 import { getProjectPaymentStatus, getQuotationLines, getQuotationSummary, searchQuotations } from "./quotations";
 import { applyQuotationEdit, attachQuoteImage, getLineProductImages, getQuoteImageUploadLink, MAX_LAYOUT_CHANGES, previewQuotationEdit, saveLayoutChanges, saveLineReplacement, undoQuotationEdit } from "./quotation-edit";
 import { getClientHistory } from "./client-history";
@@ -378,6 +378,18 @@ const TOOLS: Tool[] = [
     allowed: canManageProductLibrary,
     writes: true,
     run: (client, args, user) => applyMaterialSwatches(client, args, user.id),
+  },
+  {
+    name: "add_json_to_template_update_draft",
+    description: "Use for \"Add More JSON\" on a product already in the app: new rows, matrices, option groups or accessory items (and their rules) from a product JSON in the same Smart Setup format. Give a changes draft (save_template_update_draft without json) and the JSON. Returns each group of the JSON with what the app's Add More JSON dialog would do (add as a new group, merge into an existing group, or skip) and its compatible groups; override with groups [{route_key, action, target_key, destination, update_rules, duplicates}] (call again with replace true). Saves only the draft. Then preview_apply_draft / apply_draft save it to the product after the person's yes; undo_claude_change puts the product back. Never removes saved rows.",
+    input: z.object({
+      draft_id: id,
+      json: z.string().min(2).max(1_500_000),
+      groups: z.array(z.object({ route_key: z.string().max(300), action: z.enum(["add", "merge", "skip"]).optional(), target_key: z.string().max(300).optional(), destination: z.enum(["base_model", "workstation", "category_matrix", "modular", "accessory", "skip"]).optional(), update_rules: z.boolean().optional(), duplicates: z.enum(["keep_existing", "use_incoming"]).optional() })).max(60).optional(),
+      replace: z.boolean().optional().describe("True replaces the added JSON already in this draft."),
+    }),
+    allowed: canManageProductLibrary,
+    run: addJsonToTemplateUpdateDraft,
   },
   {
     name: "save_brand_price_check_draft",

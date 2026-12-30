@@ -11,6 +11,8 @@ import { productChangeContext, productChangeSummary } from "./template-product-c
 import { listDraftImages } from "./draft-images";
 import { applyTemplateChangePatches, templateDraftRows, mergeTemplateChangePatches, TEMPLATE_CHANGES_MODE, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
 import { priceComponentsText, readPriceComponents } from "../products/price-components";
+import { createReviewedProductTemplateDraft } from "../products/smart-product-review";
+import { additionSummary, applyTemplateAdditions, parseAdditionJson, type AdditionChoice } from "../products/template-additions";
 
 /**
  * Claude edits an EXISTING product template through a draft: it reads the saved template as Smart Setup
@@ -192,7 +194,7 @@ export async function editTemplateUpdateDraft(client: SupabaseClient, args: { dr
   const uploaded = userId && merged.some((patch) => patch.op === "set_product_photo") ? (await listDraftImages(client, userId, data.id as string)).map((image) => image.row_id) : [];
   const check = await checkPatches(client, data.target_record_id as string, merged, uploaded);
   if (check.refused.length) return { saved: false as const, refused: check.refused.slice(0, MAX_ROWS), reason: "Some changes don't fit the saved product. Nothing was saved." };
-  await writeTemplateUpdateDraft(client, { templateId: data.target_record_id as string, title: data.title as string, payload: { mode: TEMPLATE_CHANGES_MODE, patches: merged }, checkReport: { changes_total: check.lines.length }, draftId: data.id as string });
+  await writeTemplateUpdateDraft(client, { templateId: data.target_record_id as string, title: data.title as string, payload: { mode: TEMPLATE_CHANGES_MODE, patches: merged, ...(current.additions?.length ? { additions: current.additions } : {}) }, checkReport: { changes_total: check.lines.length, ...(current.additions?.length ? { additions: current.additions.length } : {}) }, draftId: data.id as string });
   const newKeys = new Set(args.patches.map(templateChangeKey));
   const changedNow = check.lines.filter((line) => newKeys.has(line.key));
   return {
@@ -202,5 +204,44 @@ export async function editTemplateUpdateDraft(client: SupabaseClient, args: { dr
     changed_now: changedNow.slice(0, MAX_ROWS),
     open_link: templateUpdateDraftLink(data.target_record_id as string, data.id as string),
     next_step: "Show the person the changes (current and new). They see them again in the app and press Save Changes; nothing changes before that.",
+  };
+}
+
+export const MAX_ADDITIONS = 5;
+
+/**
+ * "Add More JSON" for a saved product: keeps a product JSON with new rows, option groups or rules in a pending changes
+ * draft, with the same groups and recommendations as the app's Add More JSON dialog (and the caller's choices per group).
+ * Only apply_draft saves it (preview, the person's yes, undo); the app's link does not open a draft that holds additions.
+ */
+export async function addJsonToTemplateUpdateDraft(client: SupabaseClient, args: { draft_id: string; json: string; groups?: AdditionChoice[]; replace?: boolean }) {
+  if (args.json.length > MAX_JSON_CHARS) return { saved: false as const, reason: "The JSON is larger than the app accepts (1.5 MB)." };
+  const { data, error } = await client.from("mcp_drafts").select("id,kind,status,title,payload,target_record_id").eq("id", args.draft_id).maybeSingle();
+  if (error) { console.error("[mcp] read failed", { what: "template update draft", code: error.code }); throw new Error("Could not read the draft."); }
+  if (!data || data.kind !== "template_update" || !data.target_record_id) throw new Error("Draft not found, or it is not one of your template update drafts.");
+  if (data.status !== "pending") throw new Error("This draft is no longer pending. Save a new one with save_template_update_draft.");
+  const current = templateChangesPayload(data.payload);
+  if (!current) return { saved: false as const, reason: "This draft holds a whole product JSON. Added JSON goes into a draft saved with save_template_update_draft without json." };
+  const parsed = parseAdditionJson(args.json);
+  if ("errors" in parsed) return { saved: false as const, blocking: parsed.errors.slice(0, MAX_ROWS).map((text) => trim(text, 300)), reason: "The JSON does not pass the import checks. Nothing was saved." };
+  const { workspace } = await savedWorkspace(client, data.target_record_id as string);
+  if (workspace.idGaps.rows || workspace.idGaps.groups) return { saved: false as const, reason: "Some rows of this product have no saved id yet. Ask the person to open the product and press Save Changes once." };
+  const kept = args.replace ? [] : current.additions ?? [];
+  if (kept.length >= MAX_ADDITIONS) return { saved: false as const, reason: `A draft holds at most ${MAX_ADDITIONS} added JSONs. Give replace true to start over.` };
+  // The new JSON is added after the ones already in the draft, so check it against the product as it will be then.
+  const base = applyTemplateAdditions(createReviewedProductTemplateDraft(workspace.draft), workspace.plan, kept.map((item) => ({ json: item.json, groups: item.groups as AdditionChoice[] | undefined })));
+  if (base.problems.length) return { saved: false as const, problems: base.problems.slice(0, MAX_ROWS), reason: "An earlier added JSON in this draft no longer fits. Give replace true to start over." };
+  const summary = additionSummary(base.draft, base.plan, parsed.draft, args.groups);
+  if (summary.problems.length) return { saved: false as const, problems: summary.problems.slice(0, MAX_ROWS), groups: summary.groups.slice(0, MAX_ROWS), reason: "Some choices don't fit. Nothing was saved." };
+  let json: Record<string, unknown>;
+  try { json = JSON.parse(args.json) as Record<string, unknown>; } catch { return { saved: false as const, reason: "Send the JSON as strict JSON (no comments or trailing commas). Nothing was saved." }; }
+  const additions = [...kept, { json, ...(args.groups?.length ? { groups: args.groups } : {}) }];
+  await writeTemplateUpdateDraft(client, { templateId: data.target_record_id as string, title: data.title as string, payload: { mode: TEMPLATE_CHANGES_MODE, patches: current.patches, additions }, checkReport: { changes_total: current.patches.length, additions: additions.length }, draftId: data.id as string });
+  return {
+    saved: true as const,
+    draft_id: data.id,
+    added_json_total: additions.length,
+    groups: summary.groups.slice(0, MAX_ROWS),
+    next_step: "Each group shows what Add More JSON would do (add as a new group, merge into an existing group, or skip), as the app's dialog recommends. To change a choice, call again with replace true and groups [{route_key, action, target_key, destination, update_rules, duplicates}]. Then preview_apply_draft with this draft_id shows every new row and price, and apply_draft saves it after the person's yes. The app's link does not open a draft with added JSON.",
   };
 }

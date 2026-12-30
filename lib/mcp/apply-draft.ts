@@ -9,6 +9,7 @@ import { headlessSmartSetupSave, savedTemplateSmartWorkspace, type SavedTemplate
 import type { ProductTemplateDraft } from "../products/product-template-draft";
 import type { SmartSetupReviewRoutingPlan } from "../products/smart-product-review-routing";
 import { claudeRowImageTargets } from "../products/template-change-images";
+import { applyTemplateAdditions, type AdditionChoice } from "../products/template-additions";
 import { applyTemplateChangePatches, isRowChangePatch, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
 import { isProductChangePatch, planProductChanges, productPhotoSlotField, resolveSubCategory, type ProductChangeCategory, type ProductChangePatch } from "../products/template-product-changes";
 import { isApplicabilityPatch, planApplicabilityChanges } from "../products/template-applicability-changes";
@@ -313,6 +314,16 @@ async function planChanges(client: SupabaseClient, draft: DraftRow, userId: stri
     next.optionGroups = next.optionGroups.map((group) => { const rule = rules.results.find((item) => item.groupId === group.id); return rule ? { ...group, conditionalConfiguration: rule.conditionalConfiguration } : group; });
     plan.routes = plan.routes.map((route) => { const rule = rules.results.find((item) => route.key === `option:${item.groupId}`); return rule ? { ...route, accessory: rule.accessory } : route; });
   }
+  // Add More JSON parts, after the small changes, exactly as the app's dialog adds them.
+  let final = next, finalPlan = plan;
+  const additions = payload.additions ?? [];
+  if (additions.length) {
+    try {
+      const added = applyTemplateAdditions(next, plan, additions.map((item) => ({ json: item.json, groups: item.groups as AdditionChoice[] | undefined })));
+      problems.push(...added.problems);
+      final = added.draft; finalPlan = added.plan;
+    } catch (error) { problems.push(`Added JSON can't be used: ${error instanceof Error ? error.message : "unknown error"}`); }
+  }
   const pictures = await draftPictures(client, userId, draft.id);
   const uploaded = pictures.map((picture) => picture.rowId);
   const productPatches = chosen.filter((patch): patch is ProductChangePatch => isProductChangePatch(patch));
@@ -322,13 +333,13 @@ async function planChanges(client: SupabaseClient, draft: DraftRow, userId: stri
 
   let result: ReturnType<typeof headlessSmartSetupSave> | null = null;
   try {
-    result = headlessSmartSetupSave(saved, { draft: reviewedProductTemplateDraftForApply(next), plan, subgroupAssignments: canonicalSubgroupsForSmartSetupApply(next, plan, workspace.subgroups ?? {}), snapshotTexts: texts });
+    result = headlessSmartSetupSave(saved, { draft: reviewedProductTemplateDraftForApply(final), plan: finalPlan, subgroupAssignments: canonicalSubgroupsForSmartSetupApply(final, finalPlan, workspace.subgroups ?? {}), snapshotTexts: texts });
   } catch (error) { problems.push(`The app's save refuses these changes: ${error instanceof Error ? error.message : "unknown error"}`); }
 
   // Row photos: rows without a picture by default; saved pictures only when asked, as the app's Use ticked.
   const existingRefs = (unwrap(await client.from("product_template_row_references").select("pricing_type,group_id,row_id").eq("template_id", template.id), "the row pictures") ?? []) as Array<{ pricing_type: string; group_id: string; row_id: string }>;
   const rowImages = pictures.filter((picture) => !isMcpDraftProductImage(picture.rowId));
-  const placement = result ? placeRowPictures(reviewed, workspace.plan, rowImages, result.columns) : { pictures: [], lost: [] };
+  const placement = result ? placeRowPictures(additions.length ? final : reviewed, additions.length ? finalPlan : workspace.plan, rowImages, result.columns) : { pictures: [], lost: [] };
   const wantedPhotos = args.photo_row_ids?.length ? new Set(args.photo_row_ids) : null;
   const rowPictures = placement.pictures.map((picture) => ({ ...picture, replaces: existingRefs.some((ref) => ref.pricing_type === picture.pricingType && ref.group_id === picture.groupId && ref.row_id === picture.rowId) }))
     .filter((picture) => wantedPhotos ? wantedPhotos.has(picture.rowId) : (!picture.replaces || args.replace_saved_pictures === true));
@@ -364,7 +375,7 @@ async function planChanges(client: SupabaseClient, draft: DraftRow, userId: stri
   const changes = result ? pricingChanges(saved, result.columns) : null;
   if (changes?.removed.length) problems.push(`These saved rows would be removed, and Claude never removes rows: ${changes.removed.slice(0, 10).join("; ")}.`);
   const lines = [...product.lines, ...rowResult.lines, ...rules.lines];
-  if (!chosen.length && !rowPictures.length) problems.push("Nothing to save: no changes or photos are chosen.");
+  if (!chosen.length && !rowPictures.length && !additions.length) problems.push("Nothing to save: no changes, added JSON or photos are chosen.");
   const pricesChanged = Boolean(changes?.prices.length);
   return {
     draft, newProduct: false, template, templateId: template.id, columns, side, rowPictures, productPhotos, problems, notes,
@@ -374,6 +385,7 @@ async function planChanges(client: SupabaseClient, draft: DraftRow, userId: stri
       changes_total: lines.length,
       changes: lines.slice(0, MAX_ROWS).map((line) => ({ key: line.key, what: line.what, where: line.where, current: line.current, new: line.new })),
       all_change_keys: payload.patches.map(templateChangeKey),
+      ...(additions.length ? { added_json: additions.length, added_json_note: "Rows, groups and rules from the added JSON are saved as the app's Add More JSON adds them; see rows_added and groups_changed." } : {}),
       sections_saved: result?.changedSections ?? [],
       ...(changes ? {
         rows_added: changes.added.slice(0, MAX_ROWS), prices_changed: changes.prices.slice(0, MAX_ROWS), prices_changed_total: changes.prices.length,
