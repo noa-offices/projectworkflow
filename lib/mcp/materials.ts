@@ -18,7 +18,7 @@ type GroupRow = { id: string; brand_id: string; group_name: string; description:
 type MaterialRow = { id: string; material_code: string | null; material_name: string; material_category: string | null; material_collection: string | null; is_active: boolean };
 
 export type MaterialBatchItem = { key: string; code?: string; name: string; grade?: string; collection?: string; colour?: string; description?: string };
-export type MaterialBatchPayload = { brand_id: string; group_id?: string; new_group_name?: string; materials: MaterialBatchItem[]; skipped?: Array<{ key: string; name: string; reason: string }> };
+export type MaterialBatchPayload = { brand_id: string; group_id?: string; new_group_name?: string; materials: MaterialBatchItem[]; skipped?: Array<{ key: string; name: string; reason: string }>; /** Existing materials of the group whose swatch Claude replaces (apply_material_swatches); their images use row_id @swatch-<id>. */ swatch_material_ids?: string[] };
 
 export function materialDraftLink(draftId: string): string {
   return `https://erp.noaoffices.com/products/materials/claude/${draftId}`;
@@ -59,7 +59,7 @@ export async function listMaterialGroups(client: SupabaseClient, args: { brand_i
 }
 
 /** save_material_batch_draft: new materials for ONE group of ONE brand, as a draft the person adds in the app. */
-export async function saveMaterialBatchDraft(client: SupabaseClient, args: { brand_id: string; group_id?: string; new_group_name?: string; materials: MaterialBatchItem[]; draft_id?: string }) {
+export async function saveMaterialBatchDraft(client: SupabaseClient, args: { brand_id: string; group_id?: string; new_group_name?: string; materials: MaterialBatchItem[]; draft_id?: string; swatch_material_ids?: string[] }) {
   if (Boolean(args.group_id) === Boolean(args.new_group_name?.trim())) return { saved: false as const, reason: "Give either group_id (an existing group of this brand) or new_group_name, not both." };
   const brand = unwrap(await client.from("brands").select("id,name").eq("id", args.brand_id).maybeSingle(), "the brand") as { id: string; name: string } | null;
   if (!brand) return { saved: false as const, reason: "No brand with that id is visible to you. Use list_brands." };
@@ -72,7 +72,10 @@ export async function saveMaterialBatchDraft(client: SupabaseClient, args: { bra
     const { data } = await client.from("brand_material_groups").select("id,group_name").eq("brand_id", brand.id).ilike("group_name", args.new_group_name!.trim()).limit(1);
     if (data?.length) return { saved: false as const, reason: `${brand.name} already has a group named ${(data[0] as { group_name: string }).group_name}. Use its group_id ${(data[0] as { id: string }).id}.` };
   }
-  if (!args.materials.length || args.materials.length > MATERIAL_BATCH_MAX) return { saved: false as const, reason: `Give 1 to ${MATERIAL_BATCH_MAX} materials.` };
+  const swatchIds = [...new Set(args.swatch_material_ids ?? [])];
+  if (swatchIds.length && !group) return { saved: false as const, reason: "Swatches can only be replaced for materials of an existing group: give group_id." };
+  if (swatchIds.length > MATERIAL_BATCH_MAX) return { saved: false as const, reason: `At most ${MATERIAL_BATCH_MAX} swatches in one draft.` };
+  if ((!args.materials.length && !swatchIds.length) || args.materials.length > MATERIAL_BATCH_MAX) return { saved: false as const, reason: `Give 1 to ${MATERIAL_BATCH_MAX} materials, or swatch_material_ids.` };
   const keys = new Set<string>();
   for (const item of args.materials) {
     if (!KEY.test(item.key) || keys.has(item.key)) return { saved: false as const, reason: `Each material needs its own key of lowercase letters, digits and dashes (bad or repeated: ${item.key}).` };
@@ -87,12 +90,13 @@ export async function saveMaterialBatchDraft(client: SupabaseClient, args: { bra
     if (duplicate) { skipped.push({ key: item.key, name: item.name, reason: `Already in ${group?.group_name ?? "this list"}${duplicate.material_code ? ` as ${duplicate.material_code}` : ""}.` }); continue; }
     materials.push({ key: item.key, code: clean(item.code, 60), name: item.name.trim().slice(0, 200), grade: clean(item.grade, 60), collection: clean(item.collection, 120), colour: clean(item.colour, 60), description: clean(item.description, 500) });
   }
-  if (!materials.length) return { saved: false as const, reason: "Every material is already in the library, so nothing was saved.", skipped };
-  const payload: MaterialBatchPayload = { brand_id: brand.id, ...(group ? { group_id: group.id } : { new_group_name: args.new_group_name!.trim().slice(0, 120) }), materials, ...(skipped.length ? { skipped } : {}) };
-  const title = `${brand.name} · ${group?.group_name ?? payload.new_group_name} · ${materials.length} material${materials.length === 1 ? "" : "s"}`.slice(0, 200);
+  if (swatchIds.some((id) => !existing.some((row) => row.id === id))) return { saved: false as const, reason: `Every swatch_material_ids entry must be a material of ${group?.group_name ?? "this group"} (list_material_groups / find_finishes).` };
+  if (!materials.length && !swatchIds.length) return { saved: false as const, reason: "Every material is already in the library, so nothing was saved.", skipped };
+  const payload: MaterialBatchPayload = { brand_id: brand.id, ...(group ? { group_id: group.id } : { new_group_name: args.new_group_name!.trim().slice(0, 120) }), materials, ...(skipped.length ? { skipped } : {}), ...(swatchIds.length ? { swatch_material_ids: swatchIds } : {}) };
+  const title = `${brand.name} · ${group?.group_name ?? payload.new_group_name} · ${materials.length ? `${materials.length} material${materials.length === 1 ? "" : "s"}` : ""}${materials.length && swatchIds.length ? " + " : ""}${swatchIds.length ? `${swatchIds.length} swatch${swatchIds.length === 1 ? "" : "es"}` : ""}`.slice(0, 200);
   const { data, error } = await client.rpc("mcp_save_draft", {
     p_kind: "material_batch", p_title: title, p_payload: payload,
-    p_check_report: { materials: materials.length, skipped: skipped.length, new_group: !group },
+    p_check_report: { materials: materials.length, skipped: skipped.length, new_group: !group, swatches: swatchIds.length },
     p_brand_id: brand.id, p_focus: null, p_draft_id: args.draft_id ?? null,
     // mcp_drafts.target_record_id points at product_templates, so a group id can't go there. The group is in payload.group_id.
     p_target_record_id: null,
@@ -103,8 +107,9 @@ export async function saveMaterialBatchDraft(client: SupabaseClient, args: { bra
     draft_id: data,
     materials: materials.length,
     ...(skipped.length ? { skipped } : {}),
-    open_link: materialDraftLink(data),
-    next_step: "Upload a cropped swatch for each material with get_draft_image_upload_links (row_id = the material's key, one square image each), or attach_draft_image. Then give the person open_link: they check the swatches and press Add to library; the materials are added as confirmed. Nothing is in the library before that.",
+    ...(swatchIds.length ? { swatches_to_replace: swatchIds.length, swatch_step: "Upload one square swatch per material with row_id @swatch-<material id> (get_draft_image_upload_links or attach_draft_image), then preview_material_swatches and, after the person's yes, apply_material_swatches." } : {}),
+    ...(materials.length ? { open_link: materialDraftLink(data) } : {}),
+    next_step: !materials.length ? "Upload the swatches (row_id @swatch-<material id>), then call preview_material_swatches with this draft_id." : "Upload a cropped swatch for each material with get_draft_image_upload_links (row_id = the material's key, one square image each), or attach_draft_image. Then give the person open_link: they check the swatches and press Add to library; the materials are added as confirmed. Nothing is in the library before that.",
   };
 }
 

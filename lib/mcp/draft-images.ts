@@ -57,7 +57,9 @@ async function ownPendingProductDraft(client: SupabaseClient, draftId: string, u
   if (data.kind === "material_batch") {
     // A material draft's rows are its materials; each key gets one swatch.
     const materials = Array.isArray((data.payload as { materials?: unknown } | null)?.materials) ? (data.payload as { materials: Array<{ key?: unknown }> }).materials : [];
-    return { id: data.id as string, kind: "material_batch" as const, rowIds: new Set(materials.map((item) => item.key).filter((key): key is string => typeof key === "string")) };
+    // Existing materials whose swatch is replaced (apply_material_swatches) take row_id @swatch-<material id>.
+    const swatches = Array.isArray((data.payload as { swatch_material_ids?: unknown } | null)?.swatch_material_ids) ? (data.payload as { swatch_material_ids: unknown[] }).swatch_material_ids : [];
+    return { id: data.id as string, kind: "material_batch" as const, rowIds: new Set([...materials.map((item) => item.key), ...swatches.map((id) => typeof id === "string" ? `@swatch-${id}` : null)].filter((key): key is string => typeof key === "string")) };
   }
   const { imageHints: _hints, ...productJson } = (data.payload && typeof data.payload === "object" ? data.payload : {}) as Record<string, unknown>;
   const ids = new Set<string>();
@@ -72,7 +74,7 @@ function unknownRows(rowIds: string[], known: Set<string>, kind: DraftKind = "pr
 }
 
 function unknownRowReason(kind: DraftKind): string {
-  if (kind === "material_batch") return "These row ids are not material keys of the draft. Use each material's key.";
+  if (kind === "material_batch") return "These row ids are not material keys of the draft. Use each material's key, or @swatch-<material id> for a material in swatch_material_ids.";
   if (kind === "quote_picks") return "These row ids are not manual item keys of the picks draft. Use each manual item's key (custom-1 ...) from save_quote_picks_draft.";
   if (kind === "template_update") return "These row ids are not rows or accessory items of the saved product (or the id is used twice). Use the ids from get_template_update_kit with rows_only, @product-1 to @product-20 for product photos (then set_product_photo in edit_template_update_draft), or @page-1 to @page-2000 for whole price list pages to crop from.";
   return "These row ids are not in the draft's JSON. Use the exact id of each row or option item, @product-1 to @product-20 for the product's own reference images, or @page-1 to @page-2000 for whole price list pages to crop from.";
