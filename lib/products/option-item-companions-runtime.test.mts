@@ -316,7 +316,9 @@ test("display: the option_item group appears once, in the normal list, and not i
   assert.ok(client.includes("ordinaryOptionGroupIds={ordinaryOptionGroupIds}"));
   // Optional companions are listed with the optional items and select at the derived quantity.
   assert.ok(client.includes('evaluation.role === "companion" && !evaluation.required ? "accessory" : evaluation.role'));
-  assert.ok(client.includes("evaluation.fixedQuantity !== null ? evaluation.fixedQuantity"));
+  // The tick fill is shared with simulate_configuration (lib/products/accessory-tick).
+  assert.ok(client.includes("accessoryCheckboxTick(evaluation, { itemId, checked: event.target.checked, isRequired, currentQuantity: quantity, ordinaryOptionGroupIds })"));
+  assert.ok(readFileSync("lib/products/accessory-tick.ts", "utf8").includes("evaluation.fixedQuantity"));
   // The Structural Support path is untouched.
   assert.ok(client.includes('kind: "option_item" as const'));
   assert.ok(client.indexOf("<StructuralSupportFields") < client.indexOf("{usesVariantPricing ?"));

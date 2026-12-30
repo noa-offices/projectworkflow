@@ -335,7 +335,8 @@ test("selector wiring: starter hint, max 1 input, replace handler, and disabled 
   assert.ok(client.includes("excludesBaseModels ? BASE_MODEL_DISABLED_NOTE : pricingModes.reason") && client.includes("excludesBaseModels ? MODULAR_DISABLED_NOTE : pricingModes.reason"));
   assert.ok(client.includes("onClick={clearModularSelection}") && client.includes("onClick={clearBaseModelSelection}"));
   assert.equal(client.split("Clear selection</button>").length - 1, 3, "Base / Model, modular items and the Price Matrix note each have one");
-  assert.ok(client.includes("modular_excludes_base_models: sourceGroup.modular_excludes_base_models === true"));
+  // The configurator's modular groups moved to lib/products/configurator-pricing-rows (shared with simulate_configuration).
+  assert.ok(readFileSync("lib/products/configurator-pricing-rows.ts", "utf8").includes("modular_excludes_base_models: sourceGroup.modular_excludes_base_models === true"));
   // One pricing mode per line: choosing a base size / matrix row clears the modular items (three guarded call sites, only for a template that offers both modes).
   assert.equal(client.split("clearModularSelection()").length - 1, 3);
   assert.equal(client.split("pricingModes.exclusive && nextRowId) clearModularSelection()").length - 1 + client.split("pricingModes.exclusive && nextRow?.id) clearModularSelection()").length - 1 + client.split("if (pricingModes.exclusive) clearModularSelection();").length - 1, 3, "every call is guarded by the mode check");

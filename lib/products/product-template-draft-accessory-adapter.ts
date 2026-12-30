@@ -70,7 +70,7 @@ function selectionIsSafe(group: ProductTemplateDraftOptionGroup) {
     (mode === "required_choose_at_least_one" && minSelections === 1 && maxSelections === null);
 }
 
-function reviewedConfiguration(route: SmartSetupReviewRoutingPlan["routes"][number] | undefined) {
+export function reviewedConfiguration(route: SmartSetupReviewRoutingPlan["routes"][number] | undefined) {
   const accessory = route?.accessory;
   if (!accessory) return undefined;
   // A plain group (role accessory, no rules) needs no conditional configuration; "required_at_least_one" only carries group_is_required.
