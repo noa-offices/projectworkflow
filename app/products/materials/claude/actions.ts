@@ -2,12 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { requireProductLibraryManager } from "@/lib/auth";
-import { duplicateOf, parseMaterialBatchPayload } from "@/lib/mcp/materials";
+import { MATERIAL_DRAFT_REVIEW_STATUS, duplicateOf, parseMaterialBatchPayload } from "@/lib/mcp/materials";
 import { MCP_DRAFT_IMAGE_BUCKET, latestMcpDraftImages, mcpDraftImageFolder } from "@/lib/products/mcp-draft-images";
 import { createClient } from "@/lib/supabase/server";
 
 // Adds Claude's material draft to the Brand Material Library as the person pressing the button: a few materials per call,
-// each marked Needs review, with its swatch copied from the private draft folder to the library's images.
+// saved as confirmed (the person checked the swatches on the draft page), with its swatch copied from the private draft folder to the library's images.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PER_CALL = 20;
 
@@ -17,7 +17,7 @@ async function load(draftId: string) {
   if (!UUID.test(draftId)) throw Error("Draft not found.");
   await requireProductLibraryManager();
   const client = await createClient();
-  const { data: draft } = await client.from("mcp_drafts").select("id,kind,status,payload,created_by,target_record_id").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; payload: unknown; created_by: string; target_record_id: string | null }>();
+  const { data: draft } = await client.from("mcp_drafts").select("id,kind,status,payload,created_by").eq("id", draftId).maybeSingle<{ id: string; kind: string; status: string; payload: unknown; created_by: string }>();
   if (!draft || draft.kind !== "material_batch") throw Error("Draft not found.");
   if (draft.status !== "pending") throw Error("These materials were already added or discarded.");
   const payload = parseMaterialBatchPayload(draft.payload);
@@ -25,8 +25,8 @@ async function load(draftId: string) {
   return { client, draft, payload };
 }
 
-/** The group the materials go into: the draft's group, or the new group (made once, then kept on the draft). Same brand only. */
-async function targetGroup(client: Awaited<ReturnType<typeof createClient>>, draftId: string, brandId: string, groupId: string | null, newName: string | undefined) {
+/** The group the materials go into: the draft's group, or the new group (made once, found again by name on later steps). Same brand only. */
+async function targetGroup(client: Awaited<ReturnType<typeof createClient>>, brandId: string, groupId: string | null, newName: string | undefined) {
   if (groupId) {
     const { data } = await client.from("brand_material_groups").select("id,brand_id,is_active").eq("id", groupId).maybeSingle<{ id: string; brand_id: string; is_active: boolean }>();
     if (!data || !data.is_active) throw Error("The material group is no longer available.");
@@ -42,13 +42,12 @@ async function targetGroup(client: Awaited<ReturnType<typeof createClient>>, dra
     if (error || !data) throw Error("The new material group could not be created.");
     id = data.id;
   }
-  await client.from("mcp_drafts").update({ target_record_id: id }).eq("id", draftId).eq("status", "pending");
   return id;
 }
 
 export async function addMaterialBatchStepAction(draftId: string, offset: number): Promise<MaterialBatchStep> {
   const { client, draft, payload } = await load(draftId);
-  const groupId = await targetGroup(client, draftId, payload.brand_id, payload.group_id ?? draft.target_record_id, payload.new_group_name);
+  const groupId = await targetGroup(client, payload.brand_id, payload.group_id ?? null, payload.new_group_name);
   const slice = payload.materials.slice(Math.max(0, offset), Math.max(0, offset) + PER_CALL);
   const { data: existingRows } = await client.from("brand_materials").select("id,material_code,material_name,material_category,material_collection,is_active").eq("material_group_id", groupId).limit(5000);
   const existing = (existingRows ?? []) as Parameters<typeof duplicateOf>[1];
@@ -72,7 +71,7 @@ export async function addMaterialBatchStepAction(draftId: string, offset: number
       }
     }
     const { error } = await client.from("brand_materials").insert({
-      brand_id: payload.brand_id, material_group_id: groupId, review_status: "needs_review",
+      brand_id: payload.brand_id, material_group_id: groupId, review_status: MATERIAL_DRAFT_REVIEW_STATUS,
       material_code: item.code ?? null, material_name: item.name, material_category: item.grade ?? null, material_collection: item.collection ?? null,
       color_family: item.colour ?? null, description: item.description ?? null, image_url: imageUrl, image_alt: imageUrl ? item.name : null,
       sort_order: offset + index, is_active: true,
