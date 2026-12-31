@@ -92,7 +92,8 @@ test("connector set_width_check: Save Changes on screen saves it; simulate_confi
   const patch = { op: "set_width_check" as const, group_id: "topsides", width_check: ELITE_WIDTH_CHECK };
   const { lines, refused } = applyTemplateChangePatches(body, [patch]);
   assert.deepEqual(refused, []);
-  assert.deepEqual(lines.map((line) => [line.what, line.current, line.new]), [["Width check", null, "adds lowcab + mediumcab + addlow + addmedium; 22 cabinet widths; 10 tops 90-270 cm"]]);
+  assert.deepEqual(lines.map((line) => [line.what, line.current]), [["Width check", null]]);
+  assert.match(String(lines[0].new), /^adds lowcab \+ mediumcab \+ addlow \+ addmedium; 22 cabinet widths; 10 tops 90-270 cm\. Changed: r044 450 mm, .*s615 2700 mm$/);
   // Save Changes writes it through the same adapter, editor and server parser.
   const mapped = mapDraftOptionGroupsToAccessories(body as never, workspace.plan).groups;
   const html = renderToStaticMarkup(createElement(tables.AccessoryPricingTable, { ...common, rows: mapped as never }));

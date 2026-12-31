@@ -9,6 +9,8 @@ import { isProductChangePatch, planProductChanges, type ProductChangePatch } fro
 import { isApplicabilityPatch, planApplicabilityChanges, savedOptionGroupRules } from "../products/template-applicability-changes";
 import { productChangeContext, productChangeSummary } from "./template-product-context";
 import { listDraftImages } from "./draft-images";
+import { isCabinetWidthsPatch, resolveCabinetWidthsPatch, type CabinetWidthsPatch } from "../products/template-change-patches";
+import { readWidthCheck, type WidthCheck } from "../products/cabinet-width-check";
 import { applyTemplateChangePatches, templateDraftRows, mergeTemplateChangePatches, TEMPLATE_CHANGES_MODE, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
 import { priceComponentsText, readPriceComponents } from "../products/price-components";
 import { createReviewedProductTemplateDraft } from "../products/smart-product-review";
@@ -184,6 +186,22 @@ async function saveTemplateChangesDraft(client: SupabaseClient, args: { template
   };
 }
 
+async function resolveCabinetWidths(client: SupabaseClient, templateId: string, pending: readonly TemplateChangePatch[], patches: ReadonlyArray<TemplateChangePatch | CabinetWidthsPatch>): Promise<TemplateChangePatch[]> {
+  if (!patches.some(isCabinetWidthsPatch)) return patches as TemplateChangePatch[];
+  const { workspace } = await savedWorkspace(client, templateId);
+  const checks = new Map<string, WidthCheck | null>(workspace.draft.optionGroups.map((group) => [group.id, group.widthCheck ?? null]));
+  for (const patch of pending) if (patch.op === "set_width_check") checks.set(patch.group_id, readWidthCheck(patch.width_check));
+  return patches.map((patch) => {
+    if (!isCabinetWidthsPatch(patch)) {
+      if (patch.op === "set_width_check") checks.set(patch.group_id, readWidthCheck(patch.width_check));
+      return patch;
+    }
+    const resolved = resolveCabinetWidthsPatch(patch, checks.get(patch.group_id) ?? null);
+    checks.set(patch.group_id, readWidthCheck(resolved.width_check));
+    return resolved;
+  });
+}
+
 /**
  * Small changes to a saved product by id, kept in a pending "changes" template update draft. Each
  * call adds to the draft's changes (the same field again replaces the earlier change). Saves only
@@ -196,13 +214,15 @@ export async function editTemplateUpdateDraft(client: SupabaseClient, args: { dr
   if (data.status !== "pending") throw new Error("This draft is no longer pending. Save a new one with save_template_update_draft.");
   const current = templateChangesPayload(data.payload);
   if (!current) return { saved: false as const, reason: "This draft holds a whole product JSON. Small changes work on drafts saved with save_template_update_draft without json." };
-  const merged = mergeTemplateChangePatches(current.patches, args.patches);
+  // set_cabinet_widths changes some widths: turn it into the group's whole set_width_check (pending change first, else saved).
+  const incoming = await resolveCabinetWidths(client, data.target_record_id as string, current.patches, args.patches as Array<TemplateChangePatch | CabinetWidthsPatch>);
+  const merged = mergeTemplateChangePatches(current.patches, incoming);
   if (merged.length > MAX_PATCHES) return { saved: false as const, reason: `A draft holds at most ${MAX_PATCHES} changes.` };
   const uploaded = userId && merged.some((patch) => patch.op === "set_product_photo") ? (await listDraftImages(client, userId, data.id as string)).map((image) => image.row_id) : [];
   const check = await checkPatches(client, data.target_record_id as string, merged, uploaded);
   if (check.refused.length) return { saved: false as const, refused: check.refused.slice(0, MAX_ROWS), reason: "Some changes don't fit the saved product. Nothing was saved." };
   await writeTemplateUpdateDraft(client, { templateId: data.target_record_id as string, title: data.title as string, payload: { mode: TEMPLATE_CHANGES_MODE, patches: merged, ...(current.additions?.length ? { additions: current.additions } : {}) }, checkReport: { changes_total: check.lines.length, ...(current.additions?.length ? { additions: current.additions.length } : {}) }, draftId: data.id as string });
-  const newKeys = new Set(args.patches.map(templateChangeKey));
+  const newKeys = new Set(incoming.map(templateChangeKey));
   const changedNow = check.lines.filter((line) => newKeys.has(line.key));
   return {
     saved: true as const,
