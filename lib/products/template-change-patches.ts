@@ -13,6 +13,19 @@ import { priceComponentsText, readPriceComponents } from "./price-components";
 import { formatCm, readWidthCheck, widthCheckProblems, type WidthCheck } from "./cabinet-width-check";
 import { LEGACY_BASE_MODEL_GROUP_ID } from "./base-model-pricing-groups";
 
+/** ". Changed: r056 900 mm, s603 2700 mm, x044 cleared" (first 40 changes), or "" when only the group list changed. */
+export function widthCheckChanges(current: WidthCheck | null, next: WidthCheck) {
+  const changes: string[] = [];
+  const compare = (before: Record<string, number>, after: Record<string, number>) => {
+    for (const [id, mm] of Object.entries(after)) if (before[id] !== mm) changes.push(`${id} ${mm} mm${before[id] !== undefined ? ` (was ${before[id]})` : ""}`);
+    for (const id of Object.keys(before)) if (!(id in after)) changes.push(`${id} cleared`);
+  };
+  compare(current?.span_mm ?? {}, next.span_mm);
+  compare(current?.required_span_mm ?? {}, next.required_span_mm);
+  if (!changes.length) return "";
+  return `. Changed: ${changes.slice(0, 40).join(", ")}${changes.length > 40 ? ` and ${changes.length - 40} more` : ""}`;
+}
+
 /** "adds lowcab + addlow; 22 cabinet widths; tops 90-270 cm" */
 export function widthCheckText(check: WidthCheck) {
   const tops = Object.values(check.required_span_mm);
@@ -33,6 +46,34 @@ export type TemplateRowChangePatch =
   /** A top group's cabinet width check (lib/products/cabinet-width-check); null removes it. Warning only. */
   | { op: "set_width_check"; group_id: string; width_check: { sum_group_ids: string[]; span_mm: Record<string, number>; required_span_mm: Record<string, number> } | null };
 export type TemplateChangePatch = TemplateRowChangePatch | ProductChangePatch | ApplicabilityPatch;
+
+/**
+ * Connector input only: change some cabinet widths of a top's width check without resending the rest. It is turned into
+ * one set_width_check (the whole check) against the saved product and the draft's pending changes, so the draft keeps
+ * one change per top group. mm null clears a value; sum_group_ids, when given, replaces the list.
+ */
+export type CabinetWidthsPatch = {
+  op: "set_cabinet_widths";
+  group_id: string;
+  sum_group_ids?: string[];
+  widths?: Array<{ row_id: string; mm: number | null }>;
+  top_widths?: Array<{ item_id: string; mm: number | null }>;
+};
+
+export function isCabinetWidthsPatch(value: unknown): value is CabinetWidthsPatch {
+  return Boolean(value) && typeof value === "object" && (value as Json).op === "set_cabinet_widths" && typeof (value as Json).group_id === "string";
+}
+
+/** The set_width_check a set_cabinet_widths makes, from the group's current check (pending change first, else saved). */
+export function resolveCabinetWidthsPatch(patch: CabinetWidthsPatch, current: WidthCheck | null): Extract<TemplateRowChangePatch, { op: "set_width_check" }> {
+  const spans = { ...(current?.span_mm ?? {}) };
+  const tops = { ...(current?.required_span_mm ?? {}) };
+  for (const entry of patch.widths ?? []) { if (entry.mm === null) delete spans[entry.row_id]; else spans[entry.row_id] = entry.mm; }
+  for (const entry of patch.top_widths ?? []) { if (entry.mm === null) delete tops[entry.item_id]; else tops[entry.item_id] = entry.mm; }
+  const sumGroupIds = patch.sum_group_ids ?? current?.sum_group_ids ?? [];
+  const empty = !sumGroupIds.length && !Object.keys(spans).length && !Object.keys(tops).length;
+  return { op: "set_width_check", group_id: patch.group_id, width_check: empty ? null : { sum_group_ids: sumGroupIds, span_mm: spans, required_span_mm: tops } };
+}
 
 export function isRowChangePatch(patch: TemplateChangePatch): patch is TemplateRowChangePatch {
   return !isProductChangePatch(patch) && !isApplicabilityPatch(patch);
@@ -158,7 +199,7 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
       const problems = widthCheckProblems(patch.width_check, rowsByGroup, patch.group_id, new Set(arr(group.items).map((item) => String(item.id ?? ""))));
       const next = readWidthCheck(patch.width_check);
       if (problems.length || !next) { refused.push(`set_width_check "${patch.group_id}": ${(problems.length ? problems : ["nothing to set"]).slice(0, 6).join(" ")}`); continue; }
-      lines.push({ key, what: "Width check", where: `Accessory: ${String(group.label ?? group.id)}`, current: current ? widthCheckText(current) : null, new: widthCheckText(next) });
+      lines.push({ key, what: "Width check", where: `Accessory: ${String(group.label ?? group.id)}`, current: current ? widthCheckText(current) : null, new: `${widthCheckText(next)}${widthCheckChanges(current, next)}` });
       group.widthCheck = next;
       continue;
     }
