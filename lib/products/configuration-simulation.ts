@@ -19,6 +19,7 @@ import { validateModularCompositionGroups } from "./modular-composition";
 import { resolveMainAccessoryTargets } from "./main-accessory-targets";
 import { mixedProductFamilies } from "./product-family-options";
 import type { LinkedParentRow } from "./linked-default-accessories";
+import { evaluateWidthChecks, widthCheckWarnings } from "./cabinet-width-check";
 import { accessorySuggestedQuantities, nextSuggestedQuantityFills, refreshSuggestedQuantities, type SuggestedQuantityFills } from "./suggested-accessory-quantities";
 import { configuratorModes } from "../quotations/configurator-choosers";
 import { activeBaseModelPricingGroups, isSystemBaseRow, nativeBaseModelTargets, nativeSystemState, normalizeSystemQuantity, remapBaseModelTargetsToOwnerGroups } from "../quotations/native-system-base";
@@ -367,6 +368,14 @@ export function simulateConfiguration(input: SimulationInput) {
     ...linkedMissing,
     ...(derived.hasUnavailableSelectedPrice ? ["The selected category is unavailable for one or more selected rows."] : []),
   ];
+  // The top's cabinet width check: a warning for NOA users only, never in blocked_by (Add stays enabled).
+  const widthChecks = evaluateWidthChecks({
+    groups: groups.filter((group) => evaluation.groups.some((entry) => entry.groupId === group.id && entry.visible) || !group.conditional_configuration),
+    targets: rules.targets,
+    targetQuantities: Object.fromEntries(derived.selectedModularItems.map((item) => [accessoryApplicabilityTargetKey({ kind: "modular" as const, group_id: item.groupId, row_id: item.id }), item.qty])),
+    activeQuantities: evaluation.activeQuantities,
+    rowName: (rowId) => rowId === derived.selectedVariantRow?.id ? pricingDisplayName(derived.selectedVariantRow) || undefined : undefined,
+  });
   const rowCurrency = normalizeCurrency(price.buckets.rowCurrency);
   const lines = [
     ...(price.lines.modularSummary.length ? price.lines.modularSummary.map((line) => ({ kind: "module", label: line.label, code: line.supplierCode, qty: line.qty, unit_price: line.unitPrice, total: line.total, currency: line.currency }))
@@ -395,6 +404,8 @@ export function simulateConfiguration(input: SimulationInput) {
     })),
     ...(unknownLinks.length ? { unknown_link_ids: unknownLinks } : {}),
     messages: blockedBy,
+    ...(widthChecks.length ? { width_check: widthChecks.map((check) => ({ group_id: check.groupId, group: check.groupName, status: check.status, counter: check.counter, ...(check.warning ? { warning: check.warning } : {}) })) } : {}),
+    ...(widthCheckWarnings(widthChecks).length ? { warnings: widthCheckWarnings(widthChecks) } : {}),
     add_to_local_workspace: { enabled: blockedBy.length === 0, ...(blockedBy.length ? { blocked_by: blockedBy } : {}) },
     price: {
       status: price.status,

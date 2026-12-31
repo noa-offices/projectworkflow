@@ -5,6 +5,7 @@ import { directMatrixRowPrice, routeDraftPriceMatrices } from "./product-templat
 import { allowUnlistedItems } from "./accessory-conditional-configuration-ui-state";
 import { smartReviewMatrixOverrides, smartReviewRuleTarget, smartReviewSelectionContract, type SmartReviewRule, type SmartSetupReviewRoutingPlan } from "./smart-product-review-routing";
 import { persistedPriceComponents } from "./price-components";
+import type { WidthCheck } from "./cabinet-width-check";
 
 type AccessoryGroup = {
   id: string;
@@ -16,6 +17,8 @@ type AccessoryGroup = {
   price_categories?: Array<{ id: string; label: string }>;
   items: Array<{ id: string; item_name: string; supplier_price_list_code: string; price: number | null; prices?: Record<string, number | null>; currency?: string; dimension?: string; specification: string; is_active: boolean; sort_order: number; role?: "companion" | "structural_support"; compatible_targets?: StructuralSupportCompatibleTarget[] }>;
   conditional_configuration?: { role: "accessory" | "conditional_option" | "companion"; selection: "unrestricted" | "exactly_one" | "at_least_one" | "choose_multiple"; applicability: AccessoryModelApplicabilityRule[] };
+  /** Cabinet width check of a top group (lib/products/cabinet-width-check); warning only. */
+  width_check?: WidthCheck;
 };
 
 export function mapReviewedRule(rule: SmartReviewRule): AccessoryModelApplicabilityRule {
@@ -119,6 +122,7 @@ export function mapDraftOptionGroupsToAccessories(draft: ProductTemplateDraft, r
       // Safety net: an item that is in no explicit allowed-item list would be hidden on every model, so it joins every list.
       ...(configuration ? { conditional_configuration: { ...configuration, applicability: allowUnlistedItems(configuration.applicability, group.items.map((item) => item.id)) } } : {}),
       items: group.items.map((item, itemIndex) => mapItem(item, item.price, itemIndex, warnings, "Accessory item")),
+      ...(group.widthCheck ? { width_check: structuredClone(group.widthCheck) } : {}),
     }];
   });
   const matrixOverrides = reviewedPlan ? smartReviewMatrixOverrides(reviewedPlan) : {};

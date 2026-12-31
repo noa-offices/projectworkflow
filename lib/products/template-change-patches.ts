@@ -10,6 +10,15 @@
 import { isProductChangePatch, productChangeKey, type ProductChangePatch } from "./template-product-changes";
 import { isApplicabilityPatch, type ApplicabilityPatch } from "./template-applicability-changes";
 import { priceComponentsText, readPriceComponents } from "./price-components";
+import { formatCm, readWidthCheck, widthCheckProblems, type WidthCheck } from "./cabinet-width-check";
+import { LEGACY_BASE_MODEL_GROUP_ID } from "./base-model-pricing-groups";
+
+/** "adds lowcab + addlow; 22 cabinet widths; tops 90-270 cm" */
+export function widthCheckText(check: WidthCheck) {
+  const tops = Object.values(check.required_span_mm);
+  const range = tops.length ? `${formatCm(Math.min(...tops))}${tops.length > 1 && Math.max(...tops) !== Math.min(...tops) ? `-${formatCm(Math.max(...tops))}` : ""} cm` : "none";
+  return `adds ${check.sum_group_ids.join(" + ")}; ${Object.keys(check.span_mm).length} cabinet widths; ${tops.length} tops ${range}`;
+}
 
 /** Row-level patches; product-level ones (sub categories, photos) are in template-product-changes. */
 export type TemplateRowChangePatch =
@@ -20,7 +29,9 @@ export type TemplateRowChangePatch =
   /** The supplier lines the row's one price is built from (code + quantity). An empty list removes the parts. */
   | { op: "set_price_components"; row_id: string; parts: Array<{ code: string; quantity: number }> }
   /** The row's own supplier price list code (the starter code for a row with parts). Office use only; never on client documents. */
-  | { op: "set_supplier_code"; row_id: string; code: string };
+  | { op: "set_supplier_code"; row_id: string; code: string }
+  /** A top group's cabinet width check (lib/products/cabinet-width-check); null removes it. Warning only. */
+  | { op: "set_width_check"; group_id: string; width_check: { sum_group_ids: string[]; span_mm: Record<string, number>; required_span_mm: Record<string, number> } | null };
 export type TemplateChangePatch = TemplateRowChangePatch | ProductChangePatch | ApplicabilityPatch;
 
 export function isRowChangePatch(patch: TemplateChangePatch): patch is TemplateRowChangePatch {
@@ -53,6 +64,7 @@ function isPatch(value: unknown): value is TemplateChangePatch {
   if (patch.op === "set_row_active") return typeof patch.row_id === "string" && typeof patch.active === "boolean";
   if (patch.op === "set_price_components") return typeof patch.row_id === "string" && Array.isArray(patch.parts);
   if (patch.op === "set_supplier_code") return typeof patch.row_id === "string" && typeof patch.code === "string";
+  if (patch.op === "set_width_check") return typeof patch.group_id === "string" && (patch.width_check === null || (Boolean(patch.width_check) && typeof patch.width_check === "object" && !Array.isArray(patch.width_check)));
   return false;
 }
 
@@ -65,6 +77,7 @@ export function templateChangeKey(patch: TemplateChangePatch): string {
   if (patch.op === "set_row_text") return `text:${patch.row_id}:${patch.field}`;
   if (patch.op === "set_price_components") return `parts:${patch.row_id}`;
   if (patch.op === "set_supplier_code") return `code:${patch.row_id}`;
+  if (patch.op === "set_width_check") return `width:${patch.group_id}`;
   return `active:${patch.row_id}`;
 }
 
@@ -123,6 +136,30 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
       if (group) { lines.push({ key, what: "Group name", where: String(group.label ?? group.id), current: shown(group.label), new: patch.name }); group.label = patch.name; }
       else if (baseRows.length) { lines.push({ key, what: "Group name", where: `Base / Model (${baseRows.length} rows)`, current: shown(baseRows[0].groupLabel), new: patch.name }); baseRows.forEach((row) => { row.groupLabel = patch.name; }); }
       else refused.push(`rename_group: no group "${patch.group_id}".`);
+      continue;
+    }
+    if (patch.op === "set_width_check") {
+      const group = arr(body.optionGroups).find((item) => item.id === patch.group_id);
+      if (!group) { refused.push(`set_width_check: no option group "${patch.group_id}".`); continue; }
+      const current = readWidthCheck(group.widthCheck);
+      if (patch.width_check === null) {
+        if (!current) { refused.push(`set_width_check: "${patch.group_id}" has no width check to remove.`); continue; }
+        lines.push({ key, what: "Width check", where: `Accessory: ${String(group.label ?? group.id)}`, current: widthCheckText(current), new: null });
+        delete group.widthCheck;
+        continue;
+      }
+      const rowsByGroup = new Map<string, Set<string>>();
+      for (const { row, groupId } of templateDraftRows(body)) {
+        const id = String(row.id ?? "");
+        const owner = groupId ?? (arr(pricing.baseModelRows).includes(row) ? LEGACY_BASE_MODEL_GROUP_ID : arr(pricing.workstationRows).includes(row) ? "workstation" : null);
+        if (!id || !owner) continue;
+        const set = rowsByGroup.get(owner) ?? new Set<string>(); set.add(id); rowsByGroup.set(owner, set);
+      }
+      const problems = widthCheckProblems(patch.width_check, rowsByGroup, patch.group_id, new Set(arr(group.items).map((item) => String(item.id ?? ""))));
+      const next = readWidthCheck(patch.width_check);
+      if (problems.length || !next) { refused.push(`set_width_check "${patch.group_id}": ${(problems.length ? problems : ["nothing to set"]).slice(0, 6).join(" ")}`); continue; }
+      lines.push({ key, what: "Width check", where: `Accessory: ${String(group.label ?? group.id)}`, current: current ? widthCheckText(current) : null, new: widthCheckText(next) });
+      group.widthCheck = next;
       continue;
     }
     const found = findRows(body, patch.row_id);

@@ -86,6 +86,7 @@ import type { ProductTemplateSubgroupReferencePreview } from "@/lib/products/pro
 import type { AccessoryGroupEvaluation } from "@/lib/products/accessory-conditional-configuration";
 import { filterCompatibleBaseModelGroups, unionStructuralSupportCompatibleTargets } from "@/lib/products/structural-support-compatibility";
 import { defaultProductAccessoryQuantities, evaluateProductAccessorySelection } from "@/lib/quotations/product-accessory-configuration";
+import { evaluateWidthChecks, type WidthCheckResult } from "@/lib/products/cabinet-width-check";
 import { accessorySuggestedQuantities, nextSuggestedQuantityFills, refreshSuggestedQuantities, type SuggestedQuantityFills } from "@/lib/products/suggested-accessory-quantities";
 import { accessoryOptionLabel } from "@/lib/quotations/accessory-option-label";
 import { activeModularGroups, activeWorkstationPricingGroups } from "@/lib/products/configurator-pricing-rows";
@@ -554,7 +555,10 @@ function AccessoryConfigurationFields({
   categoryChoice,
   mainCategory,
   onCategoryChange,
+  widthChecks,
 }: {
+  /** Cabinet width check per top group (warning only; Add stays enabled). Absent = unchanged display. */
+  widthChecks?: readonly WidthCheckResult[];
   /** Linked-product popup only: required items that cannot be removed. Absent = unchanged standalone display. */
   lockedItemIds?: ReadonlySet<string>;
   categoryChoice: (groupId: string, itemId: string) => string | undefined;
@@ -616,6 +620,12 @@ function AccessoryConfigurationFields({
           return (
             <fieldset key={group.id} data-accessory-group={group.id} className="border border-zinc-200 bg-zinc-50 p-2">
               <AccessoryGroupHeader expanded={expanded} groupName={group.group_name} itemCount={items.length} required={evaluation.required} chooseOne={evaluation.maxSelections === 1} selectedCount={selectedCount} onToggle={() => onGroupExpandedChange(group.id, !expanded)} />
+              {widthChecks?.filter((check) => check.groupId === group.id).map((check) => (
+                <div key={check.groupId} data-width-check={check.status} className={`mt-1 border px-2 py-1 text-[11px] ${check.warning ? "border-amber-300 bg-amber-50 text-amber-800" : "border-zinc-200 bg-white text-zinc-700"}`}>
+                  <span className="font-semibold">{check.counter}</span>
+                  {check.warning ? <span className="ml-1">· {check.warning} You can still add it.</span> : check.status === "ok" ? <span className="ml-1 text-emerald-700">· fits</span> : null}
+                </div>
+              ))}
               {expanded && exactlyOne ? (<>
                 <select
                   value={selectedId}
@@ -2201,6 +2211,15 @@ export function ProductLibrarySelector({
                   const conditionalFieldEvaluations = accessoryConfiguration.groups.filter((evaluation) =>
                     allAccessoryGroups.some((group) => group.id === evaluation.groupId && Boolean(group.conditional_configuration) && (ordinaryOptionGroupIds.has(group.id) || !group.conditional_configuration?.applicability.some((rule) => rule.target?.kind === "option_item"))),
                   );
+                  // The top's cabinet width check (warning only, never blocks; shown to NOA users, never on client documents).
+                  // Recalculated on every render, so a new main product, quantity or top updates it at once.
+                  const widthChecks = evaluateWidthChecks({
+                    groups: allAccessoryGroups,
+                    targets: selectedMainAccessoryTargets,
+                    targetQuantities: accessoryTargetQuantities,
+                    activeQuantities: accessoryConfiguration.activeQuantities,
+                    rowName: (rowId) => rowId === selectedVariantRow?.id ? (selectedVariantRow.display_name || selectedVariantRow.variant_name || undefined) : undefined,
+                  });
                   const ownAccessoryGroupStates = [
                     ...conditionalFieldEvaluations.filter((evaluation) => evaluation.visible).map((evaluation) => ({ id: evaluation.groupId, required: evaluation.required, chooseOne: evaluation.maxSelections === 1, selectedCount: evaluation.selectedItemIds.length })),
                     ...accessoryGroups.map((group) => ({ id: group.id, required: group.group_is_required, chooseOne: false, selectedCount: group.items.filter((item) => (templatePricingAccessoryQuantities[item.id ?? item.item_name ?? ""] ?? 0) > 0).length })),
@@ -3873,6 +3892,7 @@ export function ProductLibrarySelector({
                           onRefresh={(quantities) => setPricingAccessoryQuantities((current) => ({ ...current, [template.id]: quantities }))}
                         />
                         <AccessoryConfigurationFields
+                          widthChecks={widthChecks}
                           evaluations={conditionalFieldEvaluations}
                           ordinaryOptionGroupIds={ordinaryOptionGroupIds}
                           groups={allAccessoryGroups}

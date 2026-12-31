@@ -11,6 +11,7 @@ import { smartReviewSelectionContract, type SmartReviewRoute } from "./smart-pro
 import { isApplicabilityPatch, planApplicabilityChanges } from "./template-applicability-changes";
 import { isRowChangePatch, type TemplateChangePatch } from "./template-change-patches";
 import { readPriceComponents } from "./price-components";
+import { readWidthCheck } from "./cabinet-width-check";
 
 type Json = Record<string, unknown>;
 export type SavedPricing = { variant_pricing?: unknown; category_pricing?: unknown; accessory_pricing?: unknown; desking_size_pricing?: unknown };
@@ -40,6 +41,15 @@ export function applyChangesToSavedPricing(saved: SavedPricing, workspace: { dra
       if (groups.length !== 1) { leftOut.push(`rename_group ${patch.group_id}: no single saved group with this id.`); continue; }
       groups[0].node.group_name = patch.name;
       used.push(`rename_group ${patch.group_id}`);
+      continue;
+    }
+    if (patch.op === "set_width_check") {
+      // Checked by applyTemplateChangePatches when the draft was saved; put on the saved accessory group as Save Changes does.
+      const group = (Array.isArray(pricing.accessory_pricing) ? pricing.accessory_pricing as Json[] : []).find((entry) => entry.id === patch.group_id);
+      if (!group) { leftOut.push(`set_width_check ${patch.group_id}: no saved accessory group with this id.`); continue; }
+      const check = patch.width_check ? readWidthCheck(patch.width_check) : null;
+      if (check) group.width_check = check; else delete group.width_check;
+      used.push(`set_width_check ${patch.group_id}`);
       continue;
     }
     const rows = findById(pricing, patch.row_id).filter((entry) => !entry.group);

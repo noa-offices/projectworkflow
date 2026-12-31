@@ -221,6 +221,7 @@ export async function priceQuoteItem(client: SupabaseClient, args: {
     unit_price: price.sourceTotals.map((line) => `${line.currency} ${line.amount}`).join(" + "),
     unit_price_aed: aed.totalAed ?? null,
     ...(aed.missing.length ? { no_default_rate_for: aed.missing } : {}),
+    ...(price.warnings?.length ? { warnings: price.warnings, warnings_note: "Warnings only (for example cabinets that don't fill the chosen top): the item can still be added. Tell the person; never put them in the specification." } : {}),
     note: "Unit price for qty 1 with the product's default required options, before any quotation discount. Use it in the picks table; the quotation itself recalculates when it is created.",
   };
 }
