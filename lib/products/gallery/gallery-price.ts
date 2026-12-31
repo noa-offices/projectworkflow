@@ -10,6 +10,7 @@ import { activeBaseModelPricingGroups, isSystemBaseRow, nativeBaseModelTargets, 
 import { evaluateProductAccessorySelection } from "@/lib/quotations/product-accessory-configuration";
 import { effectiveRequiredQuantities, requiredComponentTriggerKey } from "@/lib/quotations/required-component-overrides";
 import { baseModelPriceOrDefault, roundSourceAmount } from "@/lib/quotations/source-price-components";
+import { evaluateWidthChecks, widthCheckWarnings } from "@/lib/products/cabinet-width-check";
 import { evaluateSetup, type SetupTemplateInput } from "../saved-setups/replay";
 import { completeGalleryRecipe, neutralSpecOverrides } from "./gallery";
 
@@ -30,7 +31,7 @@ export type GalleryPriceContext = {
   materialIds?: readonly string[];
 };
 export type RecipePrice =
-  | { status: "priced"; sourceTotals: Array<{ currency: string; amount: number }> }
+  | { status: "priced"; sourceTotals: Array<{ currency: string; amount: number }>; /** Warnings only (cabinet width check); the line is still added. Never shown to clients. */ warnings?: string[] }
   | { status: "needs_configure"; reason: string; /** What the check found, when it can say (replay problems, rule messages). */ problems?: string[] };
 
 type PricingRow = {
@@ -301,7 +302,13 @@ export function priceRecipe(template: GalleryPriceTemplate, rawRecipe: unknown, 
         }
       }
     }
-    return { status: "priced", sourceTotals: [...totals].map(([currency, amount]) => ({ currency, amount })) };
+    // The top's cabinet width check warns only: the quotation still adds the line.
+    const warnings = widthCheckWarnings(evaluateWidthChecks({
+      groups: authoritative.map((group) => ({ id: group.id, group_name: group.group_name, width_check: (group as { width_check?: unknown }).width_check, items: group.items })),
+      targets, targetQuantities, activeQuantities: final.activeQuantities,
+      rowName: (rowId) => rowId === variant?.id ? String(variant.display_name || variant.variant_name || "") || undefined : undefined,
+    }));
+    return { status: "priced", sourceTotals: [...totals].map(([currency, amount]) => ({ currency, amount })), ...(warnings.length ? { warnings } : {}) };
   } catch {
     return needs("unresolved_choices");
   }

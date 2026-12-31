@@ -1,3 +1,4 @@
+import { readWidthCheck } from "./cabinet-width-check";
 import { defaultCurrency, normalizeCurrency } from "../currencies";
 import {
   parseAccessoryConfigurationGroups,
@@ -47,7 +48,7 @@ function meaningfulItem(row: ReturnType<typeof normalizeItem>) {
 function normalizeGroups(groups: AccessoryConfigurationGroup[]) {
   const groupedRows = groups.filter((row) => row.group_name || row.items);
   const flatRows = groups.filter((row) => !row.group_name && !row.items);
-  const normalized = groupedRows.map((row, index) => ({
+  const normalized = groupedRows.map(({ width_check: rawWidthCheck, ...row }, index) => ({
     ...row,
     id: typeof row.id === "string" && row.id ? row.id : `add-on-group-${index}`,
     group_name: typeof row.group_name === "string" && row.group_name.trim() ? row.group_name.trim() : "Accessories",
@@ -56,7 +57,9 @@ function normalizeGroups(groups: AccessoryConfigurationGroup[]) {
     is_active: row.is_active !== false,
     ...(Array.isArray(row.price_categories) ? { price_categories: row.price_categories.flatMap((category) => typeof category?.id === "string" && category.id.trim() && typeof category?.label === "string" && category.label.trim() ? [{ id: category.id.trim(), label: category.label.trim() }] : []) } : {}),
     items: (row.items ?? []).map(normalizeItem).filter(meaningfulItem),
-  }));
+    // A top group's cabinet width check, explicit values only (lib/products/cabinet-width-check).
+    ...(readWidthCheck(rawWidthCheck) ? { width_check: readWidthCheck(rawWidthCheck)! } : {}),
+  } as AccessoryConfigurationGroup & { items: ReturnType<typeof normalizeItem>[] }));
 
   if (flatRows.length) {
     normalized.push({

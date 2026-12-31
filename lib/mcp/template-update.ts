@@ -41,6 +41,12 @@ function changeLine(patch: ManufacturerFieldPatch) {
   };
 }
 
+/** Saved cabinet width checks of top groups (set_width_check changes them). */
+function widthChecksOf(draft: { optionGroups: Array<{ id: string; label: string | null; widthCheck?: unknown }> }) {
+  const checks = draft.optionGroups.flatMap((group) => group.widthCheck ? [{ group_id: group.id, group: group.label ?? group.id, width_check: group.widthCheck }] : []);
+  return checks.length ? { width_checks: checks } : {};
+}
+
 export async function getTemplateUpdateKit(client: SupabaseClient, args: { template_id: string; rows_only?: boolean; offset?: number }) {
   const { template, workspace } = await savedWorkspace(client, args.template_id);
   if (args.rows_only) {
@@ -52,7 +58,7 @@ export async function getTemplateUpdateKit(client: SupabaseClient, args: { templ
       ...partsInfo(row),
     }));
     const offset = args.offset ?? 0;
-    return { template_id: template.id, name: template.template_name, product: productChangeSummary(await productChangeContext(client, args.template_id)), option_group_rules: offset ? undefined : savedOptionGroupRules(workspace.draft, workspace.plan.routes), rows_total: rows.length, rows: rows.slice(offset, offset + ROWS_PAGE), offset, how_to_use: "Row and accessory item ids of the saved product, and its sub categories and photos. Use the ids as row_id for row images in a template update draft saved without json, and in edit_template_update_draft (which also changes sub categories, sub category photos and product photos)." };
+    return { template_id: template.id, name: template.template_name, product: productChangeSummary(await productChangeContext(client, args.template_id)), option_group_rules: offset ? undefined : savedOptionGroupRules(workspace.draft, workspace.plan.routes), ...(offset ? {} : widthChecksOf(workspace.draft)), rows_total: rows.length, rows: rows.slice(offset, offset + ROWS_PAGE), offset, how_to_use: "Row and accessory item ids of the saved product, and its sub categories and photos. Use the ids as row_id for row images in a template update draft saved without json, and in edit_template_update_draft (which also changes sub categories, sub category photos and product photos)." };
   }
   return {
     template_id: template.id,
@@ -61,6 +67,7 @@ export async function getTemplateUpdateKit(client: SupabaseClient, args: { templ
     current_template_json: JSON.stringify(workspace.draft),
     product: productChangeSummary(await productChangeContext(client, args.template_id)),
     option_group_rules: savedOptionGroupRules(workspace.draft, workspace.plan.routes),
+    ...widthChecksOf(workspace.draft),
     product_note: "Sub categories, photos and the option group rules of the saved product (option_group_rules) are not in current_template_json. Change them with edit_template_update_draft on a draft saved without json.",
   };
 }

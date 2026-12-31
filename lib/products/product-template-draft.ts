@@ -23,6 +23,7 @@ import {
   type StructuralSupportCompatibleTargetKind,
 } from "./accessory-conditional-configuration";
 import { LEGACY_BASE_MODEL_GROUP_ID } from "./base-model-pricing-groups";
+import { readWidthCheck, widthCheckProblems, type WidthCheck } from "./cabinet-width-check";
 import { parseSupportedCurrency, type SupportedCurrency } from "../currencies";
 
 export const PRODUCT_TEMPLATE_DRAFT_VERSION = 1 as const;
@@ -259,6 +260,11 @@ export type ProductTemplateDraftOptionGroup = {
   priceCategories?: ProductTemplateDraftOptionPriceCategory[];
   items: ProductTemplateDraftCategoryPricedOptionItem[];
   conditionalConfiguration?: AccessoryConditionalConfiguration;
+  /**
+   * Optional cabinet width check for a top that spans a run of cabinets (warning only, never blocks), saved as
+   * the group's width_check: { sum_group_ids, span_mm, required_span_mm } (lib/products/cabinet-width-check).
+   */
+  widthCheck?: WidthCheck;
 };
 
 export type ProductTemplateDraftMaterialSuggestion = ProductTemplateDraftReferences & {
@@ -902,6 +908,23 @@ export function normalizeProductTemplateDraft(input: unknown, { pricesOnly = fal
     };
   });
   uniqueIds(optionGroups.map((group) => group.id), "draft.optionGroups", issues);
+  // Cabinet width check on a top group: its groups, rows and items must exist in this product.
+  const rowsByGroup = new Map<string, Set<string>>();
+  const addRow = (groupId: string | null | undefined, rowId: string) => { if (!groupId) return; const set = rowsByGroup.get(groupId) ?? new Set<string>(); set.add(rowId); rowsByGroup.set(groupId, set); };
+  baseModelRows.forEach((row) => addRow(row.groupId ?? LEGACY_BASE_MODEL_GROUP_ID, row.id));
+  workstationRows.forEach((row) => addRow("workstation", row.id));
+  priceMatrices.forEach((matrix) => matrix.rows.forEach((row) => addRow(matrix.id, row.id)));
+  modularGroups.forEach((group) => draftModularRows(group).forEach((row) => addRow(group.id, row.id)));
+  optionGroups.forEach((group) => group.items.forEach((item) => addRow(group.id, item.id)));
+  (Array.isArray(root.optionGroups) ? root.optionGroups as unknown[] : []).forEach((value, index) => {
+    const raw = value && typeof value === "object" ? (value as Record<string, unknown>).widthCheck : undefined;
+    const group = optionGroups[index];
+    if (raw === undefined || raw === null || !group) return;
+    const problems = widthCheckProblems(raw, rowsByGroup, group.id, new Set(group.items.map((item) => item.id)));
+    problems.forEach((problem) => error(issues, `draft.optionGroups[${index}].widthCheck`, problem));
+    const check = readWidthCheck(raw);
+    if (!problems.length && check) (group as ProductTemplateDraftOptionGroup).widthCheck = check;
+  });
   const materialSuggestions = array(root.materialSuggestions, "draft.materialSuggestions", issues).map((value, index) => {
     const item = object(value, `draft.materialSuggestions[${index}]`, issues);
     return { id: requiredId(item.id, `draft.materialSuggestions[${index}].id`, issues), label: nullableText(item.label, `draft.materialSuggestions[${index}].label`, issues), notes: nullableText(item.notes, `draft.materialSuggestions[${index}].notes`, issues), ...references(item, `draft.materialSuggestions[${index}]`, issues) };

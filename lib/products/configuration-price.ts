@@ -96,6 +96,8 @@ export type AccessoryPricingRow = {
   is_active?: boolean;
   sort_order?: number;
   conditional_configuration?: AccessoryConditionalConfiguration;
+  /** Top group only: cabinet width check (lib/products/cabinet-width-check). Warns, never blocks. */
+  width_check?: unknown;
   subgroups?: Array<{ id: string; subgroup_name: string; sort_order: number; is_active: boolean; row_ids: string[] }>;
 };
 
@@ -273,6 +275,8 @@ export function activeAccessoryRows(rows?: AccessoryPricingRow[] | null): Array<
       default_item_ids: (group.default_item_ids ?? []).filter((id) => activeItems.some((item) => item.id === id)),
       price_categories: group.price_categories,
       conditional_configuration: group.conditional_configuration,
+      // The top's cabinet width check (warning only, lib/products/cabinet-width-check).
+      ...(group.width_check !== undefined ? { width_check: group.width_check } : {}),
       is_active: group.is_active !== false,
       sort_order: numberValue(group.sort_order, groupIndex),
       subgroups,

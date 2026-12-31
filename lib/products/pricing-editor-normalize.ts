@@ -8,6 +8,7 @@ import type { BaseModelPricingSubgroup } from "./base-model-pricing-groups";
 import { parseAccessoryConfigurationGroups, type AccessoryConditionalConfiguration } from "./accessory-conditional-configuration";
 import { reviewImportantRequirements } from "./smart-product-review";
 import { persistedPriceComponents } from "./price-components";
+import { readWidthCheck } from "./cabinet-width-check";
 
 /**
  * Row and group shapes of the Product Template pricing editors, and the pure normalizers they use
@@ -87,6 +88,8 @@ export type AccessoryPricingRow = {
   is_active?: boolean;
   sort_order?: number;
   conditional_configuration?: AccessoryConditionalConfiguration;
+  /** Top group only: cabinet width check (lib/products/cabinet-width-check). Warns, never blocks. */
+  width_check?: unknown;
   subgroups?: BaseModelPricingSubgroup[];
 };
 
@@ -236,6 +239,7 @@ export function normalizeAccessoryGroup(row: AccessoryPricingRow, index: number)
     ...(row.price_categories?.length ? { price_categories: row.price_categories.map((category) => ({ ...category })) } : {}),
     items: (row.items?.length ? row.items : flatItem).map(normalizeAccessoryItem),
     ...(row.conditional_configuration ? { conditional_configuration: row.conditional_configuration } : {}),
+    ...(readWidthCheck(row.width_check) ? { width_check: readWidthCheck(row.width_check) } : {}),
     ...(row.subgroups ? { subgroups: row.subgroups.map((subgroup) => ({ ...subgroup, row_ids: [...subgroup.row_ids] })) } : {}),
   };
 }

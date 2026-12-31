@@ -97,7 +97,7 @@ export async function simulateConfigurationTool(client: SupabaseClient, args: Si
     ...shown,
     quotation_price_check: serverPrice
       ? serverPrice.status === "priced"
-        ? { status: "priced", totals: serverPrice.sourceTotals }
+        ? { status: "priced", totals: serverPrice.sourceTotals, ...(serverPrice.warnings?.length ? { warnings: serverPrice.warnings } : {}) }
         : { status: "would not add", reason: serverPrice.reason, ...(serverPrice.problems?.length ? { problems: serverPrice.problems } : {}) }
       : "Not run with a draft: the quotation prices the saved product.",
     not_simulated: "Exchange rates, announced price changes, finishes, accessory price category picks and workstation component add-ons are not part of this check. Saves nothing.",
