@@ -43,7 +43,7 @@ export function brandPriceTargets(templates: ProductPriceInput[], components: Re
       // Parts apply only to a row's one plain price; anywhere else they are reported, never ignored, so the row cannot match one code.
       const components: { components?: TargetComponent[]; components_invalid?: string } = parts.kind === "none" ? {}
         : parts.kind === "invalid" ? { components_invalid: parts.reason }
-        : physicalField !== "price" || column ? { components_invalid: "Parts can only be set on a row with one price." }
+        : physicalField !== "price" && !column ? { components_invalid: "Parts can only be set on a row with one price or on a row priced per category." }
         : { components: parts.parts.map((part) => ({ code: normalizeManufacturerCode(part.code), raw_code: part.code, quantity: part.quantity })) };
       targets.push({ ...components, key, template_id: template.id, template_name: template.template_name, brand_id: template.brand_id, architecture, group_id: groupId, row_id: rowId, column_id: columnId, dimension: column?.dimension_code ?? "", price_field: priceField, physical_field: physicalField, code: normalizeManufacturerCode(rawCode), raw_code: rawCode, price: number(column ? prices[column.id] : row[physicalField]), currency, pricing_version: String(template.pricing_version), label: text(row.variant_name ?? row.item_name ?? row.label ?? row.component_name ?? template.template_name), ...(column?.label?.trim() ? { dimension_label: column.label } : {}) });
     };

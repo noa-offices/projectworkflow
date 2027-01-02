@@ -157,6 +157,10 @@ export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTar
  * chosen family, tier). Only then is the row compared with the sum of part price x quantity. A missing part makes the row "not in the
  * supplier list"; an unclear or invalid part makes it unclear. No partial sum is ever given as the supplier price.
  */
+function columnNamesTier(label: string, tier: string) {
+  const wanted = tier.trim().toLowerCase();
+  return wanted !== "" && label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).at(-1) === wanted;
+}
 function partsMatch(target: PriceTarget, bySourceCode: Map<string, SourceIdentity[]>, rules: DimensionRule[], familyScope?: ReadonlyMap<string, ReadonlySet<string>>): PriceMatch {
   const key = `parts:${target.key}`;
   const base = { key, source: null, targets: [target], candidate_shared: false };
@@ -169,7 +173,10 @@ function partsMatch(target: PriceTarget, bySourceCode: Map<string, SourceIdentit
       return !family || scope!.has(supplierFamilyKey(family.family));
     });
     const view = (source: SourceIdentity): SourceIdentity => scope?.size && supplierDimensionFamily(source.dimension) ? { ...source, dimension: plainSupplierDimension(source.dimension) } : source;
-    const fits = candidates.filter((source) => mappedDimension(view(source), target, rules) === target.dimension || directTierMatch(view(source), target, rules));
+    const exact = candidates.filter((source) => mappedDimension(view(source), target, rules) === target.dimension || directTierMatch(view(source), target, rules));
+    // A category cell ("CAT B") takes the part's tier named by its column label (tier "B"), when exactly one tier fits.
+    const byColumn = !exact.length && target.column_id && target.dimension_label ? candidates.filter((source) => columnNamesTier(target.dimension_label!, plainSupplierDimension(view(source).raw_dimension ?? view(source).dimension))) : [];
+    const fits = exact.length ? exact : byColumn;
     const part = { code: component.raw_code, quantity: component.quantity };
     if (!candidates.length) { parts.push({ ...part, price: null, currency: null, found: "missing" }); continue; }
     if (fits.length !== 1) { parts.push({ ...part, price: null, currency: null, found: "unclear" }); continue; }
