@@ -67,15 +67,21 @@ export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTar
     // Missing means no Supplier identity exists for the code: any identity with this code represents its Products, whatever mapping remains unresolved.
     candidates.forEach((target) => represented.add(target.key));
     if (source.issues.length || source.price === null) return { ...base, classification: "invalid_source" };
-    const binding = bindingIndex.get(JSON.stringify([comparisonCode(source.code), source.price_field, source.dimension]));
+    const saved = bindingIndex.get(JSON.stringify([comparisonCode(source.code), source.price_field, source.dimension]));
+    // Window only: a saved link whose rows are all gone (archived product, row off or removed) is free, so the opened product can link the line again.
+    const binding = saved && openedTemplateId !== undefined && candidates.length && !saved.target_keys.some((key) => byKey.has(key)) ? undefined : saved;
     let found: PriceTarget[];
     if (binding) {
       viaBinding.add(source.key);
       found = binding.target_keys.flatMap((key) => byKey.has(key) ? [byKey.get(key)!] : []);
-      // Window only: the saved link reaches other products (or rows that are off) while the opened one has rows of this code. List them as unclear, never leave them out.
+      // Window only: the saved link reaches other products while the opened one has rows of this code. List them as unclear, never leave them out,
+      // and offer one shared link over the linked rows and this product's rows in the same price column (same dimension), when all read one price.
       if (openedTemplateId !== undefined && !found.some((target) => target.template_id === openedTemplateId) && candidates.length) {
         candidates.forEach((target) => represented.add(target.key));
-        return { ...base, classification: "ambiguous", targets: [...found, ...candidates], linked_elsewhere: found.length ? [...new Set(found.map((target) => target.template_name))] : ["a row that is off or removed"] };
+        const alike = found.length === binding.target_keys.length && !found.some(hasParts) ? candidates.filter((target) => found.some((linked) => linked.dimension === target.dimension)) : [];
+        const shareTargets = alike.length ? [...found, ...alike] : [];
+        const shareable = shareTargets.length >= 2 && !source.issues.length && source.price !== null && !sharedBaselineDrift(shareTargets) && shareTargets.every((target) => target.currency === source.currency);
+        return { ...base, classification: "ambiguous", targets: [...found, ...candidates], linked_elsewhere: [...new Set(found.map((target) => target.template_name))], ...(shareable ? { share_targets: shareTargets } : {}) };
       }
       if (found.length !== binding.target_keys.length || !found.length) return { ...base, classification: "ambiguous", targets: found };
       // A saved link to a row priced from parts would compare (and apply) one code against the whole row: never resolve it.

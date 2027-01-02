@@ -70,6 +70,8 @@ export type PriceMatch = { key: string; source: SourceIdentity | null; targets: 
   parts_note?: string;
   /** Supplier price lines window only: the saved link of this supplier line points to other products, named here; this product's rows of the code are listed as unclear instead of left out. */
   linked_elsewhere?: string[];
+  /** With linked_elsewhere: the linked rows plus this product's rows of the same price column, when one shared link can cover them all (one price). */
+  share_targets?: PriceTarget[];
   provenance?: Array<{ row_number: number; sheet: string; raw_extras: Record<string, unknown> }> };
 export type SourceVersion = { id: string; brand_id: string; title: string; filename: string; file_hash: string; source_type: string; currency: SupportedCurrency; basis: PriceBasis; status: string; expected_rows: number; expected_cells: number; expected_chunks: number; stored_rows: number; stored_cells: number; identity_count: number; profile: SupplierProfile; original_reference: string | null; working_reference: string | null; effective_from: string | null; received_at: string | null; definition_id?: string | null; rows_compacted_at?: string | null };
 export type ReviewBatch = { id: string; brand_id: string; source_id: string; scope: SourceScope; selected_template_ids: string[]; status: string; basis_warning: string; title: string; coverage_template_ids?: string[] | null };
