@@ -10,7 +10,7 @@ import type { ProductTemplateDraft } from "../products/product-template-draft";
 import type { SmartSetupReviewRoutingPlan } from "../products/smart-product-review-routing";
 import { claudeRowImageTargets } from "../products/template-change-images";
 import { applyTemplateAdditions, type AdditionChoice } from "../products/template-additions";
-import { applyTemplateChangePatches, isRowChangePatch, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
+import { applyTemplateChangePatches, isRowChangePatch, renameReviewRoutes, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
 import { isProductChangePatch, planProductChanges, productPhotoSlotField, resolveSubCategory, type ProductChangeCategory, type ProductChangePatch } from "../products/template-product-changes";
 import { isApplicabilityPatch, planApplicabilityChanges } from "../products/template-applicability-changes";
 import { resolveImportedSubCategories } from "../products/template-sub-categories";
@@ -307,6 +307,7 @@ async function planChanges(client: SupabaseClient, draft: DraftRow, userId: stri
   const plan = structuredClone(workspace.plan);
   const body = structuredClone(reviewed) as unknown as Json;
   const rowResult = applyTemplateChangePatches(body, chosen.filter(isRowChangePatch));
+  renameReviewRoutes(plan.routes, chosen);
   const rulePatches = chosen.filter(isApplicabilityPatch);
   const rules = rulePatches.length ? planApplicabilityChanges(reviewed, workspace.plan.routes, rulePatches) : { lines: [], refused: [], results: [] };
   const next = body as unknown as ProductTemplateDraft;
@@ -429,10 +430,21 @@ export async function previewApplyDraft(client: SupabaseClient, args: ApplyDraft
 const PICTURE_TYPES: Record<McpDraftImageType, "webp" | "png" | "jpg"> = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
 
 /** Copies one draft picture into product-images (add only; nothing is replaced in storage). */
-async function copyPicture(client: SupabaseClient, userId: string, draftId: string, rowId: string, target: (fileName: string, type: McpDraftImageType) => string) {
+async function draftPictureNames(client: SupabaseClient, userId: string, draftId: string) {
+  const { data: files } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(mcpDraftImageFolder(userId, draftId), { limit: 1000 });
+  return (files ?? []).map((file) => file.name);
+}
+
+/** Runs the copies a few at a time: one by one, about 95 photos passed the request time limit (502). */
+async function inBatches<T, R>(items: readonly T[], size: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let start = 0; start < items.length; start += size) results.push(...await Promise.all(items.slice(start, start + size).map(run)));
+  return results;
+}
+
+async function copyPicture(client: SupabaseClient, userId: string, draftId: string, rowId: string, target: (fileName: string, type: McpDraftImageType) => string, names?: readonly string[]) {
   const folder = mcpDraftImageFolder(userId, draftId);
-  const { data: files } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).list(folder, { limit: 1000 });
-  const latest = latestMcpDraftImages((files ?? []).map((file) => file.name)).find((image) => image.rowId === rowId);
+  const latest = latestMcpDraftImages([...(names ?? await draftPictureNames(client, userId, draftId))]).find((image) => image.rowId === rowId);
   if (!latest) throw new Error(`The photo for ${rowId} is no longer in the draft.`);
   const { data: blob, error } = await client.storage.from(MCP_DRAFT_IMAGE_BUCKET).download(`${folder}/${latest.name}`);
   if (error || !blob) throw new Error(`The photo for ${rowId} could not be read.`);
@@ -456,13 +468,13 @@ export async function applyDraft(client: SupabaseClient, args: ApplyDraftArgs & 
   const columns: Json = { ...plan.columns };
 
   // Pictures first (files only): if any fails, nothing is written to the product.
-  const rowPictures: Array<{ pricing_type: string; group_id: string; row_id: string; storage_path: string }> = [];
-  for (const picture of plan.rowPictures) {
-    const path = await copyPicture(client, userId, plan.draft.id, picture.rowId, (fileName, type) => productTemplateRowReferencePath(templateId, picture.pricingType as never, picture.groupId, picture.rowId, fileName.replace(/\.(webp|png|jpg)$/, ""), type));
-    rowPictures.push({ pricing_type: picture.pricingType, group_id: picture.groupId, row_id: picture.rowId, storage_path: path });
-  }
+  const names = plan.rowPictures.length || plan.productPhotos.length ? await draftPictureNames(client, userId, plan.draft.id) : [];
+  const rowPictures: Array<{ pricing_type: string; group_id: string; row_id: string; storage_path: string }> = await inBatches(plan.rowPictures, 8, async (picture) => {
+    const path = await copyPicture(client, userId, plan.draft.id, picture.rowId, (fileName, type) => productTemplateRowReferencePath(templateId, picture.pricingType as never, picture.groupId, picture.rowId, fileName.replace(/\.(webp|png|jpg)$/, ""), type), names);
+    return { pricing_type: picture.pricingType, group_id: picture.groupId, row_id: picture.rowId, storage_path: path };
+  });
   for (const photo of plan.productPhotos) {
-    const path = await copyPicture(client, userId, plan.draft.id, photo.photo, (fileName) => `product-templates/${templateId}/${fileName}`);
+    const path = await copyPicture(client, userId, plan.draft.id, photo.photo, (fileName) => `product-templates/${templateId}/${fileName}`, names);
     columns[productPhotoSlotField(photo.slot)] = path;
     if (photo.slot === 1) columns.default_image_url = path;
   }

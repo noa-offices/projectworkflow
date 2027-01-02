@@ -243,6 +243,8 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
     } else if (patch.op === "set_row_text") {
       const what = patch.field === "label" ? "Label" : patch.field === "displayName" ? "Display name" : "Specification";
       lines.push({ key, what, where: label, current: shown(row[patch.field]), new: patch.value || null });
+      // An accessory item is saved under its display name first, so a display name that only repeated the label follows the new label.
+      if (patch.field === "label" && (row.displayName === row.label || row.displayName === undefined) && "displayName" in row) row.displayName = patch.value || null;
       row[patch.field] = patch.value || null;
     } else {
       if (where === "Workstation") { refused.push(`set_row_active: workstation sizes can't be turned off here ("${patch.row_id}").`); continue; }
@@ -253,4 +255,9 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
     }
   }
   return { lines, refused };
+}
+
+/** The reviewed routes carry each group's saved name, which the save prefers: a rename must reach them too (mutates; pass a copy). */
+export function renameReviewRoutes(routes: Array<{ sourceId?: string; groupName?: string }>, patches: readonly TemplateChangePatch[]) {
+  for (const patch of patches) if (patch.op === "rename_group") for (const route of routes) if (route.sourceId === patch.group_id) route.groupName = patch.name;
 }

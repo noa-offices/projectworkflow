@@ -4,6 +4,7 @@ import { parseSmartProductJsonImport } from "../products/smart-product-json-impo
 import { initialSmartSetupReviewSubgroups, smartSetupDraftApplyCheck } from "../products/smart-setup-apply-gate";
 import { smartSetupRootCauses } from "../products/smart-setup-root-causes";
 import { accessoryGroupsWithoutApplicability } from "../products/smart-setup-applicability-warnings";
+import { optionGroupRuleWarnings } from "../products/option-group-rule-warnings";
 import type { SmartSetupRowAccounting } from "../products/smart-setup-row-accounting";
 import { MAX_ROWS, trim, unwrap } from "./format";
 
@@ -35,6 +36,7 @@ export async function checkProductJson(client: SupabaseClient, args: { json: str
     for (const cause of causes.causes) blocking.push(note("apply root cause", `${cause.text} (${cause.explainedIssueCount} issues; Smart Setup's Fix all does this.)`));
     for (const issue of applyCheck.issues) if (!causes.explainedIssueTexts.includes(issue.text)) blocking.push(note("apply", issue.text));
     for (const group of applyCheck.mapped ? accessoryGroupsWithoutApplicability(applyCheck.mapped) : []) warnings.push(note(`optionGroups / ${group.groupId}`, group.message));
+    for (const warning of optionGroupRuleWarnings(draft.optionGroups)) warnings.push(note(`optionGroups / ${warning.groupId}`, warning.message));
     for (const finding of validateCommercialDraft(draft)) {
       const { kind, groupId, rowId, columnId, itemId, field } = finding.location;
       warnings.push(note([kind, groupId, rowId, columnId, itemId, field].filter(Boolean).join(" / "), `${finding.title}: ${finding.message}`));
