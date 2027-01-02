@@ -61,7 +61,7 @@ export function brandPriceTargets(templates: ProductPriceInput[], components: Re
         const rows = grouped ? root.items as unknown[] : [root];
         const matrix = architecture === "category_pricing" && root.modular_pricing_mode !== "direct" && (grouped || root.prices !== undefined);
         if (matrix && (!Array.isArray(root.price_columns) || !root.price_columns.length) && rows.some((row) => Object.keys(record(record(row).prices)).length)) throw Error("Phase 1a stable matrix columns are missing. Display-label inference is not allowed.");
-        const accessoryColumns = architecture === "accessory_pricing" && Array.isArray(root.price_categories) ? root.price_categories.map((raw) => { const c = record(raw); const id = storedId(c.id, "accessory column"); return { id, dimension_code: text(c.dimension_code) || id }; }) : [];
+        const accessoryColumns = architecture === "accessory_pricing" && Array.isArray(root.price_categories) ? root.price_categories.map((raw) => { const c = record(raw); const id = storedId(c.id, "accessory column"); return { id, dimension_code: text(c.dimension_code) || id, ...(text(c.label).trim() ? { label: text(c.label) } : {}) }; }) : [];
         const columns = matrix ? pricingColumns(root) : accessoryColumns;
         for (const rawRow of rows) {
           const row = record(rawRow);

@@ -72,6 +72,11 @@ export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTar
     if (binding) {
       viaBinding.add(source.key);
       found = binding.target_keys.flatMap((key) => byKey.has(key) ? [byKey.get(key)!] : []);
+      // Window only: the saved link reaches other products (or rows that are off) while the opened one has rows of this code. List them as unclear, never leave them out.
+      if (openedTemplateId !== undefined && !found.some((target) => target.template_id === openedTemplateId) && candidates.length) {
+        candidates.forEach((target) => represented.add(target.key));
+        return { ...base, classification: "ambiguous", targets: [...found, ...candidates], linked_elsewhere: found.length ? [...new Set(found.map((target) => target.template_name))] : ["a row that is off or removed"] };
+      }
       if (found.length !== binding.target_keys.length || !found.length) return { ...base, classification: "ambiguous", targets: found };
       // A saved link to a row priced from parts would compare (and apply) one code against the whole row: never resolve it.
       if (found.some(hasParts)) return { ...base, classification: "ambiguous", targets: found };

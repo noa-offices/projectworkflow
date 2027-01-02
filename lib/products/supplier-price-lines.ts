@@ -17,8 +17,8 @@ export type LineShared = {
   targets: Array<{ key: string; templateId: string; templateName: string; label: string; /** The row's own price category label, when it has one. Display only. */ dimensionLabel?: string; pricingVersion: string; price: number | null; currency: string }>;
 };
 /** Why a product row is suggested for a supplier tier. Rule (a), a structured model reference per row, is not available on a price target. */
-export type LinkSuggestionReason = "name" | "note" | "id" | "price";
-export const linkReasonLabels: Record<LinkSuggestionReason, string> = { name: "from the row name", note: "from the row note", id: "from the row id", price: "same price as the row" };
+export type LinkSuggestionReason = "column" | "name" | "note" | "id" | "price";
+export const linkReasonLabels: Record<LinkSuggestionReason, string> = { column: "from the price column", name: "from the row name", note: "from the row note", id: "from the row id", price: "same price as the row" };
 const priceText = (value: number | null, currency: string) => value === null ? "—" : `${currency} ${value.toFixed(2)}`;
 /** Reason in plain words. A price reason names the price, e.g. "Same price EUR 49.00 as the row". Display only. */
 export const linkReasonText = (reason: LinkSuggestionReason, row: Pick<LinkRow, "price" | "currency">) => reason === "price" ? `Same price ${priceText(row.price, row.currency)} as the row` : linkReasonLabels[reason];
@@ -171,6 +171,7 @@ export function buildPriceLines(matches: PriceMatch[], templateId: string, bindi
         ...(linked.length ? { linkedTiers: linked } : {}),
         ...(match.parts ? { parts: match.parts } : {}),
         ...(match.parts_note ? { matchHint: match.parts_note } : {}),
+        ...(state === "ambiguous" && match.linked_elsewhere?.length ? { matchHint: `This supplier line is linked to ${match.linked_elsewhere.join(", ")}. This row is not compared yet.` } : {}),
         ...(state === "ambiguous" && match.aliasSources ? { matchHint: `Conflicting tiers: ${match.aliasSources.map((item) => `${item.tier} ${item.currency} ${item.price}`).join("; ")}.` } : {}),
         ...(waitsForFamily && (mappable || shareable) ? { familyHint: "choose_family" as const } : {}),
         ...(offerShared && match.source ? { shared: previewShared(match.source, match.targets) } : {}),
@@ -200,6 +201,8 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\
 const hasToken = (text: string, tier: string) => tier !== "" && new RegExp(`(^|[^a-z0-9])${escapeRegExp(tier)}([^a-z0-9]|$)`).test(text.toLowerCase());
 /** The strongest clue that links one row to one tier, or null. Order: name/note, then whole tokens in the row id. */
 function clueFor(target: PriceTarget, tier: string, note: string): LinkSuggestionReason | null {
+  // A price cell's own column ("CAT B") names its tier; a word in the row name or note ("on a sled frame") never outranks it.
+  if (target.dimension_label && hasToken(target.dimension_label, tier)) return "column";
   if (hasToken(target.label, tier)) return "name";
   if (hasToken(note, tier)) return "note";
   return hasToken(target.row_id, tier) ? "id" : null;
@@ -220,7 +223,8 @@ function suggestLinks(groups: Array<{ line: PriceLine; own: PriceTarget[]; sourc
       // An id clue yields to a name/note naming a different tier, unless the merged id itself names that tier too.
       const contradicts = (target: PriceTarget) => tiers.some((other) => other !== tier && (hasToken(target.label, other) || hasToken(notes.get(target.key) ?? "", other)) && !hasToken(target.row_id, other));
       const hits = group.own.map((target) => ({ target, reason: clueFor(target, tier, notes.get(target.key) ?? "") })).filter((hit): hit is { target: PriceTarget; reason: LinkSuggestionReason } => hit.reason !== null && (hit.reason !== "id" || !contradicts(hit.target)));
-      const level = hits.some((hit) => hit.reason !== "id") ? hits.filter((hit) => hit.reason !== "id") : hits;
+      const level = hits.some((hit) => hit.reason === "column") ? hits.filter((hit) => hit.reason === "column")
+        : hits.some((hit) => hit.reason !== "id") ? hits.filter((hit) => hit.reason !== "id") : hits;
       return { group, hits, pick: level.length === 1 && group.line.link!.rows.some((row) => row.targetKey === level[0].target.key && !row.taken) ? level[0] : null };
     });
     const recognisable = tiers.some((tier) => list.some((group) => group.own.some((target) => clueFor(target, tier, notes.get(target.key) ?? "") !== null)));
