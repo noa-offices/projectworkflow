@@ -2,6 +2,7 @@ import { parseSupportedCurrency } from "@/lib/currencies";
 import { accessoryApplicabilityTargetKey, type AccessoryApplicabilityTarget } from "@/lib/products/accessory-conditional-configuration";
 import { standardCategoryPriceColumns, groupedStandardCategoryPricingRows } from "@/lib/products/category-pricing-groups";
 import { resolveMainAccessoryTargets } from "@/lib/products/main-accessory-targets";
+import { resolveAccessoryCategory } from "@/lib/products/accessory-rule-setup";
 import { isDirectModularPricingGroup, modularItemPricingGroups, modularItemPricingRows } from "@/lib/products/modular-pricing";
 import { deriveOptionItemTargets, ordinaryOptionItemGroupIds, withoutOrdinaryOptionItemDependentQuantities, type OptionItemExtraTargets, type OptionItemPassGroup } from "@/lib/products/option-item-targets";
 import { findWorkstationPricingRow, workstationPricingGroups } from "@/lib/products/workstation-pricing-groups";
@@ -45,7 +46,7 @@ type Accessory = PricingRow & {
   unavailable_price_categories?: string[];
 };
 type AccessoryGroup = Accessory & OptionItemPassGroup & {
-  group_is_required?: boolean; price_categories?: Array<{ id: string }>; items?: Accessory[];
+  group_is_required?: boolean; price_categories?: Array<{ id: string; label?: string }>; items?: Accessory[];
   conditional_configuration?: { applicability: Array<Record<string, unknown> & { target?: { kind?: string; group_id?: string; row_id?: string } }> };
 };
 type WorkstationRow = Record<string, unknown> & PricingRow & { default_price?: number; additional_price?: number };
@@ -258,6 +259,7 @@ export function priceRecipe(template: GalleryPriceTemplate, rawRecipe: unknown, 
       if (!currency) throw new Error("Unknown currency");
       totals.set(currency, roundSourceAmount((totals.get(currency) ?? 0) + value));
     };
+    const mainAccessoryCategory = category ? { id: categoryLabel, label: categoryLabel } : undefined;
     add(baseCurrency, base);
     if (system) add(system.row.currency, roundSourceAmount(amount(system.row.price) * systemQuantity));
     if (workstation && variant) add(variant.currency, roundSourceAmount(amount(variant.price)));
@@ -267,9 +269,12 @@ export function priceRecipe(template: GalleryPriceTemplate, rawRecipe: unknown, 
       const columns = group.price_categories ?? [];
       const availableColumns = columns.filter(({ id }) => item.prices?.[id] != null && !item.unavailable_price_categories?.includes(id));
       const savedColumn = selected.accessoryCategoryChoices?.[`${template.id}:${group.id}:${id}`];
-      const column = savedColumn ? availableColumns.find(({ id }) => id === savedColumn)?.id : availableColumns[0]?.id;
-      // The action validates category cells before it filters out unselected accessories.
-      if (columns.length && (!(qty > 0) || !column)) return needs("unavailable_price");
+      // Like the builder: a saved pick wins, then the Price Matrix column (by label, then id), then the first priced column.
+      const column = savedColumn && availableColumns.some(({ id }) => id === savedColumn)
+        ? savedColumn
+        : resolveAccessoryCategory({ price_categories: columns.map((entry) => ({ id: entry.id, label: entry.label ?? entry.id })) }, item, undefined, mainAccessoryCategory) ?? availableColumns[0]?.id;
+      // A category price is needed only for an accessory that is in the line.
+      if (qty > 0 && columns.length && !column) return needs("unavailable_price");
       if (qty > 0) add(item.currency, qty * amount(column ? item.prices?.[column] : item.price));
     }
 

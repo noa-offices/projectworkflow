@@ -6878,7 +6878,8 @@ export async function addProductTemplateToQuotation(formData: FormData) {
         const categories = Array.isArray(group.price_categories) ? group.price_categories : [];
         const categoryId = submittedAccessoryCategoryById.get(id) ?? null;
         const category = categories.find((entry) => entry.id === categoryId) ?? null;
-        if (categories.length && (!category || accessory.prices?.[category.id] === null || accessory.prices?.[category.id] === undefined || accessory.unavailable_price_categories?.includes(category.id))) {
+        // Only an accessory in the line needs an available category; unticked ones are filtered out below.
+        if (categories.length && (accessoryPricingQtyById.get(id) ?? 0) > 0 && (!category || accessory.prices?.[category.id] === null || accessory.prices?.[category.id] === undefined || accessory.unavailable_price_categories?.includes(category.id))) {
           redirectWithMessage(redirectPath, `Select an available category for ${accessory.item_name ?? "this accessory"}.`);
         }
         const authoritativePrice = category ? calculationNumber(accessory.prices?.[category.id]) : calculationNumber(accessory.price);
