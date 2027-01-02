@@ -14,6 +14,8 @@ import { readWidthCheck, type WidthCheck } from "../products/cabinet-width-check
 import { applyTemplateChangePatches, templateDraftRows, mergeTemplateChangePatches, TEMPLATE_CHANGES_MODE, templateChangeKey, templateChangesPayload, type TemplateChangePatch } from "../products/template-change-patches";
 import { priceComponentsText, readPriceComponents } from "../products/price-components";
 import { createReviewedProductTemplateDraft } from "../products/smart-product-review";
+import { optionGroupRuleWarnings } from "../products/option-group-rule-warnings";
+import type { ProductTemplateDraft } from "../products/product-template-draft";
 import { additionSummary, applyTemplateAdditions, parseAdditionJson, type AdditionChoice } from "../products/template-additions";
 
 /**
@@ -166,7 +168,12 @@ async function checkPatches(client: SupabaseClient, templateId: string, patches:
   const product = productPatches.length ? planProductChanges(productPatches, await productChangeContext(client, templateId, uploaded)) : { lines: [], refused: [] };
   const rulePatches = patches.filter(isApplicabilityPatch);
   const rules = rulePatches.length ? planApplicabilityChanges(workspace.draft, workspace.plan.routes, rulePatches) : { lines: [], refused: [] };
-  return { template, lines: [...product.lines, ...rows.lines, ...rules.lines], refused: [...product.refused, ...rows.refused, ...rules.refused] };
+  const groups = (body.optionGroups as ProductTemplateDraft["optionGroups"] | undefined ?? []).map((group) => {
+    const rule = "results" in rules ? rules.results.find((item) => item.groupId === group.id) : undefined;
+    return rule ? { ...group, conditionalConfiguration: rule.conditionalConfiguration } : group;
+  });
+  const warnings = optionGroupRuleWarnings(groups).map((warning) => `${warning.groupId}: ${warning.message}`);
+  return { template, lines: [...product.lines, ...rows.lines, ...rules.lines], refused: [...product.refused, ...rows.refused, ...rules.refused], warnings };
 }
 
 async function saveTemplateChangesDraft(client: SupabaseClient, args: { template_id: string; title?: string; draft_id?: string; patches: TemplateChangePatch[] }) {
@@ -182,6 +189,7 @@ async function saveTemplateChangesDraft(client: SupabaseClient, args: { template
     mode: TEMPLATE_CHANGES_MODE,
     open_link: templateUpdateDraftLink(args.template_id, data),
     changes_total: check.lines.length,
+    ...(check.warnings.length ? { rule_warnings: check.warnings } : {}),
     next_step: "This draft holds small changes and row images for the saved product, keyed by its row and item ids (see get_template_update_kit). Add row images with get_draft_image_upload_links (@page-N pages) and crop_draft_images, or the row id with a cropped photo. Add changes with edit_template_update_draft. Then give the person open_link: it opens the product's Edit in Smart Setup with a Changes from Claude list (current and new); they tick what to use and press Save Changes. Nothing changes until they save.",
   };
 }
@@ -229,6 +237,7 @@ export async function editTemplateUpdateDraft(client: SupabaseClient, args: { dr
     draft_id: data.id,
     changes_total: check.lines.length,
     changed_now: changedNow.slice(0, MAX_ROWS),
+    ...(check.warnings.length ? { rule_warnings: check.warnings } : {}),
     open_link: templateUpdateDraftLink(data.target_record_id as string, data.id as string),
     next_step: "Show the person the changes (current and new). They see them again in the app and press Save Changes; nothing changes before that.",
   };

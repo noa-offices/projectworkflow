@@ -131,7 +131,10 @@ export function productTemplateFormSmartWorkspace(snapshot: FormSnapshot, savedP
     ...(group.isSyntheticLegacyGroup ? {} : { groupId: group.id, ...(text(group.group_name) ? { groupLabel: text(group.group_name)! } : {}), ...(group.is_active === false ? { groupIsActive: false } : {}) }),
     ...(item.role === "system_base" ? { role: "system_base" as const } : {}),
   })));
-  const standardCategories = categoryGroups.filter((group) => group.pricing_type !== "modular_group").map((group, index) => {
+  // An empty non-modular copy of a modular group (same id, no rows, left by older saves, e.g. I Meet) is not a price matrix: skip it, or the ids clash.
+  const modularIds = new Set(categoryGroups.filter((group) => group.pricing_type === "modular_group").map((group) => String(group.id ?? "")));
+  const ghost = (group: JsonRow) => modularIds.has(String(group.id ?? "")) && !(Array.isArray(group.items) && group.items.length);
+  const standardCategories = categoryGroups.filter((group) => group.pricing_type !== "modular_group" && !ghost(group)).map((group, index) => {
     const columns = pricingColumns(group);
     const categoryLabel = text(group.category_label);
     const id = idFor(group, `category-${index}`);
