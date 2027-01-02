@@ -57,3 +57,14 @@ test("window: a link whose rows are all gone (archived product) is free, so the 
   // Brand-wide matching still reports the broken link.
   assert.equal(matchSupplierPrices([source("A")], [mine], [], [binding])[0].classification, "ambiguous");
 });
+
+test("window: a line whose saved link reaches only switched-off products can be linked (link picker or mapping)", async () => {
+  const { liveBindings } = await import("./supplier-price-lines");
+  const targets = ["A", "B"].map(cell);
+  const binding = { id: "b1", brand_id: "b", code: "102131", price_field: "unit_price", source_dimension: "B", kind: "alias", confirmed: true, target_keys: [JSON.stringify(["OLD", "variant_pricing", "g", "r", "price", ""])] } as never;
+  const live = liveBindings([binding], targets);
+  assert.equal(live.length, 0);
+  const lines = buildPriceLines(matchSupplierPrices(["A", "B"].map(source), targets, [], [binding], undefined, "T1"), "T1", live).lines;
+  const line = lines.find((item) => item.link?.tierLabel === "B")!;
+  assert.ok(line.link && !line.link.notInProduct && line.binding === undefined);
+});

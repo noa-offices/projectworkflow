@@ -262,6 +262,12 @@ export function targetRowNotes(templates: Array<Record<string, unknown>>, target
 }
 
 /** In-memory preview for a shared mapping: the real matcher with the proposed shared binding added. Never writes. */
+/** Window only: a saved link whose rows are all gone (switched-off or archived product, row off or removed) is free, as in the matcher, so the line can be linked again. */
+export function liveBindings<B extends { target_keys?: string[] | null }>(bindings: readonly B[], targets: ReadonlyArray<{ key: string }>): B[] {
+  const keys = new Set(targets.map((target) => target.key));
+  return bindings.filter((binding) => (binding.target_keys ?? []).some((key) => keys.has(key)));
+}
+
 export function previewShared(source: SourceIdentity, targets: PriceMatch["targets"]): LineShared {
   const proposed: DurableBinding = { id: "preview", code: source.code, price_field: source.price_field, source_dimension: source.dimension, target_keys: targets.map((item) => item.key), kind: "shared", confirmed: true };
   const [result] = matchSupplierPrices([source], targets, [], [proposed]);

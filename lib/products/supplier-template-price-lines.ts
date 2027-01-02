@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DurableBinding, PriceMatch } from "./supplier-price-contracts";
-import { buildPriceLines, targetRowNotes, type PriceLine } from "./supplier-price-lines";
+import { buildPriceLines, liveBindings, targetRowNotes, type PriceLine } from "./supplier-price-lines";
 import { resolveApplicableSupplierSourceVersion, supplierBrandMatches, supplierBusinessDate, supplierLatestTemplateChecks, supplierListTemplateFamilies, supplierMissingTemplateFamilies, supplierRows, supplierSourceFamilies } from "./supplier-price-repository";
 import { findSourceReviewBatch } from "./supplier-replacement";
 
@@ -71,7 +71,7 @@ export async function loadTemplatePriceLines(client: SupabaseClient, templateId:
     const familyRequired = families.length > 0 && chosen.length === 0;
     sources.push({ definitionId: definition.id, sourceId: current.id, definitionName: definition.name, title: current.title, effectiveFrom: current.effective_from, families, chosen, missing,
       check: (() => { const newest = checks.filter((item) => item.source_id === current.id).sort((a, b) => b.checked_at.localeCompare(a.checked_at))[0]; return newest ? { checkedAt: newest.checked_at, valid: String(newest.pricing_version) === String(template.pricing_version), checkedByName: newest.checked_by_name?.trim() || null } : null; })(),
-      ...(await withApplyBatch(client, current.id, buildPriceLines(matches, templateId, bindings, { familyRequired, rowNotes }))) });
+      ...(await withApplyBatch(client, current.id, buildPriceLines(matches, templateId, liveBindings(bindings, brandTargets), { familyRequired, rowNotes }))) });
   }
   return { brandId: template.brand_id, sources };
 }
