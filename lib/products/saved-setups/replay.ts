@@ -155,8 +155,19 @@ function nextRequiredForReplay(
 ): { label: string } | null {
   const modularSteps = steps.filter((step) => step.kind === "modular");
   const usesWorkstation = steps.some((step) => step.kind === "workstation_size");
-  if (modularSteps.length === 0 && !usesWorkstation) return engineNext;
   const hasBaseSteps = steps.some((step) => BASE_MODEL_STEP_KINDS.has(step.kind) || PRICE_MATRIX_STEP_KINDS.has(step.kind));
+  if (modularSteps.length === 0 && !usesWorkstation) {
+    // A chosen Price Matrix row prices the line by itself, so a Base / Model section (even one with every row off) is not required then.
+    const matrixChosen = !baseChoice.variantRowId && steps.some((step) =>
+      step.kind === "category_row" && Boolean(baseChoice.categoryRowId) && step.options.some((option) => option.id === baseChoice.categoryRowId));
+    if (!engineNext || !matrixChosen || !BASE_MODEL_STEP_KINDS.has(engineNext.kind)) return engineNext;
+    const unresolved = steps.filter((step) => step.required && !step.resolved && !BASE_MODEL_STEP_KINDS.has(step.kind));
+    for (const kind of BASE_MODE_STEP_ORDER) {
+      const found = unresolved.find((step) => step.kind === kind);
+      if (found) return found;
+    }
+    return null;
+  }
   const modularSelected = modularSteps.some((step) => step.options.some((option) => Number(modularQuantities[option.id] ?? 0) > 0));
   const baseChosen = steps.some((step) =>
     (step.kind === "variant_row" && Boolean(baseChoice.variantRowId) && step.options.some((option) => option.id === baseChoice.variantRowId)) ||
