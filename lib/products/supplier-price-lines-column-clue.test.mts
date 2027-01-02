@@ -35,3 +35,25 @@ test("window: a supplier line linked to another product lists this product's row
   // Brand-wide matching (no opened product) is unchanged.
   assert.deepEqual(matchSupplierPrices([supplier], [mine, old], [], [binding])[0].targets.map((t) => t.key), [old.key]);
 });
+
+test("window: a line linked to another product offers one shared link over both products' rows of the same column", () => {
+  const star = { ...cell("B"), key: JSON.stringify(["S", "category_pricing", "sl", "s690", "prices", "cat-b"]), template_id: "S", template_name: "Star", code: "101690", raw_code: "101 690", price: 480 };
+  const sistema = { ...cell("B"), key: JSON.stringify(["T1", "category_pricing", "sl", "s690", "prices", "cat-b"]), code: "101690", raw_code: "101 690", price: 480 };
+  const other = { ...cell("C"), key: JSON.stringify(["T1", "category_pricing", "sl", "s690", "prices", "cat-c"]), code: "101690", raw_code: "101 690", price: 495 };
+  const supplier = { ...source("B"), code: "101690", price: 480 };
+  const binding = { id: "b1", brand_id: "b", code: "101690", price_field: "unit_price", source_dimension: "B", kind: "alias", confirmed: true, target_keys: [star.key] } as never;
+  const lines = buildPriceLines(matchSupplierPrices([supplier], [star, sistema, other], [], [binding], undefined, "T1"), "T1", [binding]).lines;
+  const line = lines.find((item) => item.key.endsWith(sistema.key))!;
+  assert.deepEqual(line.shared!.targets.map((target) => target.key), [star.key, sistema.key]);
+  assert.equal(lines.find((item) => item.key.endsWith(other.key))!.shared, undefined);
+});
+
+test("window: a link whose rows are all gone (archived product) is free, so the opened product can link the line", () => {
+  const mine = { ...cell("A"), template_id: "T1" };
+  const binding = { id: "b1", brand_id: "b", code: "102131", price_field: "unit_price", source_dimension: "A", kind: "alias", confirmed: true, target_keys: [JSON.stringify(["OLD", "variant_pricing", "g", "r", "price", ""])] } as never;
+  const [match] = matchSupplierPrices([source("A")], [mine], [], [binding], undefined, "T1");
+  assert.notEqual(match.classification, "ambiguous");
+  assert.deepEqual(match.targets.map((target) => target.key), [mine.key]);
+  // Brand-wide matching still reports the broken link.
+  assert.equal(matchSupplierPrices([source("A")], [mine], [], [binding])[0].classification, "ambiguous");
+});

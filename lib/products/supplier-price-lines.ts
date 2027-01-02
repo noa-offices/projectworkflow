@@ -171,10 +171,12 @@ export function buildPriceLines(matches: PriceMatch[], templateId: string, bindi
         ...(linked.length ? { linkedTiers: linked } : {}),
         ...(match.parts ? { parts: match.parts } : {}),
         ...(match.parts_note ? { matchHint: match.parts_note } : {}),
-        ...(state === "ambiguous" && match.linked_elsewhere?.length ? { matchHint: `This supplier line is linked to ${match.linked_elsewhere.join(", ")}. This row is not compared yet.` } : {}),
+        ...(state === "ambiguous" && match.linked_elsewhere?.length ? { matchHint: `This supplier line is linked to ${match.linked_elsewhere.join(", ")}. This row is not compared yet.${match.share_targets?.some((item) => item.key === target.key) ? " Map it as shared to cover both." : ""}` } : {}),
         ...(state === "ambiguous" && match.aliasSources ? { matchHint: `Conflicting tiers: ${match.aliasSources.map((item) => `${item.tier} ${item.currency} ${item.price}`).join("; ")}.` } : {}),
         ...(waitsForFamily && (mappable || shareable) ? { familyHint: "choose_family" as const } : {}),
         ...(offerShared && match.source ? { shared: previewShared(match.source, match.targets) } : {}),
+        // A line linked to another product's rows: one shared link over those rows and this product's rows (it replaces the saved link).
+        ...(!offerShared && !waitsForFamily && match.source && match.share_targets?.some((item) => item.key === target.key) ? { shared: previewShared(match.source, match.share_targets) } : {}),
         // An empty price cannot be applied safely: the price writer only accepts a stored value that is exactly null, so it is set by hand.
         ...(applicable && target.price !== null ? { apply: { matchKey: match.key, targetKey: target.key, batchId: null } } : {}),
         ...(applicable && target.price === null ? { applyHint: "set_by_hand" as const } : {}),
