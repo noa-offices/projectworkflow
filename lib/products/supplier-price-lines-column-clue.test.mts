@@ -68,3 +68,17 @@ test("window: a line whose saved link reaches only switched-off products can be 
   const line = lines.find((item) => item.link?.tierLabel === "B")!;
   assert.ok(line.link && !line.link.notInProduct && line.binding === undefined);
 });
+
+test("window: two finish variants of one code share each variant with the row of the same price; a variant the product lacks does not block", () => {
+  const row = (template: string, id: string, price: number) => ({ ...cell("A"), key: JSON.stringify([template, "accessory_pricing", "arms", id, "price", ""]), template_id: template, template_name: template, row_id: id, column_id: "", dimension: "", dimension_label: undefined, physical_field: "price", code: "178405", raw_code: "178 405", price });
+  const starBlack = row("Star", "black", 54), starWhite = row("Star", "white", 67), mineBlack = row("T1", "black", 54), mineWhite = row("T1", "white", 67);
+  const variant = (finish: string, price: number) => ({ ...source("A"), key: `s:${finish}`, code: "178405", dimension: `finish:${finish}`, raw_dimension: "", price });
+  const bind = (id: string, dim: string, keys: string[]) => ({ id, brand_id: "b", code: "178405", price_field: "unit_price", source_dimension: dim, kind: keys.length > 1 ? "shared" : "alias", confirmed: true, target_keys: keys }) as never;
+  const bindings = [bind("black", "finish:950", [starBlack.key]), bind("white", "finish:912", [starWhite.key])];
+  const lines = buildPriceLines(matchSupplierPrices([variant("950", 54), variant("912", 67)], [starBlack, starWhite, mineBlack, mineWhite], [], bindings, undefined, "T1"), "T1", bindings).lines;
+  assert.deepEqual(lines.find((line) => line.key.startsWith("s:912") && line.key.endsWith(mineWhite.key))!.shared!.targets.map((target) => target.key), [starWhite.key, mineWhite.key]);
+  // The product has only the black row, already linked: the white variant is not its line.
+  const onlyBlack = [bind("black", "finish:950", [starBlack.key, mineBlack.key]), bind("white", "finish:912", [starWhite.key])];
+  const mine = buildPriceLines(matchSupplierPrices([variant("950", 54), variant("912", 67)], [starBlack, starWhite, mineBlack], [], onlyBlack, undefined, "T1"), "T1", onlyBlack).lines;
+  assert.deepEqual(mine.map((line) => line.state), ["shared"]);
+});
