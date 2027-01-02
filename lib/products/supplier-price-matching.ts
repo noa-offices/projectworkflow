@@ -52,6 +52,7 @@ export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTar
   for (const binding of bindings.filter((item) => item.confirmed)) { const key = JSON.stringify([comparisonCode(binding.code), binding.price_field, binding.source_dimension]); bindingGroups.set(key, [...(bindingGroups.get(key) ?? []), binding]); }
   const bindingIndex = new Map([...bindingGroups].filter(([, group]) => group.length === 1).map(([key, group]) => [key, group[0]]));
   const represented = new Set<string>();
+  const boundKeys = new Set(bindings.filter((item) => item.confirmed).flatMap((item) => item.target_keys ?? []));
   const viaBinding = new Set<string>();
   const viaAlias = new Map<string, string>();
   const matches = sources.map<PriceMatch>((source) => {
@@ -77,8 +78,16 @@ export function matchSupplierPrices(sources: SourceIdentity[], targets: PriceTar
       // Window only: the saved link reaches other products while the opened one has rows of this code. List them as unclear, never leave them out,
       // and offer one shared link over the linked rows and this product's rows in the same price column (same dimension), when all read one price.
       if (openedTemplateId !== undefined && !found.some((target) => target.template_id === openedTemplateId) && candidates.length) {
+        // Same price column and the same price: a code with two finish variants (black / white, normal / chromed) shares each variant with its own row.
+        const alike = found.length === binding.target_keys.length && !found.some(hasParts)
+          ? candidates.filter((target) => found.some((linked) => linked.dimension === target.dimension && linked.price === target.price && linked.currency === target.currency)) : [];
+        // A finish variant this product has no row for: its rows already follow their own saved lines, so this line is not this product's.
+        if (!alike.length && candidates.every((target) => boundKeys.has(target.key))) {
+          if (found.length !== binding.target_keys.length || !found.length || found.some(hasParts)) return { ...base, classification: "ambiguous", targets: found };
+          const comparison = found[0].currency !== source.currency || found[0].price === null ? "changed" : source.price === found[0].price ? "unchanged" : source.price! > found[0].price ? "increased" : "decreased";
+          return found.length > 1 ? { ...base, targets: found, comparison, classification: binding.kind === "shared" ? "shared" : "ambiguous", candidate_shared: false } : { ...base, targets: found, comparison, classification: comparison };
+        }
         candidates.forEach((target) => represented.add(target.key));
-        const alike = found.length === binding.target_keys.length && !found.some(hasParts) ? candidates.filter((target) => found.some((linked) => linked.dimension === target.dimension)) : [];
         const shareTargets = alike.length ? [...found, ...alike] : [];
         const shareable = shareTargets.length >= 2 && !source.issues.length && source.price !== null && !sharedBaselineDrift(shareTargets) && shareTargets.every((target) => target.currency === source.currency);
         return { ...base, classification: "ambiguous", targets: [...found, ...candidates], linked_elsewhere: [...new Set(found.map((target) => target.template_name))], ...(shareable ? { share_targets: shareTargets } : {}) };
