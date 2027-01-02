@@ -46,7 +46,7 @@ type Accessory = PricingRow & {
   unavailable_price_categories?: string[];
 };
 type AccessoryGroup = Accessory & OptionItemPassGroup & {
-  group_is_required?: boolean; price_categories?: Array<{ id: string }>; items?: Accessory[];
+  group_is_required?: boolean; price_categories?: Array<{ id: string; label?: string }>; items?: Accessory[];
   conditional_configuration?: { applicability: Array<Record<string, unknown> & { target?: { kind?: string; group_id?: string; row_id?: string } }> };
 };
 type WorkstationRow = Record<string, unknown> & PricingRow & { default_price?: number; additional_price?: number };
@@ -272,7 +272,7 @@ export function priceRecipe(template: GalleryPriceTemplate, rawRecipe: unknown, 
       // Like the builder: a saved pick wins, then the Price Matrix column (by label, then id), then the first priced column.
       const column = savedColumn && availableColumns.some(({ id }) => id === savedColumn)
         ? savedColumn
-        : resolveAccessoryCategory(group, item, undefined, mainAccessoryCategory) ?? availableColumns[0]?.id;
+        : resolveAccessoryCategory({ price_categories: columns.map((entry) => ({ id: entry.id, label: entry.label ?? entry.id })) }, item, undefined, mainAccessoryCategory) ?? availableColumns[0]?.id;
       // A category price is needed only for an accessory that is in the line.
       if (qty > 0 && columns.length && !column) return needs("unavailable_price");
       if (qty > 0) add(item.currency, qty * amount(column ? item.prices?.[column] : item.price));
