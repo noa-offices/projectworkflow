@@ -224,7 +224,8 @@ export function applyTemplateChangePatches(body: Json, patches: readonly Templat
     } else if (patch.op === "set_price_components") {
       const parts = readPriceComponents(patch.parts);
       if (parts.kind === "invalid") { refused.push(`set_price_components: "${patch.row_id}": ${parts.reason}`); continue; }
-      if (where === "Workstation" || where.startsWith("Matrix:") || (row.prices && typeof row.prices === "object" && !Array.isArray(row.prices) && Object.keys(row.prices as Json).length)) { refused.push(`set_price_components: "${patch.row_id}" has more than one price; parts can only be set on a row with one price.`); continue; }
+      // A row priced per category (Price Matrix) takes parts too: each category price is then the sum of the parts' prices in that category.
+      if (where === "Workstation") { refused.push(`set_price_components: "${patch.row_id}" is a workstation size; parts can only be set on a row with one price or a Price Matrix row.`); continue; }
       const current = readPriceComponents(row.priceComponents);
       const next = parts.kind === "parts" ? parts.parts : [];
       if (!next.length && current.kind === "none") { refused.push(`set_price_components: "${patch.row_id}" has no parts to remove.`); continue; }

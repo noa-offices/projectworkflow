@@ -100,15 +100,15 @@ test("Smart Setup JSON takes priceComponents, saves them as price_components and
   assert.ok(bad.errors.some((issue) => issue.path.endsWith("priceComponents")));
 });
 
-test("the connector's template update draft sets parts on an existing row without a re-import, and refuses rows with several prices", () => {
+test("the connector's template update draft sets parts on an existing row or a Price Matrix row without a re-import", () => {
   const body = { pricing: { baseModelRows: [{ id: "run3", label: "Run 3", price: 933 }], priceMatrices: [{ id: "m", rows: [{ id: "finish", prices: { a: 1, b: 2 } }] }] } } as Record<string, unknown>;
   const result = applyTemplateChangePatches(body, [
     { op: "set_price_components", row_id: "run3", parts: parts(2) },
     { op: "set_price_components", row_id: "finish", parts: parts(1) },
     { op: "set_price_components", row_id: "run3x", parts: parts(1) },
   ]);
-  assert.deepEqual(result.lines.map((line) => [line.what, line.current, line.new]), [["Price parts", null, "111 606 x 1 + 111 656 x 2"]]);
-  assert.equal(result.refused.length, 2);
+  assert.deepEqual(result.lines.map((line) => [line.what, line.current, line.new]), [["Price parts", null, "111 606 x 1 + 111 656 x 2"], ["Price parts", null, "111 606 x 1 + 111 656 x 1"]]);
+  assert.equal(result.refused.length, 1);
   assert.deepEqual(((body.pricing as { baseModelRows: Array<Record<string, unknown>> }).baseModelRows[0]).priceComponents, parts(2));
   const cleared = applyTemplateChangePatches(body, [{ op: "set_price_components", row_id: "run3", parts: [] }]);
   assert.equal(cleared.lines[0].new, null); assert.equal("priceComponents" in (body.pricing as { baseModelRows: Array<Record<string, unknown>> }).baseModelRows[0], false);
